@@ -3,6 +3,7 @@ docs_dir: doc
 strict: true
 nav:
     - Overview: index.md
+    - How the adapters answer: adapters.md
     - Contract recordings: contract.md
     - Decisions: decisions.md
 validation:

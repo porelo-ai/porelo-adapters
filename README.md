@@ -6,6 +6,16 @@
 > ideas, never to build on.
 
 
-Porelo Adapters provides build adapters and the shared [contract suite](contract/README.md) that tests them through `org.fuin.porelo.Build2`.
-The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables; they build against `porelo-build-api` and `porelo-wire` from Porelo, the GitHub adapter also against the `github` forge client, and receive the forge token in each call.
-See the [documentation](doc/index.md), [contributing guide](CONTRIBUTING.md), and [security policy](SECURITY.md).
+Porelo Adapters tells a Porelo task how the build of its push went on GitHub or Forgejo.
+
+- **Why a build failed**: when a task pushes `main` and its build fails, the task learns which job failed and reads
+  the end of that job's log.
+- **No token in the task**: the adapter runs on the host and receives the forge token from Porelo in each call.
+
+Install the adapter for the forge from Porelo's package repositories, `sudo apt install porelo-adapter-github` or
+`porelo-adapter-forgejo` (`dnf` on Fedora); the [documentation](doc/index.md) says how a project names it.
+
+The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables, which speak `org.fuin.porelo.Build2`
+with Porelo, build against `porelo-build-api` and `porelo-wire` and receive the forge token in each call; the
+[contract suite](contract/README.md) tests them. See the [contributing guide](CONTRIBUTING.md) and the
+[security policy](SECURITY.md).

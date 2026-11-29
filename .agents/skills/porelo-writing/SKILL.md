@@ -3,7 +3,7 @@ name: porelo-writing
 description: Porelo rules for decisions and published text: decisions.md, findings from third-party sources, the scan for machine names before a hand-over. Use when writing documentation or a decision and before a hand-over.
 ---
 
-> **BEGIN Shared Skill porelo-writing** · sha256 `80c0c526727cc36d` · changed 2026-11-20T07:25Z
+> **BEGIN Shared Skill porelo-writing** · sha256 `9837d58553baa3e5` · changed 2026-11-29T07:05Z
 
 # porelo-writing
 
@@ -19,6 +19,9 @@ description: Porelo rules for decisions and published text: decisions.md, findin
   in anything committed. Source and path references stay in the local review discussion; required
   license or copyright attribution is not removed under this writing rule, and a conflict is decided
   separately.
+- **A documentation landing page answers, in this order, what it is from the user's point of view with an example,
+  how to install it, and last a short technical overview**; technical details go into a page of their own. What it
+  is takes one plain sentence and a short list of points, each led by a few bold words, never running prose.
 - **Before every handover, scan tracked files for real machine names, addresses, accounts and home
   paths, and take them out.** Examples use documentation addresses (`192.0.2.x`, `example.org`) and
   fictional accounts.
@@ -45,4 +48,4 @@ description: Porelo rules for decisions and published text: decisions.md, findin
 - **A rule belongs in `.AGENTS.md` or a local skill only if it concerns local settings that cannot be shared
   through `AGENTS.md` and the repository's skills.**
 
-> **END Shared Skill porelo-writing** · sha256 `80c0c526727cc36d`
+> **END Shared Skill porelo-writing** · sha256 `9837d58553baa3e5`

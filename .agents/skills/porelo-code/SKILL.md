@@ -3,7 +3,7 @@ name: porelo-code
 description: Porelo rules for code and builds: downloads, input, comments, dot files, Maven, modules, READMEs, publishing, parent pom, NullAway, Javadoc, pins, snapshots, native images, licenses. Use when changing code, a pom, a workflow or a release.
 ---
 
-> **BEGIN Shared Skill porelo-code** · sha256 `d9cc2d4a12f33990` · changed 2026-11-23T06:05Z
+> **BEGIN Shared Skill porelo-code** · sha256 `c2ef3416cea43862` · changed 2026-11-29T06:40Z
 
 # porelo-code
 
@@ -55,7 +55,8 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **Every directory with a `pom.xml` has a `README.md`**: two or three sentences on what the module is
   and is not, a link to each of its submodules, and only the few technical facts that matter most, such
   as what it must never depend on; details are linked in `doc/`, never repeated. `porelo-release
-  check-readmes` holds it.
+  check-readmes` holds it. The repository's root `README.md` is a landing page and follows porelo-writing's
+  order for one, kept short.
 - **Only what another repository or an outsider builds against is published to Maven Central, each such
   module opting in; the root and every grouping module are never published.** Every published pom is
   flattened, so it names no parent and a consumer needs nothing but the module itself; `porelo-release
@@ -137,4 +138,4 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **A change to a shell script runs `./mvnw spotless:check` before Push ready** in every repository whose build
   checks shell scripts with shfmt through spotless, as `porelo-parent` does; CI fails on it.
 
-> **END Shared Skill porelo-code** · sha256 `d9cc2d4a12f33990`
+> **END Shared Skill porelo-code** · sha256 `c2ef3416cea43862`

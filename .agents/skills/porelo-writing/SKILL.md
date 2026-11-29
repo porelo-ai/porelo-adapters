@@ -3,7 +3,7 @@ name: porelo-writing
 description: Porelo rules for decisions and published text: decisions.md, findings from third-party sources, the scan for machine names before a hand-over. Use when writing documentation or a decision and before a hand-over.
 ---
 
-> **BEGIN Shared Skill porelo-writing** · sha256 `9837d58553baa3e5` · changed 2026-11-29T07:05Z
+> **BEGIN Shared Skill porelo-writing** · sha256 `37202cb86fded3f2` · changed 2026-11-29T07:20Z
 
 # porelo-writing
 
@@ -22,6 +22,20 @@ description: Porelo rules for decisions and published text: decisions.md, findin
 - **A documentation landing page answers, in this order, what it is from the user's point of view with an example,
   how to install it, and last a short technical overview**; technical details go into a page of their own. What it
   is takes one plain sentence and a short list of points, each led by a few bold words, never running prose.
+- **Every documentation page is either a user page or a technical page**: a user page says what a person does
+  and sees (the landing page, getting started, using it); a technical page says how it works inside, why, and
+  every edge case. A user page links its technical page in one line, "In detail: ...".
+- **A user page is written in plain language and built from scenarios**: each section opens with what the reader
+  wants ("You want to approve an agent's work"), shows it as an example (the command or click, then what
+  appears), and keeps to short sentences and everyday words; a term is explained, or linked, where it first
+  appears.
+- **A user page is structured, not running prose**: a procedure is a numbered list, choices are a bulleted list,
+  a paragraph holds about three sentences at most, and an edge case, a timing, a refusal or a reason goes to the
+  technical page.
+- **A technical page may be dense but stays structured**: headings per subject, lists and tables before prose,
+  and no paragraph much longer than about a hundred words.
+- **`doc/decisions.md` stays in the repository and out of the published documentation site**; a page that links
+  it reaches it in the repository.
 - **Before every handover, scan tracked files for real machine names, addresses, accounts and home
   paths, and take them out.** Examples use documentation addresses (`192.0.2.x`, `example.org`) and
   fictional accounts.
@@ -48,4 +62,4 @@ description: Porelo rules for decisions and published text: decisions.md, findin
 - **A rule belongs in `.AGENTS.md` or a local skill only if it concerns local settings that cannot be shared
   through `AGENTS.md` and the repository's skills.**
 
-> **END Shared Skill porelo-writing** · sha256 `9837d58553baa3e5`
+> **END Shared Skill porelo-writing** · sha256 `37202cb86fded3f2`

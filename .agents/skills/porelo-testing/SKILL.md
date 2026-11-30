@@ -3,7 +3,7 @@ name: porelo-testing
 description: Porelo test rules: the pyramid, red first, what a test guards, independence, flaky tests, reruns after a failure, document checks before a hand-over. Use when writing, running or judging tests.
 ---
 
-> **BEGIN Shared Skill porelo-testing** · sha256 `95cffea0cd584f87` · changed 2026-11-21T16:39Z
+> **BEGIN Shared Skill porelo-testing** · sha256 `03eb24fed8be0ebd` · changed 2026-11-30T16:34Z
 
 # porelo-testing
 
@@ -49,6 +49,10 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
 - **What only reads wrong is fixed, not guarded:** a wording, a label, a colour, a layout, the order
   of an output, a translation, formatting the formatter already checks. Nobody writes a test for it.
   A test that holds a text verbatim is deleted when the text changes, not changed with it.
+- **A test covers production code, never the text of a workflow**: no test reads a file under `.github/workflows` or
+  an action's `action.yml` to pin its shape, nor cuts a step's `run:` out of one to run it. A workflow is proven by
+  its run on GitHub; code worth a test lives in a script the workflow calls, tested on real input, and a workflow rule
+  every repository shares belongs in `check-actions` or the *Shared rules check*.
 - **Before a test is written, it names the harm it prevents.** If it cannot, it is not written. A
   finding of a reading that names none is fixed without a test.
 - **A defect that can do harm is fixed only after a unit or integration test reproduces it.** The
@@ -103,4 +107,4 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
   skipped test by name and each rerun after a failure**; new tests follow the pyramid and name the harm they guard.
   Old tests are not rewritten for the pyramid alone.
 
-> **END Shared Skill porelo-testing** · sha256 `95cffea0cd584f87`
+> **END Shared Skill porelo-testing** · sha256 `03eb24fed8be0ebd`

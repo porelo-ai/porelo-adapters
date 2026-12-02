@@ -32,7 +32,8 @@ jobs:
         name: Build, packages and publish
         # Pinned, not ubuntu-latest: the packages' C library floor is measured on what this builds.
         runs-on: ubuntu-24.04
-        timeout-minutes: 45
+        # One outage may spend the 15 min a fetch is tried for, and that beside the build must not end the job.
+        timeout-minutes: 75
         # Whether this run publishes, and whether it only publishes: a dispatch with publish_only on main runs no test or
         # check and publishes the snapshot as a push to main does. Anywhere else the input changes nothing.
         env:
@@ -51,63 +52,27 @@ jobs:
               id: pinned-jdk
               uses: ./.github/actions/pinned-jdk
 
-            # check-package-version reads the built .rpm with rpm, which the image is not promised to have; the archive is
-            # called only on a cache miss, so its outages fail no Build once the cache holds the packages.
+            # check-package-version reads the built .rpm with rpm, which the image is not promised to have. Then the part of
+            # the pinned list it lacks is installed, so a pin never downgrades what the image ships.
             - name: rpm, to read the built package
               id: rpm
               run: |
-                  set -eu
+                  set -euo pipefail
                   if command -v rpm; then
-                      rpm --version
-                      echo "present=true" >> "$GITHUB_OUTPUT"
-                  else
-                      echo "present=false" >> "$GITHUB_OUTPUT"
-                      echo "key=rpm-debs-$RUNNER_OS-${ImageOS:?the runner names no image}-${ImageVersion:?the runner names no image version}" >> "$GITHUB_OUTPUT"
+                      exit 0
                   fi
+                  missing=
+                  while IFS= read -r pin; do
+                      have=$(dpkg-query -W -f='${db:Status-Status}' "${pin%%=*}" 2> /dev/null) || have=
+                      [ "$have" = installed ] || missing+="$pin "
+                  done < packages/ubuntu-24.04.list
+                  [ -n "$missing" ] || { echo "::error::every pinned package is installed, and rpm is missing"; exit 1; }
+                  echo "missing=$missing" >> "$GITHUB_OUTPUT"
 
-            # Keyed by the runner image, so a new image leaves the old entry unread, and GitHub deletes it after seven days.
-            - name: Restore the rpm packages
-              id: rpm-cache
-              if: steps.rpm.outputs.present != 'true'
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            - if: steps.rpm.outputs.missing != ''
+              uses: ./.github/actions/porelo-fetch/packages
               with:
-                  path: ~/.cache/porelo-apt/rpm
-                  key: ${{ steps.rpm.outputs.key }}
-
-            - name: Download the rpm packages
-              if: steps.rpm.outputs.present != 'true' && steps.rpm-cache.outputs.cache-hit != 'true'
-              run: |
-                  set -eu
-                  archives="$HOME/.cache/porelo-apt/rpm"
-                  mkdir -p "$archives/partial"
-                  sudo apt-get update -o Acquire::Retries=5 \
-                      || { echo "::error::apt-get update failed for the rpm packages"; exit 1; }
-                  sudo apt-get install --download-only -y -o Acquire::Retries=5 -o "Dir::Cache::archives=$archives" rpm \
-                      || { echo "::error::apt-get download failed for the rpm packages"; exit 1; }
-                  sudo chown -R "$USER" "$archives"
-                  rm -rf "$archives/partial" "$archives/lock"
-                  set -- "$archives"/*.deb
-                  if [ ! -f "$1" ]; then
-                      echo "::error::apt-get downloaded no .deb files for rpm"
-                      exit 1
-                  fi
-
-            - name: Install the cached rpm packages
-              if: steps.rpm.outputs.present != 'true'
-              run: |
-                  set -eu
-                  sudo dpkg -i "$HOME"/.cache/porelo-apt/rpm/*.deb
-                  if ! command -v rpm; then
-                      echo "::error::rpm is still missing after the install"
-                      exit 1
-                  fi
-
-            - name: Save the rpm packages
-              if: steps.rpm.outputs.present != 'true' && steps.rpm-cache.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ~/.cache/porelo-apt/rpm
-                  key: ${{ steps.rpm.outputs.key }}
+                  packages: ${{ steps.rpm.outputs.missing }}
 
             # -DskipTests under publish_only alone. The dist profile's checks are no tests and run either way: they need the
             # binary and the packages it is packed into - the reader against the C library and zlib both declare, and the
@@ -218,10 +183,11 @@ jobs:
                   OSS_SONATYPE_TOKEN: ${{ secrets.OSS_SONATYPE_TOKEN }}
               run: ./mvnw -B -s settings.xml -Pcentral-sonatype-release deploy
 
-            # Curl alone, so no downloaded tool runs beside the token; the token reaches it as config on standard input,
+            # Curl alone, so no downloaded tool runs beside the token here; the token reaches it as config on standard input,
             # so neither a file nor a command line holds it. A .deb without its properties is stored and never indexed.
             - name: Publish the packages
-              timeout-minutes: 5
+              # Longer than the 15 min one fetch is tried for, with what the others need.
+              timeout-minutes: 30
               if: env.PUBLISH == 'true'
               env:
                   JF_URL: ${{ vars.JF_URL }}
@@ -234,6 +200,7 @@ jobs:
                       *) echo "::error::variable JF_URL is '$JF_URL', not an https:// address the token may go to"; exit 1 ;;
                   esac
                   base="${JF_URL%/}/artifactory"
+                  . .github/scripts/artifactory.sh
                   # A glob that matches several files would shift put's arguments and upload the wrong thing.
                   only() {
                       [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one package, matched: $*" >&2; exit 1; }
@@ -247,7 +214,8 @@ jobs:
                   if [ "$CHANNEL" = releases ]; then
                       # Read into a file, so an index that cannot be read stops the release rather than reading as
                       # "not published": a published release is never replaced, as on Central.
-                      curl -sSfL --retry 5 --retry-all-errors --proto =https --proto-redir =https --max-time 60 -o "$RUNNER_TEMP/published-index" "$base/porelo-dist-deb/dists/releases/main/binary-amd64/Packages" \
+                      pinned_retry --attempt 60 "the release index" \
+                          curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/published-index" "$base/porelo-dist-deb/dists/releases/main/binary-amd64/Packages" \
                           || { echo "::error::the release index could not be read, so whether this release is published is unknown"; exit 1; }
                       for forge in github forgejo; do
                           if grep -qxF "Filename: pool/main/p/porelo-adapter-$forge/$(basename "${deb[$forge]}")" "$RUNNER_TEMP/published-index"; then
@@ -256,39 +224,24 @@ jobs:
                       done
                   fi
                   [ -n "$JF_ACCESS_TOKEN" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
-                  # Assigned first, so a checksum that cannot be computed stops here instead of sending an empty header,
-                  # which curl drops; Artifactory checks the bytes against both. Only a 2xx is an upload: curl's -f
-                  # passes a redirect, which put does not follow, so the token stays with this host.
-                  put() {
-                      local sha1 sha256 status
-                      sha1="$(sha1sum "$1" | cut -d' ' -f1)"
-                      sha256="$(sha256sum "$1" | cut -d' ' -f1)"
-                      echo "  put   $2$(basename "$1")"
-                      status="$(printf 'header = "Authorization: Bearer %s"\n' "$JF_ACCESS_TOKEN" \
-                          | curl -fsS --retry 5 --retry-all-errors --proto =https --max-time 120 -K - -o /dev/null -w '%{http_code}' -T "$1" \
-                              -H "X-Checksum-Sha1: $sha1" -H "X-Checksum-Sha256: $sha256" \
-                              "$base/$2$(basename "$1")${3:+;$3}")"
-                      case "$status" in
-                          2??) ;;
-                          *) echo "::error::Artifactory answered $status to the upload of $(basename "$1"), not a 2xx"; exit 1 ;;
-                      esac
-                  }
                   for forge in github forgejo; do
-                      put "${deb[$forge]}" "porelo-dist-deb/pool/main/p/porelo-adapter-$forge/" \
+                      artifactory_put "${deb[$forge]}" "porelo-dist-deb/pool/main/p/porelo-adapter-$forge/" \
                           "deb.distribution=${CHANNEL};deb.component=main;deb.architecture=amd64"
-                      put "${rpm[$forge]}" "porelo-dist-rpm/${CHANNEL}/"
+                      artifactory_put "${rpm[$forge]}" "porelo-dist-rpm/${CHANNEL}/"
                   done
 
-            # Uploaded is not installable. Read anonymously, as an installer sees it, into a variable before grep: grep
-            # leaving a pipe early would fail curl under pipefail on a large index.
+            # Uploaded is not installable. Read anonymously, as an installer sees it, into a file before grep: grep leaving a
+            # pipe early would fail curl under pipefail on a large index.
             - name: The package is indexed, not merely stored
-              timeout-minutes: 12
+              # Longer than the 15 min one fetch is tried for, with what the others need.
+              timeout-minutes: 30
               if: env.PUBLISH == 'true'
               env:
                   JF_URL: ${{ vars.JF_URL }}
                   CHANNEL: ${{ steps.channel.outputs.channel }}
               run: |
                   set -euo pipefail
+                  . .github/actions/porelo-fetch/pinned.sh
                   index="${JF_URL%/}/artifactory/porelo-dist-deb/dists/${CHANNEL}/main/binary-amd64/Packages"
                   for forge in github forgejo; do
                       set -- adapters/$forge/target/*.deb
@@ -297,24 +250,44 @@ jobs:
                       tries=0
                       indexed=false
                       while [ "$tries" -lt 20 ]; do
-                          if packages="$(curl -sSfL --proto =https --proto-redir =https --max-time 10 "$index" 2>"$RUNNER_TEMP/index-error")"; then
-                              if grep -qxF "Filename: pool/main/p/porelo-adapter-$forge/$DEB" <<< "$packages"; then
-                                  echo "  OK    the Debian index lists $DEB"
-                                  indexed=true
-                                  break
-                              fi
-                              last="the index does not list it"
-                          else
-                              last="$(cat "$RUNNER_TEMP/index-error")"
+                          # A read that fails for good ends the step with what curl said.
+                          pinned_retry --attempt 60 "the Debian index" \
+                              curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/snapshot-index" "$index"
+                          if grep -qxF "Filename: pool/main/p/porelo-adapter-$forge/$DEB" "$RUNNER_TEMP/snapshot-index"; then
+                              echo "  OK    the Debian index lists $DEB"
+                              indexed=true
+                              break
                           fi
                           tries=$((tries + 1))
                           sleep 6
                       done
                       if [ "$indexed" != true ]; then
-                          echo "::error::$DEB is not in $index after $tries reads; the last: $last"
+                          echo "::error::$DEB is not in $index after $tries reads"
                           exit 1
                       fi
                   done
+
+            # Fetched here, before any step holds the token: the next one runs these jars and fetches no tool.
+            - name: The tool that copies the pins
+              if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
+              run: |
+                  set -eu
+                  ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath
+                  [ -s target/release-classpath ] || { echo "::error::porelo-release has no class path"; exit 1; }
+
+            # The one step where a downloaded tool runs beside the token: porelo-release reads downloads.yml, checks each
+            # pin's digest and copies it, at the version the parent pins, and is there already.
+            - name: The second copies of what is pinned
+              timeout-minutes: 20
+              if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
+              env:
+                  JF_URL: ${{ vars.JF_URL }}
+                  JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+              run: |
+                  set -eu
+                  [ -n "$JF_URL" ] || { echo "::error::variable JF_URL is not set"; exit 1; }
+                  [ -n "$JF_ACCESS_TOKEN" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
+                  "$JAVA_HOME/bin/java" -cp "$(cat target/release-classpath)" org.fuin.porelo.release.Main pinned-mirror
 
             # Even after a failure, so what the job fetched is not asked of Central again.
             - if: always()

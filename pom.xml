@@ -213,6 +213,42 @@
                             <commandlineArgs>-classpath %classpath org.fuin.porelo.release.Main check-actions ${maven.multiModuleProjectDirectory}/.github</commandlineArgs>
                         </configuration>
                     </execution>
+                    <!-- No outside fetch beside the shared scripts, as downloads.yml says. -->
+                    <execution>
+                        <id>check-fetches</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>${java.home}/bin/java</executable>
+                            <includeProjectDependencies>false</includeProjectDependencies>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <executableDependency>
+                                <groupId>org.fuin.porelo</groupId>
+                                <artifactId>porelo-release</artifactId>
+                            </executableDependency>
+                            <commandlineArgs>-classpath %classpath org.fuin.porelo.release.Main check-fetches ${maven.multiModuleProjectDirectory}</commandlineArgs>
+                        </configuration>
+                    </execution>
+                    <!-- porelo-release's class path as a file, for a step that runs it without Maven. -->
+                    <execution>
+                        <id>release-classpath</id>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>echo</executable>
+                            <outputFile>${project.build.directory}/release-classpath</outputFile>
+                            <includeProjectDependencies>false</includeProjectDependencies>
+                            <includePluginDependencies>true</includePluginDependencies>
+                            <executableDependency>
+                                <groupId>org.fuin.porelo</groupId>
+                                <artifactId>porelo-release</artifactId>
+                            </executableDependency>
+                            <commandlineArgs>%classpath</commandlineArgs>
+                        </configuration>
+                    </execution>
                     <!-- The shared block of AGENTS.md carries the hash of its text, so a copy edited on its own fails. -->
                     <execution>
                         <id>check-shared</id>

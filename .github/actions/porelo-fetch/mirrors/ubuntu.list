@@ -1,0 +1,4 @@
+http://azure.archive.ubuntu.com/ubuntu/	priority:1
+http://archive.ubuntu.com/ubuntu/	priority:2
+http://mirrors.edge.kernel.org/ubuntu/	priority:3
+http://ftp.fau.de/ubuntu/	priority:4

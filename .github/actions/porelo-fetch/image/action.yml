@@ -1,0 +1,82 @@
+# Container images pinned by digest, fetched as OCI archives that keep their digest, from the registry first and
+# Artifactory's porelo-images second, by the one rule of pinned.sh, and kept in actions/cache keyed by the digests, so
+# a registry's outage leaves a warm run green. The archives are loaded by `porelo-image.sh load` in the step that needs
+# the image. Needs the repository's own copy of this folder: pinned.sh, porelo-image.sh and, to install skopeo,
+# porelo-packages.sh, which check-shared holds byte for byte.
+name: Pinned images
+description: Fetches container images by digest as OCI archives, from the registry or the second source, checked against the digest, and caches them.
+inputs:
+    references:
+        description: The images, one per line, each <registry>/<path>@sha256:<64 hex>, with a tag before the @ if wanted. A tag alone is refused.
+        required: true
+    directory:
+        description: Where the archives lie, <digest>.tar each.
+        required: false
+        default: ${{ runner.temp }}/porelo-images
+    skopeo-version:
+        description: The skopeo package version to install through porelo-packages where the runner has no skopeo.
+        required: false
+        default: ''
+outputs:
+    key:
+        description: The key of the cache entry restored, or saved by this job; empty where neither.
+        value: >-
+            ${{ steps.cache.outputs.cache-matched-key
+            || (steps.save.outcome == 'success' && steps.cache.outputs.cache-primary-key) || '' }}
+runs:
+    using: composite
+    steps:
+        # The key is the hash of the digests, so a new pin starts a new entry and an unused one ages out.
+        - name: The images' cache key
+          id: key
+          shell: bash
+          env:
+              REFERENCES: ${{ inputs.references }}
+          run: |
+              set -euo pipefail
+              digests=$(printf '%s\n' "$REFERENCES" | sed '/^[[:space:]]*$/d' | sed 's/.*@sha256://' | sort -u)
+              if [ -z "$digests" ] || printf '%s\n' "$digests" | grep -Eqv '^[0-9a-f]{64}$'; then
+                  echo "::error::the references name no image pinned by a sha256 digest"
+                  exit 1
+              fi
+              echo "key=porelo-images-$(printf '%s\n' "$digests" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          id: cache
+          with:
+              path: ${{ inputs.directory }}
+              key: ${{ steps.key.outputs.key }}
+
+        # Only where the archives are not all there: a warm run reaches no network and needs no skopeo.
+        - name: Install skopeo where it is missing
+          if: steps.cache.outputs.cache-hit != 'true'
+          shell: bash
+          env:
+              SKOPEO_VERSION: ${{ inputs.skopeo-version }}
+          run: |
+              set -euo pipefail
+              command -v skopeo >/dev/null && exit 0
+              [ -n "$SKOPEO_VERSION" ] || { echo "::error::skopeo is missing and no skopeo-version is given"; exit 1; }
+              . /etc/os-release
+              bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" install "$ID-$VERSION_ID" "skopeo=$SKOPEO_VERSION"
+
+        # Each image the cache lacks, whole and checked; one already in the directory that checks is kept.
+        - name: Fetch the images
+          shell: bash
+          env:
+              REFERENCES: ${{ inputs.references }}
+              DIRECTORY: ${{ inputs.directory }}
+          run: |
+              set -euo pipefail
+              while read -r reference; do
+                  [ -n "$reference" ] || continue
+                  bash "$GITHUB_ACTION_PATH/../porelo-image.sh" fetch "$reference" "$DIRECTORY"
+              done <<< "$REFERENCES"
+
+        # Saved at once, so a run that fails later still leaves the images for the next.
+        - if: steps.cache.outputs.cache-hit != 'true'
+          id: save
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ inputs.directory }}
+              key: ${{ steps.key.outputs.key }}

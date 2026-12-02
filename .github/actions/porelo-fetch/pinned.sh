@@ -1,11 +1,13 @@
 # shellcheck shell=bash
-# The one rule by which a pinned download is tried again, sourced by the steps of this action and by any script that
+# The one rule by which a pinned download is tried again, sourced by the steps of an action and by any script that
 # fetches something pinned (shfmt, the wrapper's Maven, fd, ripgrep, Node): the same numbers as porelo-pinned-rule's
 # PinnedRetry, which a test in porelo-machines holds this file to. The pauses double from 15 s, none longer than 5 min,
 # until 15 min of pauses are spent, the last one cut to fit: 15 30 60 120 240 300 135, eight attempts in all. GitHub's
 # release downloads answered 504 for over ten minutes on 2026-11-08.
 # The 15 min are also a deadline from the start of the first attempt, the attempts' own time counted: no attempt starts
 # later, and a pause is cut so the next one starts by then. A failing attempt took 2 min on 2026-11-08.
+# One attempt ends when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so a
+# host that accepts and never answers costs an attempt, not the job's timeout.
 # The time is the system's uptime, which no caller resets and no clock step moves.
 # pinned_fetch tries again only what may be better next time: a 5xx, or a connection that failed, timed out or broke
 # off. A 4xx, a refused certificate and a full disk are not tried again at the same source, and a wrong digest fails
@@ -24,6 +26,9 @@
 pinned_attempts=8
 pinned_first_deadline=600
 pinned_first_attempts=3
+pinned_attempt=600
+pinned_stall_bytes=1024
+pinned_stall=60
 pinned_mirror=https://fuinorg.jfrog.io/artifactory/porelo-files
 
 pinned_now() { # whole seconds on a clock that only counts up; a test replaces it
@@ -115,14 +120,15 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
         elapsed=$(($(pinned_now) - start))
         most=$((deadline - elapsed))
         [ "$most" -ge 30 ] || most=30
-        [ "$most" -le 600 ] || most=600
+        [ "$most" -le "$pinned_attempt" ] || most=$pinned_attempt
         part=$(mktemp "$file.XXXXXX") || return 1
         exit=0
         next=$url
         # The mirror is read without a token, wherever it is.
         if [ "$role" != mirror ] && pinned_token_for "$url"; then
             answer=$(printf 'header = "Authorization: Bearer %s"\n' "$PORELO_PINNED_GITHUB_TOKEN" \
-                | curl -sS --proto '=https' --connect-timeout 30 --max-time "$most" -K - -o "$part" \
+                | curl -sS --proto '=https' --connect-timeout 30 --max-time "$most" \
+                    --speed-limit "$pinned_stall_bytes" --speed-time "$pinned_stall" -K - -o "$part" \
                     -w '%{http_code} %{redirect_url}' "$url") || exit=$?
             code=${answer%% *}
             next=
@@ -130,6 +136,7 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
         fi
         if [ -n "$next" ]; then
             code=$(curl -sS -L --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time "$most" \
+                --speed-limit "$pinned_stall_bytes" --speed-time "$pinned_stall" \
                 -o "$part" -w '%{http_code}' "$next") || exit=$?
         fi
         case $exit:$code in
@@ -168,24 +175,29 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
 }
 
 # For a fetch the script does not make itself and whose failure does not say why, such as the wrapper's Maven: every
-# failure is tried again, by the same pauses. The command runs in a subshell of its own under set -e, outside any
-# condition, so a function given stops at its first failing command; the caller's errexit is left as it was. Called as
-# a condition itself (`if pinned_retry ...`, `pinned_retry ... || ...`), bash ignores set -e all the way down, so a
-# function given there must chain its own steps with &&.
-pinned_retry() { # <what> <command>...: runs the command until it succeeds
-    local what=$1 attempt=1 wait start elapsed status errexit=
+# failure is tried again, by the same pauses. Each attempt is ended with all it started after --attempt seconds and
+# killed 10 s later, since a process left behind that holds the step's output open keeps the job waiting. It runs in a
+# subshell under set -e, so a function given stops at its first failing command, as long as pinned_retry is a statement
+# of its own and not a condition.
+pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command until it succeeds
+    local what attempt=1 wait start elapsed status errexit= most=$pinned_attempt
+    if [ "${1:-}" = --attempt ]; then
+        most=${2:-}
+        [[ $most =~ ^[1-9][0-9]*$ ]] || { echo "::error::pinned_retry: --attempt takes whole seconds" >&2; return 1; }
+        shift 2
+    fi
+    [ $# -ge 2 ] || { echo "::error::pinned_retry takes <what> <command>..." >&2; return 1; }
+    what=$1
     shift
     start=$(pinned_now) || return 1
     case $- in *e*) errexit=1 ;; esac
     while :; do
         set +e
-        (
-            set -e
-            "$@"
-        )
+        pinned_attempted "$most" "$@"
         status=$?
         [ -z "$errexit" ] || set -e
         [ "$status" -ne 0 ] || return 0
+        [ "$status" -ne 124 ] || status="$status, ended after $most s or by itself"
         elapsed=$(($(pinned_now) - start))
         if ! wait=$(pinned_pause "$attempt" "$elapsed"); then
             echo "::error::$what failed; given up after $attempt of at most $pinned_attempts attempts in" \
@@ -197,4 +209,36 @@ pinned_retry() { # <what> <command>...: runs the command until it succeeds
         sleep "$wait"
         attempt=$((attempt + 1))
     done
+}
+
+pinned_attempted() { # <seconds> <command>...: the command once, a program, builtin or function, in a subshell
+    # that has the caller's functions and variables; ended with all it started once the seconds are over, 124 then
+    local most=$1 group watch status=0 begun=$SECONDS monitor=
+    shift
+    case $- in *m*) monitor=1 ;; esac
+    # Job control gives the command a process group of its own, so it is ended with all it started; timeout would take
+    # programs alone, and its forms differ in what they kill.
+    set -m
+    (
+        set -e
+        "$@"
+    ) <&0 &
+    group=$!
+    (
+        # The system's own sleep, whatever stands first on the PATH.
+        command -p sleep "$most"
+        kill -TERM -- "-$group"
+        command -p sleep 10
+        kill -KILL -- "-$group"
+    ) </dev/null >/dev/null 2>&1 &
+    watch=$!
+    [ -n "$monitor" ] || set +m
+    wait "$group" 2>/dev/null || status=$?
+    if [ "$status" -ne 0 ] && [ $((SECONDS - begun)) -ge "$most" ]; then
+        kill -KILL -- "-$group" 2>/dev/null || :
+        status=124
+    fi
+    kill -KILL -- "-$watch" 2>/dev/null || :
+    wait "$watch" 2>/dev/null || :
+    return "$status"
 }

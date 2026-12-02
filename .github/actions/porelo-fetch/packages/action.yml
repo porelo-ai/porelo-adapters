@@ -1,0 +1,56 @@
+# Installs pinned distribution packages by the shared mirror lists, kept in the Actions cache under the distribution,
+# the pinned list and the mirror lists. A hit reaches no mirror; a hit that does not do on this runner is fetched again.
+name: Pinned packages
+description: Installs pinned distribution packages from the Actions cache or the shared mirrors.
+inputs:
+    packages:
+        description: One <name>=<version> per line.
+        required: true
+runs:
+    using: composite
+    steps:
+        - name: The packages' cache key
+          id: key
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: |
+              set -euo pipefail
+              . /etc/os-release
+              read -ra pins <<< "$(tr '\n' ' ' <<< "$PACKAGES")"
+              key=$(bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" key "$ID-$VERSION_ID" "${pins[@]}")
+              echo "key=$key" >> "$GITHUB_OUTPUT"
+
+        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          id: cache
+          with:
+              path: ~/.cache/porelo-pinned/packages/${{ steps.key.outputs.key }}
+              key: porelo-packages-${{ steps.key.outputs.key }}
+
+        # Filled and saved before anything is installed, so the entry holds what this runner needs of the list.
+        - name: The packages, fetched where the cache lacks them
+          if: steps.cache.outputs.cache-hit != 'true'
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: |
+              set -euo pipefail
+              . /etc/os-release
+              read -ra pins <<< "$(tr '\n' ' ' <<< "$PACKAGES")"
+              bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" download "$ID-$VERSION_ID" "${pins[@]}"
+
+        - if: steps.cache.outputs.cache-hit != 'true'
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ~/.cache/porelo-pinned/packages/${{ steps.key.outputs.key }}
+              key: porelo-packages-${{ steps.key.outputs.key }}
+
+        - name: The packages installed
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: |
+              set -euo pipefail
+              . /etc/os-release
+              read -ra pins <<< "$(tr '\n' ' ' <<< "$PACKAGES")"
+              bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" install "$ID-$VERSION_ID" "${pins[@]}"

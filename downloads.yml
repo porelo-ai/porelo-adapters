@@ -1,0 +1,91 @@
+# Every outside host this repository's builds and its scripts run by hand fetch from.
+# Left out: the forge's own snapshot registry, which settings.xml names by MAVEN_SNAPSHOTS_URL alone.
+hosts:
+    # The wrapper's Maven, in every workflow; the digest is the wrapper's own.
+    - host: repo.maven.apache.org
+      kind: file
+      mechanism: pinned_fetch
+      pins:
+          - file: .mvn/wrapper/maven-wrapper.properties
+            url: distributionUrl
+            sha256: distributionSha256Sum
+
+    # The GraalVM and shfmt, in every workflow; the exempt task image fetches both by curl.
+    - host: github.com
+      kind: file
+      mechanism: pinned_fetch
+      reason: porelo-machines holds the GraalVM's pin, and porelo-buildtools writes both second copies.
+
+    # The actions and the checkout.
+    - host: github.com
+      kind: api
+      mechanism: none
+      reason: GitHub's runner fetches the actions, pinned by commit, and the checkout; nothing else serves them.
+
+    # delete-runs.yml, started by hand.
+    - host: api.github.com
+      kind: api
+      mechanism: none
+      reason: A manual workflow deletes runs through gh; only GitHub holds them.
+
+    # Maven Central, in every workflow.
+    - host: repo.maven.apache.org
+      kind: registry
+      mechanism: none
+      reason: GitHub's cache holds what a build resolved; no second source exists.
+
+    # Central's snapshots, in every workflow.
+    - host: central.sonatype.com
+      kind: registry
+      mechanism: none
+      reason: GitHub's cache holds what a build resolved; no second source exists.
+
+    # A tag's deployment to Central.
+    - host: central.sonatype.com
+      kind: api
+      mechanism: none
+      reason: The publish target itself; a failed deployment is run again by hand.
+
+    # rpm, where the runner lacks it: the mirrors porelo-packages asks in order.
+    - host: azure.archive.ubuntu.com
+      kind: package
+      mechanism: porelo-packages
+    - host: archive.ubuntu.com
+      kind: package
+      mechanism: porelo-packages
+    - host: mirrors.edge.kernel.org
+      kind: package
+      mechanism: porelo-packages
+    - host: ftp.fau.de
+      kind: package
+      mechanism: porelo-packages
+
+    # The publish steps' reads and uploads.
+    - host: fuinorg.jfrog.io
+      kind: api
+      mechanism: pinned_retry
+
+    # The task image's base, by digest in porelo.yml.
+    - host: docker.io
+      kind: image
+      mechanism: none
+      reason: Podman pulls it where Porelo builds the task image, without the checkout and its shared scripts.
+
+    # The Forgejo the recording scripts under adapters/forgejo/src/test/record start.
+    - host: codeberg.org
+      kind: image
+      mechanism: none
+      reason: Pulled by hand for a recording, never in a build.
+    - host: code.forgejo.org
+      kind: image
+      mechanism: none
+      reason: The recording's Forgejo runner, pulled by hand, never in a build.
+
+check:
+    - .github/scripts
+
+exempt:
+    - file: .github/scripts/artifactory.sh
+      reason: Its curl uploads and fetches nothing, and runs inside the function pinned_retry is handed.
+    - file: porelo.yml
+      reason: Porelo builds the task image without the checkout, so its recipe cannot call the shared scripts.

@@ -28,6 +28,9 @@ jobs:
             - name: Every step pinned to a commit
               run: ./mvnw -B -q -s settings.xml -N exec:exec@check-actions
 
+            - name: No outside fetch beside the shared scripts
+              run: ./mvnw -B -q -s settings.xml -N exec:exec@check-fetches
+
             # A file that does not load, or names no trigger or no job, is a workflow GitHub would not run.
             - name: Every workflow loads, with its triggers and jobs
               run: |

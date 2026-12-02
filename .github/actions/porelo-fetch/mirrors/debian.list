@@ -1,0 +1,4 @@
+http://deb.debian.org/debian/	priority:1
+http://cloudfront.debian.net/debian/	priority:2
+http://mirrors.edge.kernel.org/debian/	priority:3
+http://ftp.fau.de/debian/	priority:4

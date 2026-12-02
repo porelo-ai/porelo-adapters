@@ -3,7 +3,7 @@ name: porelo-code
 description: Porelo rules for code and builds: downloads, input, comments, dot files, Maven, modules, READMEs, publishing, parent pom, NullAway, Javadoc, pins, snapshots, native images, licenses. Use when changing code, a pom, a workflow or a release.
 ---
 
-> **BEGIN Shared Skill porelo-code** · sha256 `c2ef3416cea43862` · changed 2026-11-29T06:40Z
+> **BEGIN Shared Skill porelo-code** · sha256 `10669225ddb26050` · changed 2026-12-02T15:41Z
 
 # porelo-code
 
@@ -12,6 +12,13 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **Every download follows redirects (`curl -L`), since any server may answer with one, and is
   checked against the digest its source names before it is used.** Credentials are never passed on
   to another host (`--location-trusted` is never used).
+- **Every outside fetch in a build, a test or a release goes through the shared mechanisms, never its own `curl`,
+  `apt-get`, `dnf`, `docker pull` or `podman pull`**: `pinned_fetch` and `pinned_retry`, `porelo-packages`,
+  `porelo-image` and the wrapper script of the folder `porelo-fetch`. Each has a time limit per attempt, a bounded
+  number of attempts and a cache, a second source or both; a fetch that can have neither is named in `downloads.yml`
+  with its reason. Maven's and Gradle's registries have GitHub's cache alone. A fallback is permanent, never taken
+  out once the first source answers again. `downloads.yml` names every outside host, and
+  `porelo-release check-fetches` refuses a bare fetch or a `downloads.yml` that does not hold.
 - **Input from outside - upstream metadata, the environment, a file or an answer from another
   program - is validated before it reaches a file, a command or a decision.**
 - **A binary run with more rights than its caller is taken by path and refused when it or its
@@ -44,8 +51,8 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
   plugin, since JetBrains supports only Gradle - named with the reason in its repository's own part. A
   file that cannot be Java - `mvnw`, or a script that runs where there is no Java yet - is named in its
   repository's own part with the reason, and no repository keeps a copy of a helper another one has.
-  There are two exceptions. One is `.github/actions/pinned-jdk/pinned.sh`, the rule for pinned downloads,
-  which a repository's `pinned-jdk` action copies unchanged from porelo-buildtools, since that step runs
+  There are two exceptions. One is the folder `.github/actions/porelo-fetch`, the shared scripts and mirror lists a
+  build fetches with, which a repository copies whole and unchanged from porelo-buildtools, since those steps run
   before there is Java; `check-shared` refuses a copy that differs. The other is porelo-planner's native
   executable, which a CI step downloads from Artifactory, pinned by version and sha256, and runs to check
   the repository's issues, stories, commits and pushes: a pinned download, never a copy kept in it.
@@ -138,4 +145,4 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **A change to a shell script runs `./mvnw spotless:check` before Push ready** in every repository whose build
   checks shell scripts with shfmt through spotless, as `porelo-parent` does; CI fails on it.
 
-> **END Shared Skill porelo-code** · sha256 `c2ef3416cea43862`
+> **END Shared Skill porelo-code** · sha256 `10669225ddb26050`

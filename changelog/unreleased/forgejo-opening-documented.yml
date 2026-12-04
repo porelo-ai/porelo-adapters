@@ -1,0 +1,2 @@
+title: The adapter documentation says that the Forgejo adapter opens the task's pull request with the build token, which then needs write:repository
+type: fixed

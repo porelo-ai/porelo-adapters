@@ -96,6 +96,19 @@ The adapter reads each workflow's single status.
 - **A job that never executed** has no log; this does not make the repository absent.
 - **Log tails, job counts and the total log budget** follow the build API's limits.
 
+### Opening the task's pull request
+
+The Forgejo adapter opens the pull request from a task's branch, with the build token the project's
+`builds.credential` names.
+
+- **Into the default branch**: it reads the repository's default branch and answers the pull request already open
+  from that branch of the same repository, never one from a fork, without opening a second one.
+- **Its title** is the one Porelo gives, or else the first line of the branch's newest commit.
+- **A cut-off opening**: when the call's time runs out after the request was sent, the next call finds the pull
+  request open and answers it.
+- **The token then needs `write:repository`** beside `read:repository`; a token that may only read is refused by
+  Forgejo, and the answer is a refused credential.
+
 ### A pull request's review on Forgejo
 
 Beside the build, the Forgejo adapter serves the same review contract, with what Forgejo's API holds:
@@ -103,7 +116,8 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
 - **A pull request's facts**, as on GitHub. It counts as approved at its head when every reviewer's last submitted
   verdict is an approval of that commit, neither dismissed nor stale; a review list longer than one call reads
   counts as not approved.
-- **The open pull request of a branch** of the same repository, never one from a fork; it never opens one.
+- **The open pull request of a branch** of the same repository, never one from a fork; opening one is the
+  build service's, as [above](#opening-the-tasks-pull-request).
 - **Its conversation, page by page**: each line comment of a submitted review as one result, a comment on the same
   file, side and line as the thread's first one counted as its reply. A thread is named by its first comment's ID
   and reads resolved when Forgejo shows who resolved it. A pending review is the reading account's own and is left

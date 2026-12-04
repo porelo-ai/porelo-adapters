@@ -50,8 +50,9 @@ builds:
 ```
 
 A GitHub token is fine-grained, with **Actions: Read** and **Contents: Read** on the repositories the tasks push to,
-and **Pull requests: Read and write** for reviews. A Forgejo token needs **read:repository**, and for reviews also
-**read:user** and **write:repository**. [How the adapters answer](adapters.md) says why each is needed.
+and **Pull requests: Read and write** for reviews. A Forgejo token needs **read:repository**, **write:repository**
+to open the task's pull request or write a review comment, and for reviews also **read:user**.
+[How the adapters answer](adapters.md) says why each is needed.
 
 ## How it works
 

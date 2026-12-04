@@ -53,6 +53,7 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                             ForgeContracts.REVIEW,
                             List.of("token"),
                             "read",
+                            "open",
                             "comment",
                             "thread-open",
                             "thread-resolve"),
@@ -206,6 +207,16 @@ public final class GitHubReader implements BuildReader, ReviewReader {
     public @Nullable String pullRequestOf(
             final ForgeAccess access, final String upstream, final String branch) {
         return review.pullRequestOf(access, upstream, branch);
+    }
+
+    /** Opens the branch's pull request into the default branch, or returns the open one. */
+    @Override
+    public org.fuin.porelo.build.api.PullRequest open(
+            final ForgeAccess access,
+            final String upstream,
+            final String branch,
+            final @Nullable String title) {
+        return review.open(access, upstream, branch, title);
     }
 
     /** Returns one page of a pull request's conversation. */

@@ -35,6 +35,13 @@ public final class PullRequestFacts {
     private static final Pattern REPOSITORY =
             Pattern.compile("/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100})/?");
 
+    private static final Pattern SCP =
+            Pattern.compile("(?:[^@/:\\s]+@)?([A-Za-z0-9.-]+):([^/:]+)/([^/:]+?)(?:\\.git)?/?");
+
+    private static final Pattern SSH_PATH = Pattern.compile("/([^/]+)/([^/]+?)(?:\\.git)?/?");
+
+    private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9._/-]{1,255}");
+
     private final GitHubClient client;
 
     /**
@@ -219,6 +226,94 @@ public final class PullRequestFacts {
         return new Address(path.group(1), repo, 0);
     }
 
+    /**
+     * Reads the repository an upstream names: its https web address, or an ssh address, {@code
+     * [user@]host:owner/repo[.git]} or {@code ssh://[user@]host[:port]/owner/repo[.git]}, whose
+     * host is the forge's web host. The token goes only to the API.
+     *
+     * @param api The REST base URL.
+     * @param upstream The upstream.
+     * @return Its owner and name, as an address of number 0.
+     * @throws IllegalArgumentException If the upstream is no repository of that forge.
+     */
+    public static Address upstream(URI api, String upstream) {
+        final Matcher scp = SCP.matcher(upstream);
+        if (scp.matches()) {
+            return onHost(api, scp.group(1), scp.group(2), scp.group(3));
+        }
+        if (upstream.regionMatches(true, 0, "ssh://", 0, "ssh://".length())) {
+            final URI given;
+            try {
+                given = new URI(upstream);
+            } catch (java.net.URISyntaxException ex) {
+                throw new IllegalArgumentException("not a URL", ex);
+            }
+            final Matcher path =
+                    given.getRawPath() == null ? null : SSH_PATH.matcher(given.getRawPath());
+            if (given.getHost() == null
+                    || given.getRawQuery() != null
+                    || given.getRawFragment() != null
+                    || path == null
+                    || !path.matches()) {
+                throw new IllegalArgumentException("the URL's path is not of the expected form");
+            }
+            return onHost(api, given.getHost(), path.group(1), path.group(2));
+        }
+        return repository(api, upstream);
+    }
+
+    private static Address onHost(URI api, String host, String owner, String repo) {
+        final String web = webHost(api);
+        final int colon = web.indexOf(':');
+        if (!host.equalsIgnoreCase(colon < 0 ? web : web.substring(0, colon))) {
+            throw new IllegalArgumentException("the URL is not on the forge api names");
+        }
+        if (!NAME.matcher(owner).matches()
+                || !NAME.matcher(repo).matches()
+                || dots(owner)
+                || dots(repo)) {
+            throw new IllegalArgumentException("the URL's path is not of the expected form");
+        }
+        return new Address(owner, repo, 0);
+    }
+
+    /**
+     * Refuses a branch git would not name, which also keeps it from altering a request's path:
+     * segments of {@code [A-Za-z0-9._-]}, none empty or starting with a dot.
+     *
+     * @param branch The name.
+     * @throws IllegalArgumentException If it is none.
+     */
+    public static void checkOpenBranch(String branch) {
+        if (!BRANCH.matcher(branch).matches()) {
+            throw new IllegalArgumentException("not a branch name");
+        }
+        for (final String segment : branch.split("/", -1)) {
+            if (segment.isEmpty() || segment.startsWith(".")) {
+                throw new IllegalArgumentException("not a branch name");
+            }
+        }
+    }
+
+    /**
+     * The pull request's https web address on a forge.
+     *
+     * @param host The web host.
+     * @param repository The repository.
+     * @param number The pull request's number.
+     * @return Its URL.
+     */
+    public static String webUrl(String host, Address repository, long number) {
+        return "https://"
+                + host
+                + "/"
+                + repository.owner()
+                + "/"
+                + repository.repo()
+                + "/pull/"
+                + number;
+    }
+
     private static Matcher matched(URI api, String url, Pattern form) {
         final URI uri;
         try {
@@ -371,14 +466,7 @@ public final class PullRequestFacts {
         if (open.isEmpty()) {
             return null;
         }
-        return "https://"
-                + host
-                + "/"
-                + upstream.owner()
-                + "/"
-                + upstream.repo()
-                + "/pull/"
-                + open.get(0).number();
+        return webUrl(host, upstream, open.get(0).number());
     }
 
     private List<PullRequestReview> reviews(String token, Address address) {

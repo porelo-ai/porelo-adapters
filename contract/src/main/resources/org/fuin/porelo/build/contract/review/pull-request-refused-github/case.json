@@ -1,0 +1,19 @@
+{
+  "method": "OpenPullRequest",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/porelo-ai-test/foo-2",
+    "branch": "porelo/t"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  },
+  "exchanges": [
+    "01.json",
+    "02.json",
+    "03.json",
+    "04.json"
+  ],
+  "source": "Recorded on github.com: a token that may only read is refused the opening for its missing permission."
+}

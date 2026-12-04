@@ -1,8 +1,13 @@
 package org.fuin.porelo.build.github.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.function.Supplier;
@@ -14,6 +19,8 @@ import org.fuin.porelo.forge.github.GitHubClient;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.Strictness;
+import org.fuin.porelo.forge.github.model.PullRequest;
+import org.fuin.porelo.forge.github.model.PullsCreateRequest;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,6 +31,22 @@ import org.jspecify.annotations.Nullable;
  * length, however many requests it takes.
  */
 public final class GitHubReview {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** The most of a branch's answer read; GitHub's is a few kilobytes. */
+    private static final int MOST_BRANCH_BYTES = 262144;
+
+    /** The version of GitHub's REST API the client sends, which the branch read sends too. */
+    private static final String API_VERSION = "2026-03-10";
+
+    /**
+     * What opening answered.
+     *
+     * @param url The pull request's https URL on the web host.
+     * @param opened Whether this call opened it, false for one already open.
+     */
+    public record Opened(String url, boolean opened) {}
 
     private final Supplier<HttpClient> http;
 
@@ -116,6 +139,205 @@ public final class GitHubReview {
                         new PullRequestFacts(rest(base, within))
                                 .openOf(token, repository, branch, PullRequestFacts.webHost(base)),
                 ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+    }
+
+    /**
+     * Opens the branch's pull request into the repository's default branch, or answers the one
+     * already open from it, so a call cut off before its answer finds it open when asked again. It
+     * is never sent twice: a create GitHub says it refused as a duplicate reads the open one again.
+     *
+     * @param api The REST base URL.
+     * @param token The token lent for this call.
+     * @param upstream The repository: its web address, or an ssh address on the same host.
+     * @param branch The repository's own branch to open from.
+     * @param title The title, or {@code null} or blank for the subject of the branch's newest
+     *     commit.
+     * @return The pull request's URL and whether this call opened it.
+     */
+    public Opened open(
+            String api, String token, String upstream, String branch, @Nullable String title) {
+        final HttpClient within = oneCall();
+        final URI base = base(api);
+        final PullRequestFacts.Address repository;
+        try {
+            repository = PullRequestFacts.upstream(base, upstream);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidArgument("upstream: " + ex.getMessage());
+        }
+        try {
+            PullRequestFacts.checkOpenBranch(branch);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidArgument("branch: " + ex.getMessage());
+        }
+        final String host = PullRequestFacts.webHost(base);
+        final GitHubClient rest = rest(base, within);
+        final PullRequestFacts facts = new PullRequestFacts(rest);
+        final String into =
+                reading(
+                                () -> rest.repository(token, repository.owner(), repository.repo()),
+                                ReviewFailure.Kind.NO_SUCH_PULL_REQUEST)
+                        .defaultBranch();
+        if (into == null || into.isEmpty()) {
+            throw new IllegalStateException("GitHub names no default branch for the repository");
+        }
+        final String open =
+                reading(
+                        () -> facts.openOf(token, repository, branch, host),
+                        ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+        if (open != null) {
+            return new Opened(open, false);
+        }
+        final String named =
+                title != null && !title.isBlank()
+                        ? title
+                        : subject(within, base, token, repository, branch);
+        final PullRequest created;
+        try {
+            created =
+                    rest.createPull(
+                            token,
+                            repository.owner(),
+                            repository.repo(),
+                            new PullsCreateRequest(
+                                    named, branch, null, into, null, null, null, null));
+        } catch (GitHubException ex) {
+            if (alreadyExists(ex)) {
+                final String found =
+                        reading(
+                                () -> facts.openOf(token, repository, branch, host),
+                                ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+                if (found != null) {
+                    return new Opened(found, false);
+                }
+            }
+            throw unopened(ex);
+        }
+        final Integer number = created.number();
+        if (number == null || number < 1) {
+            // It may stand; asking again finds it open.
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE,
+                    "GitHub answered the create with no number",
+                    null);
+        }
+        return new Opened(PullRequestFacts.webUrl(host, repository, number), true);
+    }
+
+    /**
+     * Whether GitHub refused a create because a pull request from the branch is already open: a 422
+     * whose error says so.
+     */
+    private static boolean alreadyExists(GitHubException failure) {
+        return failure.status() == 422
+                && (failure.forgeDetails().stream()
+                                .anyMatch(
+                                        detail -> detail.contains("A pull request already exists"))
+                        || String.valueOf(failure.forgeMessage())
+                                .contains("A pull request already exists"));
+    }
+
+    /**
+     * Why a create was not answered: a refused credential, a missing repository and a rate limit as
+     * the reading side names them; anything else may have opened it, so the call is retryable and
+     * the retry finds it open.
+     */
+    private static RuntimeException unopened(GitHubException failure) {
+        final RuntimeException named =
+                ReviewFailure.of(failure, false, ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+        if (named instanceof ReviewFailure && failure.status() != 0) {
+            return named;
+        }
+        return new ReviewFailure(
+                ReviewFailure.Kind.UNREACHABLE,
+                "GitHub did not answer the create: " + failure.getMessage(),
+                failure);
+    }
+
+    /**
+     * The first line of the message of the branch's newest commit, or the branch's name when it has
+     * none. Read here because the client has no call for a branch; the request carries the token to
+     * the API only and follows no redirect.
+     */
+    private String subject(
+            HttpClient within,
+            URI base,
+            String token,
+            PullRequestFacts.Address repository,
+            String branch) {
+        final HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        base.toString().replaceAll("/+$", "")
+                                                + "/repos/"
+                                                + repository.owner()
+                                                + "/"
+                                                + repository.repo()
+                                                + "/branches/"
+                                                + branch))
+                        .timeout(requestTimeout)
+                        .header("Accept", "application/vnd.github+json")
+                        .header("X-GitHub-Api-Version", API_VERSION)
+                        .header("Authorization", "Bearer " + token)
+                        .GET()
+                        .build();
+        final int status;
+        final byte[] body;
+        final boolean spent;
+        try {
+            final HttpResponse<InputStream> response =
+                    within.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            status = response.statusCode();
+            spent =
+                    response.headers().firstValue("retry-after").isPresent()
+                            || "0"
+                                    .equals(
+                                            response.headers()
+                                                    .firstValue("x-ratelimit-remaining")
+                                                    .orElse(""));
+            try (InputStream in = response.body()) {
+                body = in.readNBytes(MOST_BRANCH_BYTES + 1);
+            }
+        } catch (IOException ex) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, "GitHub did not answer the branch read", ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, "the branch read was interrupted", ex);
+        }
+        final JsonNode answer;
+        try {
+            answer = body.length > MOST_BRANCH_BYTES ? null : JSON.readTree(body);
+        } catch (IOException ex) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, "GitHub's branch answer is no JSON", ex);
+        }
+        final String said = answer == null ? "" : answer.path("message").asText("");
+        if (status == 401
+                || status == 403
+                        && (said.startsWith("Resource not accessible by")
+                                || said.startsWith(
+                                        "Resource protected by organization SAML enforcement"))) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.CREDENTIAL_REFUSED, "GitHub refused the token", null);
+        }
+        if (status == 429 || status == 403 && spent) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.RATE_LIMITED, "GitHub's rate limit is spent", null);
+        }
+        if (status == 404 || status == 422) {
+            // No branch to open a pull request from, as the forge says now.
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
+        }
+        if (status / 100 != 2 || answer == null) {
+            throw new IllegalStateException("GitHub answered " + status + " for the branch");
+        }
+        final String message = answer.path("commit").path("commit").path("message").asText("");
+        final String text = message.strip();
+        final int end = text.indexOf('\n');
+        final String first = (end < 0 ? text : text.substring(0, end)).strip();
+        return first.isEmpty() ? branch : first;
     }
 
     /**

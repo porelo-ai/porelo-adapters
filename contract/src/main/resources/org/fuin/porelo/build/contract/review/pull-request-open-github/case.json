@@ -1,0 +1,19 @@
+{
+  "method": "OpenPullRequest",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/porelo-ai-test/foo-2",
+    "branch": "porelo/t"
+  },
+  "expected": {
+    "answer": {
+      "url": "{{web}}/porelo-ai-test/foo-2/pull/1",
+      "opened": false
+    }
+  },
+  "exchanges": [
+    "01.json",
+    "02.json"
+  ],
+  "source": "Recorded on github.com: the one open from porelo/t into the default branch is answered, none is opened."
+}

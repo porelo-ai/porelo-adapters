@@ -87,6 +87,14 @@ public final class GitHubReviewReader implements ReviewReader {
     }
 
     @Override
+    public org.fuin.porelo.build.api.PullRequest open(
+            ForgeAccess access, String upstream, String branch, @Nullable String title) {
+        final GitHubReview.Opened opened =
+                answering(() -> review.open(api(access), access.token(), upstream, branch, title));
+        return new org.fuin.porelo.build.api.PullRequest(opened.url(), opened.opened());
+    }
+
+    @Override
     public ConversationPage comments(ForgeAccess access, String url, @Nullable String cursor) {
         final ReviewPage.Page page =
                 answering(() -> review.comments(api(access), access.token(), url, cursor));

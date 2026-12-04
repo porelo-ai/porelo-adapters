@@ -19,7 +19,7 @@ class GitHubContractTest extends AdapterContract {
         super(GitHubReader.class, "github", Path.of("src/test/resources/recordings"), "Bearer");
     }
 
-    /** Reading, a reply, a new thread and resolving; neither opening, approving nor merging. */
+    /** Reading, opening, a reply, a new thread and resolving; neither approving nor merging. */
     @Override
     protected AdapterDescription declared() {
         return AdapterDescription.of(
@@ -29,6 +29,7 @@ class GitHubContractTest extends AdapterContract {
                         ForgeContracts.REVIEW,
                         List.of("token"),
                         "read",
+                        "open",
                         "comment",
                         "thread-open",
                         "thread-resolve"),

@@ -112,14 +112,19 @@ expected answer or error. A case runs for an adapter of that forge whose declare
 for one with `opens` false, `thread-resolve` for `Resolve`, `open` for `OpenPullRequest`. Its forge is served over TLS at the
 adapter's `reviewApiPath()`, and a write's recorded request body must equal the one sent.
 
-The Forgejo cases for opening a pull request were recorded on the repository `core/probe` with the branch `porelo/t`
-and no title given:
+The cases for opening a pull request were recorded with the branch `porelo/t` and no title given: the Forgejo ones on
+the repository `core/probe`, the GitHub ones, named with the suffix `-github`, on the repository
+`porelo-ai-test/foo-2`:
 
 | Case | What it records |
 |---|---|
 | `pull-request-opened` | none open, the branch's newest commit read for the title, the pull request opened |
 | `pull-request-open` | the one open from the branch found, nothing opened |
 | `pull-request-refused` | a token that may only read, refused as `CredentialRefused` |
+
+Each GitHub case records the same, as `pull-request-opened-github`, `pull-request-open-github` and
+`pull-request-refused-github`; `adapters/github/src/test/record/record-github-pulls.sh` makes the recordings and
+`convert-github-pulls.py` turns them into the exchange files.
 
 ## Expected recording values
 

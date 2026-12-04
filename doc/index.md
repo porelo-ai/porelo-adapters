@@ -49,7 +49,7 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Review functions | Build functions | Git addresses |
 |---|---|---|---|
-| `github` | `read`, `comment`, `thread-open`, `thread-resolve` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
+| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
 | `forgejo` | `read`, `open`, `thread-open` | `read-status`, `read-log` | `https://<host>/` |
 
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
@@ -74,7 +74,7 @@ builds:
 ```
 
 A GitHub token is fine-grained, with **Actions: Read** and **Contents: Read** on the repositories the tasks push to,
-and **Pull requests: Read and write** for reviews. A Forgejo token for builds needs **read:repository**; the
+and **Pull requests: Read and write** for reviews and to open the task's pull request. A Forgejo token for builds needs **read:repository**; the
 review token needs **read:repository**, **read:user**, and **write:repository** to open the task's pull request or
 write a review comment.
 [How the adapters answer](adapters.md) says why each is needed.

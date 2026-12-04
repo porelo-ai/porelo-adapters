@@ -59,6 +59,35 @@ class GitHubReaderTest {
     }
 
     @Test
+    void openingAPullRequestGoesThroughTheReviewReader() throws IOException {
+        final org.fuin.porelo.forge.github.replay.ReplayHttpClient http =
+                new org.fuin.porelo.forge.github.replay.ReplayHttpClient();
+        http.recording("repository");
+        http.recording("pullsOfHead");
+        final GitHubReader opening =
+                new GitHubReader(
+                        given -> (uri, headers, tail) -> null,
+                        Clock.systemUTC(),
+                        org.fuin.porelo.wire.LimitFactors.DEFAULT,
+                        given ->
+                                new org.fuin.porelo.build.github.review.GitHubReviewReader(
+                                        () -> http));
+
+        assertThat(
+                        opening.open(
+                                new org.fuin.porelo.build.api.ForgeAccess(
+                                        "https://host-1.example.org/api/v3", "secret-token"),
+                                "git@host-1.example.org:fixture-org/fixture-repo.git",
+                                "porelo/t",
+                                null))
+                .as("the open one is answered, and the GitHub adapter serves open")
+                .isEqualTo(
+                        new org.fuin.porelo.build.api.PullRequest(
+                                "https://host-1.example.org/fixture-org/fixture-repo/pull/235",
+                                false));
+    }
+
+    @Test
     void aPrimaryRateLimitUsesItsResetAndAForbiddenCredentialKeepsGitHubsWords() {
         answers.put(
                 API

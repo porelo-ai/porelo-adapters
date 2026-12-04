@@ -8,7 +8,7 @@ What each adapter serves is what its describe names:
 
 | Adapter | Review functions | Build functions |
 |---|---|---|
-| GitHub | `read`, `comment` (a reply), `thread-open`, `thread-resolve` | `read-status`, `read-log` |
+| GitHub | `read`, `open`, `comment` (a reply), `thread-open`, `thread-resolve` | `read-status`, `read-log` |
 | Forgejo | `read`, `open`, `thread-open` | `read-status`, `read-log` |
 
 A function an adapter leaves out, such as `approve` and `merge` on both, is answered `NotSupported` before its forge
@@ -34,7 +34,7 @@ project file's `builds.credential` gives.
 |---|---|
 | **Actions: Read** | each commit's runs, their jobs and the logs of the jobs |
 | **Contents: Read** | where a branch points, and a pull request's merge base |
-| **Pull requests: Read and write** | a review: the conversation, the comments and resolving a thread |
+| **Pull requests: Read and write** | a review: the conversation, the comments and resolving a thread; opening the task's pull request |
 
 - **Without Contents: Read**, a token given Actions alone is refused with 403.
 - **Why the head comes from the branch**: it is asked of the branch rather than taken from the newest run, because a
@@ -42,6 +42,31 @@ project file's `builds.credential` gives.
 - **A refused token** is reported with GitHub's own message and what was asked, such as
   `GitHub refused this credential /repos/<owner>/<name>/git/ref/heads/<branch> (403): Resource not accessible by
   personal access token. A build reader needs Actions: Read and Contents: Read on <owner>/<name>`.
+
+### Opening the task's pull request on GitHub
+
+The GitHub adapter opens the pull request from a task's branch through its review service (function `open`), with
+the review token and the API Porelo lends for the call.
+
+- **The upstream** may be the repository's web address, or its ssh address, `[user@]<host>:<owner>/<name>[.git]` or
+  `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be the instance's web host, `github.com` or
+  the host of an Enterprise Server's `https://<host>/api/v3`; any other is refused before a request, and the token
+  goes only to the API.
+- **The branch** is one git would name: segments of letters, digits, `.`, `_` and `-`, none empty or starting with a
+  dot.
+- **Into the default branch**, under whatever name GitHub gives it: it answers the pull request already open from
+  that branch of the same repository without opening a second one. A create GitHub refuses because one already
+  exists reads the open one again and answers it, opened false.
+- **Its title** is the one Porelo gives, or else the first line of the message of the branch's newest commit, or the
+  branch's name when that has no words.
+- **An opening that may have landed**: when the call's time runs out after the request was sent, or GitHub answers
+  it with anything but a refused credential, a missing repository or a rate limit, the answer is `Unreachable`; the
+  next call finds the pull request open and answers it.
+- **A refused token**: a 401, or a 403 saying the token lacks a permission, is `CredentialRefused`.
+- **Its address** is the pull request's on the instance's web host,
+  `https://<web host>/<owner>/<name>/pull/<number>`, as the open pull request of a branch is named.
+- **The branch's newest commit** is read with one request of the adapter's own, since the forge client has no call
+  for a branch; it goes to the API only and follows no redirect.
 
 ### A pull request's review on GitHub
 
@@ -51,8 +76,12 @@ token is lent for each call and kept by neither side.
 - **A pull request's facts**: its repository, head, base, merge base, state, and whether GitHub counts it approved at
   its head: every reviewer's last verdict on that commit is an approval. Once merged, also its merge commit and the
   branch it went onto; once merged or closed, when.
-- **The open pull request of a branch**, if there is one; it never opens one, and a call to open one is answered
-  `NotSupported`.
+- **The open pull request of a branch**, if there is one, of the same repository, never one from a fork.
+- **The task's pull request opened** (function `open`), under the account the token stands for, into the
+  repository's default branch, or else the one already open from that branch is answered without a second one.
+  It needs **Pull requests: Read and write**; a token that may only read is refused by GitHub, and the answer is
+  `CredentialRefused`. [Opening the task's pull request on GitHub](#opening-the-tasks-pull-request-on-github) says
+  how.
 - **Its conversation, page by page**: each line comment and each reply as one result, written by its GitHub account,
   at most 100 results and 1 MiB a page. A thread is named by its first comment's REST ID.
 - **One released comment or reply**, written with exactly one call and never repeated: when GitHub's answer is

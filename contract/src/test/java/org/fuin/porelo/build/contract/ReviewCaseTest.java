@@ -43,7 +43,10 @@ class ReviewCaseTest {
                         "token-redirect",
                         "pull-request-opened",
                         "pull-request-open",
-                        "pull-request-refused");
+                        "pull-request-refused",
+                        "pull-request-opened-github",
+                        "pull-request-open-github",
+                        "pull-request-refused-github");
         for (final ReviewCase test : cases) {
             final Path directory = scratch.resolve(test.name());
             test.install(directory);

@@ -122,7 +122,7 @@ jobs:
                   import json, pathlib, sys
                   expected = {
                       "github": {
-                          "review": ("Review", 2, {"read", "comment", "thread-open", "thread-resolve"}),
+                          "review": ("Review", 2, {"read", "open", "comment", "thread-open", "thread-resolve"}),
                           "build": ("Build", 3, {"read-status", "read-log"}),
                           "git": {"https://<host>/", "ssh://git@<host>/"},
                       },

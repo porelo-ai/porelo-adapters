@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
-import org.fuin.porelo.build.api.PullRequest;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.http.Http;
 import org.fuin.porelo.wire.Json;
@@ -458,56 +457,6 @@ class ForgejoReaderTest {
                                         .isEqualTo(BuildRefused.Reason.UNREACHABLE));
     }
 
-    private static Map<String, Object> pull(final int number, final String branch) {
-        return Map.of(
-                "html_url",
-                "https://forge.example/core/probe/pulls/" + number,
-                "head",
-                Map.of("ref", branch, "repo", Map.of("full_name", "core/probe")),
-                "base",
-                Map.of("ref", "main"));
-    }
-
-    @Test
-    void anOpenPullRequestBeyondTheThousandthIsFoundAndNotOpenedTwice() {
-        // A busy repository must not get a second pull request for the same branch.
-        final int pages = 21;
-        answer(REPO, 200, Map.of("default_branch", "main"));
-        for (int page = 1; page <= pages; page++) {
-            final List<Map<String, Object>> pulls = new ArrayList<>();
-            for (int i = 0; i < 50; i++) {
-                final int number = (page - 1) * 50 + i + 1;
-                pulls.add(pull(number, page == pages && i == 49 ? "work" : "other-" + number));
-            }
-            answers.put(
-                    API + REPO + "/pulls?state=open&limit=50&page=" + page,
-                    new Http.Response(
-                            200,
-                            Map.of("x-total-count", List.of(String.valueOf(pages * 50))),
-                            Json.write(pulls).getBytes(StandardCharsets.UTF_8)));
-        }
-        assertThat(reader.openPullRequest(TARGET, "work", null))
-                .as("the open pull request on page 21 is returned, none is opened")
-                .isEqualTo(
-                        new PullRequest(
-                                "https://forge.example/core/probe/pulls/" + pages * 50, false));
-    }
-
-    @Test
-    void pullRequestsWithoutTheirCountAreUnreachable() {
-        // Without the count, full pages that never end would hold the call forever.
-        answer(REPO, 200, Map.of("default_branch", "main"));
-        answer(REPO + "/pulls?state=open&limit=50&page=1", 200, List.of(pull(1, "other")));
-        assertThatThrownBy(() -> reader.openPullRequest(TARGET, "work", "Work"))
-                .as("an uncounted list is no answer, and nothing is opened")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("incomplete response")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
-    }
-
     @Test
     void aRunListWhoseCountChangesWhileReadIsUnreachable() {
         // A count that grows with every page would keep the reading going forever.
@@ -561,47 +510,6 @@ class ForgejoReaderTest {
         assertThat(build(Build.Logs.NONE).verdict())
                 .as("the failed run is the last of %s", total)
                 .isEqualTo(Build.FAILURE);
-    }
-
-    /** Thirty full pages of pull requests from other branches, each counting more than exist. */
-    private void endlessPullRequests() {
-        answer(REPO, 200, Map.of("default_branch", "main"));
-        for (int page = 1; page <= 30; page++) {
-            final List<Map<String, Object>> pulls = new ArrayList<>();
-            for (int i = 1; i <= 50; i++)
-                pulls.add(pull(page * 100 + i, "other-" + page + "-" + i));
-            answers.put(
-                    API + REPO + "/pulls?state=open&limit=50&page=" + page,
-                    new Http.Response(
-                            200,
-                            Map.of("x-total-count", List.of("999999999999999999")),
-                            Json.write(pulls).getBytes(StandardCharsets.UTF_8)));
-        }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"services=1.0, 5", "services=2.0, 10"})
-    void aPullRequestListThatNeverEndsIsGivenUpAtTheCallDeadline(
-            final String line, final int pages) {
-        // A forge that counts more than it hands out would hold the call forever.
-        reader = reader(LimitFactors.parse(line));
-        clock.step = Duration.ofMinutes(1);
-        endlessPullRequests();
-
-        assertThatThrownBy(() -> reader.openPullRequest(TARGET, "work", "Work"))
-                .as("the list did not end in time, and nothing is opened")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e)
-                                        .as("no answer, as the call's time ran out")
-                                        .returns(
-                                                BuildRefused.Reason.UNREACHABLE,
-                                                BuildRefused::reason)
-                                        .hasMessageContaining("the call's time ran out"));
-        assertThat(requests)
-                .as("one request a minute for five minutes times the factor, the call's all")
-                .hasSize(pages);
     }
 
     @Test

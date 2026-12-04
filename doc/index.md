@@ -24,12 +24,36 @@ sudo dnf install porelo-adapter-forgejo      # Fedora, Forgejo
 
 Each package depends on `porelo` and puts its adapter at `/usr/libexec/porelo/builds/<forge>`, where Porelo looks
 for the adapter a project's `builds` names; nothing is registered or copied into an account. Whether it is there and
-answers:
+answers, by what it describes: its name, its services with the contract version and the functions it serves of
+each, the credential kind each takes, and the addresses its forge hosts git at:
 
 ```
-/usr/libexec/porelo/builds/github describe      # {"protocolVersion":2,"forge":"github"}
-/usr/libexec/porelo/builds/forgejo describe     # {"protocolVersion":2,"forge":"forgejo"}
+/usr/libexec/porelo/builds/github describe
+/usr/libexec/porelo/builds/forgejo describe
 ```
+
+The Forgejo adapter answers on one line, shown here wrapped:
+
+```json
+{
+  "adapter": "forgejo",
+  "services": [
+    {"name": "review", "contract": "Review", "version": 2,
+     "functions": ["read", "open", "thread-open"], "credentialKinds": ["token"]},
+    {"name": "build", "contract": "Build", "version": 3,
+     "functions": ["read-status", "read-log"], "credentialKinds": ["token"]}
+  ],
+  "git": {"addresses": ["https://<host>/"]}
+}
+```
+
+| Adapter | Review functions | Build functions | Git addresses |
+|---|---|---|---|
+| `github` | `read`, `comment`, `thread-open`, `thread-resolve` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
+| `forgejo` | `read`, `open`, `thread-open` | `read-status`, `read-log` | `https://<host>/` |
+
+`https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
+function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
 
 An adapter in `porelo/builds/<forge>` under the account's own data directory is found first, for one account only;
 the packages need none.
@@ -50,13 +74,15 @@ builds:
 ```
 
 A GitHub token is fine-grained, with **Actions: Read** and **Contents: Read** on the repositories the tasks push to,
-and **Pull requests: Read and write** for reviews. A Forgejo token needs **read:repository**, **write:repository**
-to open the task's pull request or write a review comment, and for reviews also **read:user**.
+and **Pull requests: Read and write** for reviews. A Forgejo token for builds needs **read:repository**; the
+review token needs **read:repository**, **read:user**, and **write:repository** to open the task's pull request or
+write a review comment.
 [How the adapters answer](adapters.md) says why each is needed.
 
 ## How it works
 
-- **Porelo starts the adapter and speaks `org.fuin.porelo.Build2` with it** over an owner-only Unix socket, through
+- **Porelo starts the adapter, reads its describe over `org.fuin.porelo.Adapter1` and speaks
+  `org.fuin.porelo.Build3` and `org.fuin.porelo.Review2` with it** over an owner-only Unix socket, through
   `porelo-build-api`.
 - **It answers the head commit of a branch and what the build of a commit did**: the verdict across its workflow
   runs, the failing job, and the last 64 KiB of that job's log. Beside the build, it serves one person's review of a

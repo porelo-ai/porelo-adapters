@@ -121,7 +121,7 @@ class GitHubReviewReaderTest {
             assertThatThrownBy(
                             () ->
                                     new GitHubReviewReader(() -> http)
-                                            .post(ACCESS, PULL, adversarial(name)))
+                                            .post(ACCESS, PULL, adversarial(name), true))
                     .as(name)
                     .isInstanceOf(ForgeReviewRefused.class)
                     .extracting(e -> ((ForgeReviewRefused) e).reason())
@@ -141,7 +141,8 @@ class GitHubReviewReaderTest {
                                                 ACCESS,
                                                 PULL,
                                                 resource(
-                                                        "/org/fuin/porelo/build/api/review/fixtures/failing/submission-with-guid.sarif.json")))
+                                                        "/org/fuin/porelo/build/api/review/fixtures/failing/submission-with-guid.sarif.json"),
+                                                true))
                 .as("a guid GitHub's writer would ignore; only ProfileCheck refuses it")
                 .isInstanceOf(ForgeReviewRefused.class)
                 .satisfies(
@@ -169,7 +170,11 @@ class GitHubReviewReaderTest {
         assertThatThrownBy(
                         () ->
                                 new GitHubReviewReader(() -> http)
-                                        .post(ACCESS, PULL, JSON.writeValueAsString(resolving)))
+                                        .post(
+                                                ACCESS,
+                                                PULL,
+                                                JSON.writeValueAsString(resolving),
+                                                true))
                 .as("a resolve goes through Resolve alone, never beside a posted comment")
                 .isInstanceOf(ForgeReviewRefused.class)
                 .extracting(e -> ((ForgeReviewRefused) e).reason())
@@ -215,7 +220,11 @@ class GitHubReviewReaderTest {
         assertThatThrownBy(
                         () ->
                                 new GitHubReviewReader(() -> http)
-                                        .post(ACCESS, PULL, JSON.writeValueAsString(submission())))
+                                        .post(
+                                                ACCESS,
+                                                PULL,
+                                                JSON.writeValueAsString(submission()),
+                                                true))
                 .as("a person told their token was refused would replace a token that works")
                 .isNotInstanceOf(ForgeReviewRefused.class)
                 .hasMessageContaining("403")
@@ -243,7 +252,8 @@ class GitHubReviewReaderTest {
                                             .post(
                                                     ACCESS,
                                                     PULL,
-                                                    JSON.writeValueAsString(submission())))
+                                                    JSON.writeValueAsString(submission()),
+                                                    true))
                     .as("the person must change or authorize the token: " + message)
                     .isInstanceOf(ForgeReviewRefused.class)
                     .extracting(e -> ((ForgeReviewRefused) e).reason())
@@ -431,6 +441,39 @@ class GitHubReviewReaderTest {
     }
 
     /** Porelo's submitted comment, moved onto the recorded pull request. */
+    @Test
+    void aPostWhoseDocumentDisagreesWithOpensIsRefusedBeforeAnyRequest() throws IOException {
+        final ReplayHttpClient http = new ReplayHttpClient();
+        final ObjectNode reply = submission();
+        ((ObjectNode) reply.at("/runs/0/results/0/properties")).put("porelo/replyTo", "2");
+
+        assertThatThrownBy(
+                        () ->
+                                new GitHubReviewReader(() -> http)
+                                        .post(ACCESS, PULL, JSON.writeValueAsString(reply), true))
+                .as("a reply sent as a new thread")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.field())
+                                        .isEqualTo("runs[0].results[0].properties.porelo/replyTo"));
+        assertThatThrownBy(
+                        () ->
+                                new GitHubReviewReader(() -> http)
+                                        .post(
+                                                ACCESS,
+                                                PULL,
+                                                JSON.writeValueAsString(submission()),
+                                                false))
+                .as("a new thread sent as a reply")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(ForgeReviewRefused.Reason.NOT_IN_PROFILE));
+        assertThat(http.requests()).as("nothing reached GitHub").isEmpty();
+    }
+
     private static ObjectNode submission() throws IOException {
         final ObjectNode document =
                 (ObjectNode)

@@ -20,6 +20,7 @@ import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.forge.forgejo.RateLimit;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -40,16 +41,14 @@ class ForgejoReviewReaderTest {
     private static final String HEAD = "9f4b530e5ed93571ea9c468722a4d8189acd5c20";
 
     @Test
-    void aResolveIsUnsupportedAndSendsNothing() {
+    void aResolveIsNotSupportedAndSendsNothing() {
         final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
 
         assertThatThrownBy(() -> reader(http).resolve(ACCESS, PULL, "2"))
                 .as("Forgejo's API has no call to resolve a conversation")
                 .isInstanceOfSatisfying(
-                        ForgeReviewRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .isEqualTo(ForgeReviewRefused.Reason.RESOLVE_UNSUPPORTED));
+                        FunctionNotSupported.class,
+                        e -> assertThat(e.function()).isEqualTo("thread-resolve"));
         assertThat(http.requests).as("an unsupported resolve reaches no forge").isEmpty();
     }
 
@@ -133,18 +132,32 @@ class ForgejoReviewReaderTest {
     }
 
     @Test
-    void aReplyIsNotInProfileAndSendsNothing() {
+    void aReplySentAsANewThreadIsRefusedAndSendsNothing() {
         final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
         final ObjectNode document = submission();
         result(document).with("properties").put("porelo/replyTo", "2");
 
-        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, document.toString()))
-                .as("Forgejo has no reply to a review comment")
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, document.toString(), true))
+                .as("the document answers a thread, the call opens one")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
                         e ->
                                 assertThat(e.field())
                                         .isEqualTo("runs[0].results[0].properties.porelo/replyTo"));
+        assertThat(http.requests).as("nothing is sent").isEmpty();
+    }
+
+    @Test
+    void aReplyIsNotSupportedAndSendsNothing() {
+        final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
+        final ObjectNode document = submission();
+        result(document).with("properties").put("porelo/replyTo", "2");
+
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, document.toString(), false))
+                .as("Forgejo has no reply to a review comment")
+                .isInstanceOfSatisfying(
+                        FunctionNotSupported.class,
+                        e -> assertThat(e.function()).isEqualTo("comment"));
         assertThat(http.requests).as("a held write sends nothing").isEmpty();
     }
 
@@ -159,7 +172,8 @@ class ForgejoReviewReaderTest {
                                         .post(
                                                 ACCESS,
                                                 "https://forgejo.example.org/core/probe/pulls/2",
-                                                document.toString()))
+                                                document.toString(),
+                                                true))
                 .as("a release for one pull request never lands on another")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
@@ -175,7 +189,7 @@ class ForgejoReviewReaderTest {
                 new ReplayedForgejo.RecordingHttpClient(
                         new ReplayedForgejo.Reply(502, "{\"message\":\"bad gateway\"}"));
 
-        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString()))
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString(), true))
                 .as("the comment may have landed, so Porelo must not send it again")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
@@ -191,7 +205,7 @@ class ForgejoReviewReaderTest {
         final ReplayedForgejo.RecordingHttpClient http =
                 new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(200, "null"));
 
-        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString()))
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString(), true))
                 .as("a 200 without a review may still have written the comment")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
@@ -203,8 +217,9 @@ class ForgejoReviewReaderTest {
     }
 
     @Test
-    void aForgejoOnTheLoopbackAddressIsRefusedSinceTheContractNamesHttpsOnly() {
-        final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
+    void aForgejoOnTheLoopbackAddressIsAskedOverHttp() {
+        final ReplayedForgejo.RecordingHttpClient http =
+                new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(404, "{}"));
         final ForgeAccess loopback = new ForgeAccess("http://127.0.0.1:3997/api/v1", TOKEN);
 
         assertThatThrownBy(
@@ -213,10 +228,15 @@ class ForgejoReviewReaderTest {
                                         .pullRequest(
                                                 loopback,
                                                 "http://127.0.0.1:3997/core/probe/pulls/1"))
-                .as("a review's repository is an https address in the contract")
-                .isInstanceOf(ForgejoReviewReader.InvalidArgument.class)
-                .hasMessageStartingWith("api");
-        assertThat(http.requests).as("nothing is sent").isEmpty();
+                .as("the instance is asked, and knows no such pull request")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST));
+        assertThat(http.requests.getFirst().uri().toString())
+                .as("a host's own Forgejo on its loopback interface, over http")
+                .startsWith("http://127.0.0.1:3997/api/v1/repos/core/probe/pulls/1");
     }
 
     @Test
@@ -224,7 +244,7 @@ class ForgejoReviewReaderTest {
         final ReplayedForgejo.RecordingHttpClient http =
                 new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(403, body("08")));
 
-        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString()))
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString(), true))
                 .as("Forgejo 17 refuses a read-only token's write for its missing scope")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
@@ -261,7 +281,7 @@ class ForgejoReviewReaderTest {
                 new ReplayedForgejo.RecordingHttpClient(
                         new ReplayedForgejo.Reply(403, "{\"message\":\"repo is archived\"}"));
 
-        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString()))
+        assertThatThrownBy(() -> reader(http).post(ACCESS, PULL, submission().toString(), true))
                 .as("a working token must not be replaced for a refusal of the call")
                 .isNotInstanceOf(ForgeReviewRefused.class)
                 .hasMessageContaining("repo is archived")

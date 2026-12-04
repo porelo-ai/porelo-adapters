@@ -1,5 +1,6 @@
 {
   "method": "Resolve",
+  "forge": "github",
   "parameters": {
     "url": "{{web}}/fixture-org/fixture-repo/pull/11",
     "thread": "201"

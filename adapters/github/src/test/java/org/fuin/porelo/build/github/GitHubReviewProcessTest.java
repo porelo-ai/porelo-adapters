@@ -61,7 +61,8 @@ class GitHubReviewProcessTest {
                                     reader.post(
                                             ACCESS,
                                             "https://127.0.0.1:9/example-org/example-repo/pull/1",
-                                            adversarial("replacement-too-many-lines")))
+                                            adversarial("replacement-too-many-lines"),
+                                            true))
                     .isInstanceOf(ForgeReviewRefused.class)
                     .extracting(e -> ((ForgeReviewRefused) e).reason())
                     .as("refused before any call, across the socket")

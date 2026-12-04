@@ -40,7 +40,10 @@ class ReviewCaseTest {
                         "resolve-lost-answer",
                         "token-refused",
                         "token-error",
-                        "token-redirect");
+                        "token-redirect",
+                        "pull-request-opened",
+                        "pull-request-open",
+                        "pull-request-refused");
         for (final ReviewCase test : cases) {
             final Path directory = scratch.resolve(test.name());
             test.install(directory);

@@ -12,15 +12,32 @@ import org.fuin.porelo.build.api.ReviewProtocol;
 import org.fuin.porelo.wire.Json;
 import org.jspecify.annotations.Nullable;
 
-/** One published Review1 call, independent of its adapter's HTTP recordings. */
+/**
+ * One published review call: the forge whose exchanges it bundles, and the function of the review
+ * contract it exercises, so it runs only for an adapter of that forge whose describe names it.
+ */
 record ReviewCase(
         String name,
         String method,
+        String forge,
+        String function,
         Map<String, Object> parameters,
         ReviewExpectation expected,
         List<String> exchanges) {
 
     private static final String RESOURCES = "/org/fuin/porelo/build/contract/review/";
+
+    /** The function each review method needs; a post's depends on its document. */
+    private static final Map<String, String> FUNCTIONS =
+            Map.of(
+                    "PullRequest", "read",
+                    "PullRequestOf", "read",
+                    "Comments", "read",
+                    "Post", "thread-open",
+                    "Resolve", "thread-resolve",
+                    "OpenPullRequest", "open",
+                    "Approve", "approve",
+                    "Merge", "merge");
 
     static List<ReviewCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
@@ -35,9 +52,14 @@ record ReviewCase(
             final Map<String, Object> definition =
                     object(Json.parseExact(resource(name + "/case.json")));
             if (!(definition.get("method") instanceof String method)
-                    || !List.of("Comments", "Post", "Resolve", "PullRequest").contains(method)) {
+                    || !FUNCTIONS.containsKey(method)) {
                 throw new IOException("Unknown review method in " + name);
             }
+            if (!(definition.get("forge") instanceof String forge)
+                    || !forge.matches("[a-z][a-z0-9-]*")) {
+                throw new IOException("A review case names the forge it was recorded on: " + name);
+            }
+            final Map<String, Object> parameters = object(definition.get("parameters"));
             final Object listed = definition.get("exchanges");
             if (!(listed instanceof List<?> files)) {
                 throw new IOException("Expected exchange list in " + name);
@@ -53,11 +75,30 @@ record ReviewCase(
                     new ReviewCase(
                             name,
                             ReviewProtocol.INTERFACE + "." + method,
-                            object(definition.get("parameters")),
+                            forge,
+                            function(method, parameters),
+                            parameters,
                             ReviewExpectation.read(object(definition.get("expected"))),
                             List.copyOf(exchanges)));
         }
         return List.copyOf(cases);
+    }
+
+    /**
+     * The function a call needs: a post with {@code opens} false answers a thread and needs {@code
+     * comment}, one with it true opens a thread and needs {@code thread-open}.
+     *
+     * @throws IOException When a post does not say whether it opens a thread.
+     */
+    static String function(final String method, final Map<String, Object> parameters)
+            throws IOException {
+        if (!method.equals("Post")) {
+            return FUNCTIONS.getOrDefault(method, "");
+        }
+        if (!(parameters.get("opens") instanceof Boolean opens)) {
+            throw new IOException("A post case says whether it opens a thread");
+        }
+        return opens ? "thread-open" : "comment";
     }
 
     void install(final Path directory) throws IOException {

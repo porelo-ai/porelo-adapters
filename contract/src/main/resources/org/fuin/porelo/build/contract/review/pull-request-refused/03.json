@@ -1,0 +1,12 @@
+{
+  "recorded": true,
+  "source": "Forgejo 17.0.0 in podman, 2026-12-04",
+  "capture": "branch",
+  "method": "GET",
+  "path": "/api/v1/repos/core/probe/branches/porelo/t",
+  "status": 200,
+  "headers": {
+    "content-type": "application/json;charset=utf-8"
+  },
+  "body": "{\"name\":\"porelo/t\",\"commit\":{\"id\":\"891f1996c1d5fe4f16ee42fd560386699550d60c\",\"message\":\"Fix the login\\n\",\"url\":\"http://localhost:3000/core/probe/commit/891f1996c1d5fe4f16ee42fd560386699550d60c\",\"author\":{\"name\":\"core\",\"email\":\"core@example.invalid\",\"username\":\"core\"},\"committer\":{\"name\":\"core\",\"email\":\"core@example.invalid\",\"username\":\"core\"},\"verification\":{\"verified\":false,\"reason\":\"gpg.error.not_signed_commit\",\"signature\":\"\",\"signer\":null,\"payload\":\"\"},\"timestamp\":\"2026-12-04T20:24:35Z\",\"added\":null,\"removed\":null,\"modified\":null},\"protected\":false,\"required_approvals\":0,\"enable_status_check\":false,\"status_check_contexts\":[],\"user_can_push\":true,\"user_can_merge\":true,\"effective_branch_protection_name\":\"\"}\n"
+}

@@ -55,7 +55,7 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
             final String token) {
         secretFree(String.valueOf(actualError), token);
         secretFree(Json.write(parameters), token);
-        assertThat(actualError).as("%s answers a named Review1 error", name).isNotNull();
+        assertThat(actualError).as("%s answers a named review error", name).isNotNull();
         assertThat(actualError).as("%s error name", name).isEqualTo(error);
         assertThat(normalized(parameters, fields, new HashSet<>()))
                 .as("%s error fields", name)

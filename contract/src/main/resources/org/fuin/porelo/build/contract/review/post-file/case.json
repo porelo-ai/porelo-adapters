@@ -1,6 +1,8 @@
 {
   "method": "Post",
+  "forge": "github",
   "parameters": {
+    "opens": true,
     "url": "{{web}}/fixture-org/fixture-repo/pull/11",
     "document": {
       "version": "2.1.0",

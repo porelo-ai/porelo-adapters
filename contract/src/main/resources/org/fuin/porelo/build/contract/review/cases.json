@@ -21,5 +21,8 @@
   "resolve-lost-answer",
   "token-refused",
   "token-error",
-  "token-redirect"
+  "token-redirect",
+  "pull-request-opened",
+  "pull-request-open",
+  "pull-request-refused"
 ]

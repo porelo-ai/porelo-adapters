@@ -1,0 +1,2 @@
+title: Both adapters describe their services as Build3 and Review2 with the functions they serve, and Forgejo opens the task's pull request through its review service, also on an http API at the loopback interface.
+type: changed

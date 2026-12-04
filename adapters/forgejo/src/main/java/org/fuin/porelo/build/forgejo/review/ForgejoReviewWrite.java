@@ -9,6 +9,7 @@ import org.fuin.porelo.forge.forgejo.model.CreatePullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewOptions;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 
 /** Turns a released submission into one Forgejo review containing one line comment. */
 public final class ForgejoReviewWrite {
@@ -32,14 +33,13 @@ public final class ForgejoReviewWrite {
      * @param commit The pinned commit.
      * @return The create call.
      * @throws ReviewRefusal If the result cannot be carried by Forgejo.
+     * @throws FunctionNotSupported For a reply, since Forgejo has none to a review comment.
      */
     public static Call render(JsonNode result, String commit) {
         final Submission.Write write = Submission.read(result, false);
         if (write instanceof Submission.Reply) {
-            throw new ReviewRefusal(
-                    ReviewRefusal.Reason.NOT_SUPPORTED,
-                    "Forgejo has no reply to a review comment",
-                    "properties.porelo/replyTo");
+            // Forgejo has no reply to a review comment: the function comment is not served.
+            throw new FunctionNotSupported("comment");
         }
         final Submission.Line line = (Submission.Line) write;
         if (line.start() != line.end()) {

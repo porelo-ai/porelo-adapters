@@ -20,6 +20,7 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.Target;
@@ -31,6 +32,7 @@ import org.fuin.porelo.build.http.Http;
 import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.JsonException;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -41,6 +43,21 @@ import org.jspecify.annotations.Nullable;
  * no header at all, so the token stays with GitHub's API.
  */
 public final class GitHubReader implements BuildReader, ReviewReader {
+
+    /** What this adapter serves. */
+    static final AdapterDescription DESCRIPTION =
+            AdapterDescription.of(
+                    "github",
+                    List.of("https://<host>/", "ssh://git@<host>/"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.REVIEW,
+                            List.of("token"),
+                            "read",
+                            "comment",
+                            "thread-open",
+                            "thread-resolve"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
 
     /** GitHub's own address for its API. */
     public static final String API = "https://api.github.com";
@@ -200,8 +217,12 @@ public final class GitHubReader implements BuildReader, ReviewReader {
 
     /** Writes one released result, once. */
     @Override
-    public String post(final ForgeAccess access, final String url, final String document) {
-        return review.post(access, url, document);
+    public String post(
+            final ForgeAccess access,
+            final String url,
+            final String document,
+            final boolean opens) {
+        return review.post(access, url, document, opens);
     }
 
     /** Marks one thread of a pull request resolved. */
@@ -210,10 +231,10 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         review.resolve(access, url, thread);
     }
 
-    /** Returns the forge this reader implements. */
+    /** Returns what this adapter serves. */
     @Override
-    public String forge() {
-        return "github";
+    public AdapterDescription describe() {
+        return DESCRIPTION;
     }
 
     /** Returns the head commit of the named branch, or an empty string when absent. */

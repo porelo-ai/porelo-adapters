@@ -1,9 +1,12 @@
 package org.fuin.porelo.build.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 
 /**
@@ -22,7 +25,42 @@ public final class Submission {
 
     private static final Pattern THREAD = Pattern.compile("[1-9][0-9]{0,18}");
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private Submission() {}
+
+    /** Where a submission's result names the thread it answers. */
+    public static final String REPLY_FIELD = "runs[0].results[0].properties.porelo/replyTo";
+
+    /**
+     * Requires the call's {@code opens} to agree with the submission: a reply names the thread it
+     * answers, a new thread names none. A document that says otherwise is refused before any
+     * request, since writing it would use the function the call did not ask for.
+     *
+     * @param document The submission as sent.
+     * @param opens Whether the call opens a new thread.
+     * @throws ForgeReviewRefused {@code NotInProfile} naming {@link #REPLY_FIELD} when they
+     *     disagree.
+     */
+    public static void requireOpens(byte[] document, boolean opens) {
+        final boolean reply;
+        try {
+            reply =
+                    JSON.readTree(document)
+                            .path("runs")
+                            .path(0)
+                            .path("results")
+                            .path(0)
+                            .path("properties")
+                            .has("porelo/replyTo");
+        } catch (IOException ex) {
+            // Not JSON at all: the profile check names that.
+            return;
+        }
+        if (reply == opens) {
+            throw ForgeReviewRefused.notInProfile(REPLY_FIELD);
+        }
+    }
 
     /** What the result asks the forge to write. */
     public sealed interface Write permits Reply, Line {

@@ -126,28 +126,6 @@ class HttpTest {
                 .isBetween(java.time.Duration.ofMillis(5_500), java.time.Duration.ofSeconds(15));
     }
 
-    @Test
-    void aSilentForgeIsGivenUpOnAPostAtTheDeadlineTimesTheServicesFactor() throws Exception {
-        // Opening a pull request waits on the same forge as a read, and must end as soon.
-        final Http quick =
-                Http.overNetwork(
-                        directory.resolve("absent.pem"), LimitFactors.parse("services=0.1"));
-        final URI silent =
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/silent");
-        final long start = System.nanoTime();
-
-        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
-                java.time.Duration.ofSeconds(20),
-                () ->
-                        org.assertj.core.api.Assertions.assertThatThrownBy(
-                                        () -> quick.post(silent, Map.of(), "{}"))
-                                .as("the silent forge is given up")
-                                .isInstanceOf(java.net.http.HttpTimeoutException.class));
-        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
-                .as("after 0.1 times 60 s, not before")
-                .isBetween(java.time.Duration.ofMillis(5_500), java.time.Duration.ofSeconds(15));
-    }
-
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(ints = {0, Build.TAIL})
     void aTricklingBodyIsGivenUpAtTheDeadlineTimesTheServicesFactor(final int tail)

@@ -39,6 +39,7 @@ final class RecordedForge implements AutoCloseable {
     private final String token;
     private final String scheme;
     private final boolean strict;
+    private final String apiPath;
     private final List<Exchange> exchanges;
     private final List<String> failures = new CopyOnWriteArrayList<>();
     private int next;
@@ -54,6 +55,24 @@ final class RecordedForge implements AutoCloseable {
             final String scheme,
             final @Nullable SSLContext tls)
             throws IOException {
+        this(directory, token, scheme, tls, "/api/v3");
+    }
+
+    /**
+     * A forge whose exchanges are served over TLS when {@code tls} is given, its API at {@code
+     * apiPath} on its origin.
+     */
+    RecordedForge(
+            final Path directory,
+            final String token,
+            final String scheme,
+            final @Nullable SSLContext tls,
+            final String apiPath)
+            throws IOException {
+        if (!apiPath.isEmpty() && !apiPath.matches("(/[a-z0-9]+)+")) {
+            throw new IllegalArgumentException("Invalid API path");
+        }
+        this.apiPath = apiPath;
         if (!scheme.matches("[A-Za-z][A-Za-z0-9+.-]*")) {
             throw new IllegalArgumentException("Invalid authorization scheme");
         }
@@ -99,7 +118,7 @@ final class RecordedForge implements AutoCloseable {
     }
 
     String api() {
-        return origin() + (strict ? "/api/v3" : "");
+        return origin() + (strict ? apiPath : "");
     }
 
     String origin() {

@@ -12,6 +12,7 @@ import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
 import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewComment;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -70,7 +71,7 @@ class ForgejoReviewWriteTest {
     }
 
     @Test
-    void aReplyIsRefusedBeforeAnyClientCall() {
+    void aReplyIsNotSupportedBeforeAnyClientCall() {
         final ObjectNode result = comment();
         result.remove("locations");
         ((ObjectNode) result.path("properties")).put("porelo/replyTo", "101");
@@ -80,16 +81,11 @@ class ForgejoReviewWriteTest {
         assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(result, COMMIT)))
                 .as("Forgejo must not turn a reply into a new thread")
                 .isInstanceOfSatisfying(
-                        ReviewRefusal.class,
-                        refusal -> {
-                            assertThat(refusal.reason())
-                                    .as("replies are unsupported")
-                                    .isEqualTo(ReviewRefusal.Reason.NOT_SUPPORTED);
-                            assertThat(refusal.path())
-                                    .as("the refusal identifies the requested reply")
-                                    .isEqualTo("properties.porelo/replyTo");
-                        })
-                .hasMessage("Forgejo has no reply to a review comment");
+                        FunctionNotSupported.class,
+                        refusal ->
+                                assertThat(refusal.function())
+                                        .as("a reply is the function comment, not served")
+                                        .isEqualTo("comment"));
         assertThat(http.requests).as("refusal precedes every request").isEmpty();
     }
 

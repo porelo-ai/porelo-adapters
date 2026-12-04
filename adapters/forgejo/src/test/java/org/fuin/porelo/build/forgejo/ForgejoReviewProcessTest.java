@@ -4,15 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.InstalledReviewReader;
 import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,17 +59,60 @@ class ForgejoReviewProcessTest {
     }
 
     @Test
-    void aResolveIsAnsweredUnsupportedOverTheSocket() throws IOException {
+    void aResolveIsNotSupportedAndNeverSent() throws IOException {
         try (InstalledReviewReader reader = reader()) {
+            assertThat(reader.serves("thread-resolve"))
+                    .as("the describe leaves resolving out")
+                    .isFalse();
             assertThatThrownBy(() -> reader.resolve(ACCESS, PULL, "2"))
                     .as("Forgejo's API has no call to resolve a conversation")
                     .isInstanceOfSatisfying(
+                            FunctionNotSupported.class,
+                            e -> assertThat(e.function()).isEqualTo("thread-resolve"));
+        }
+    }
+
+    @Test
+    void aReplySentAsANewThreadIsRefusedOverTheSocketBeforeAnyRequest() throws IOException {
+        final AtomicInteger asked = new AtomicInteger();
+        final HttpServer forge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        forge.createContext(
+                "/",
+                exchange -> {
+                    try (exchange) {
+                        asked.incrementAndGet();
+                        exchange.sendResponseHeaders(404, -1);
+                    }
+                });
+        forge.start();
+        final String web = "http://127.0.0.1:" + forge.getAddress().getPort();
+        final String pull = web + "/core/probe/pulls/1";
+        final byte[] reply =
+                ("{\"runs\":[{\"properties\":{\"porelo/pullRequest\":\""
+                                + pull
+                                + "\"},\"results\":[{\"message\":{\"text\":\"Done.\"},"
+                                + "\"properties\":{\"porelo/replyTo\":\"2\"}}]}]}")
+                        .getBytes(StandardCharsets.UTF_8);
+        try (InstalledReviewReader reader = reader()) {
+            assertThat(reader.serves("comment")).as("the describe leaves replies out").isFalse();
+            assertThatThrownBy(
+                            () ->
+                                    reader.post(
+                                            new ForgeAccess(web + "/api/v1", TOKEN),
+                                            pull,
+                                            reply,
+                                            true))
+                    .as("the call opens a thread, its document answers one: the adapter refuses it")
+                    .isInstanceOfSatisfying(
                             ForgeReviewRefused.class,
                             e ->
-                                    assertThat(e.reason())
+                                    assertThat(e.field())
                                             .isEqualTo(
-                                                    ForgeReviewRefused.Reason.RESOLVE_UNSUPPORTED));
+                                                    "runs[0].results[0].properties.porelo/replyTo"));
+        } finally {
+            forge.stop(0);
         }
+        assertThat(asked.get()).as("Forgejo is asked nothing").isZero();
     }
 
     @Test

@@ -4,6 +4,16 @@ What the GitHub and Forgejo adapters answer, what they need from a token, and ho
 [overview](index.md) says how to install them; the [contract documentation](contract.md) gives the recordings and
 tests.
 
+What each adapter serves is what its describe names:
+
+| Adapter | Review functions | Build functions |
+|---|---|---|
+| GitHub | `read`, `comment` (a reply), `thread-open`, `thread-resolve` | `read-status`, `read-log` |
+| Forgejo | `read`, `open`, `thread-open` | `read-status`, `read-log` |
+
+A function an adapter leaves out, such as `approve` and `merge` on both, is answered `NotSupported` before its forge
+is asked anything.
+
 ## GitHub Actions
 
 ### What it answers
@@ -41,7 +51,8 @@ token is lent for each call and kept by neither side.
 - **A pull request's facts**: its repository, head, base, merge base, state, and whether GitHub counts it approved at
   its head: every reviewer's last verdict on that commit is an approval. Once merged, also its merge commit and the
   branch it went onto; once merged or closed, when.
-- **The open pull request of a branch**, if there is one; it never opens one.
+- **The open pull request of a branch**, if there is one; it never opens one, and a call to open one is answered
+  `NotSupported`.
 - **Its conversation, page by page**: each line comment and each reply as one result, written by its GitHub account,
   at most 100 results and 1 MiB a page. A thread is named by its first comment's REST ID.
 - **One released comment or reply**, written with exactly one call and never repeated: when GitHub's answer is
@@ -54,12 +65,15 @@ token is lent for each call and kept by neither side.
 What it never does and what it leaves out:
 
 - **Resolving is the only state of a thread it changes**: it never approves, requests changes, reopens a thread or
-  merges.
+  merges; `approve` and `merge` are answered `NotSupported`.
 - **Left out, with the page saying `partial`**: what profile 2 cannot carry, namely a comment on a file or an
   outdated line, a span over 100 lines, a text over 8192 bytes or with a character the profile refuses.
 - **Refused with `NotInProfile` before any call**: a submission asking for what GitHub cannot write, such as a
   general comment, and one that names threads to resolve or carries a judgment. A thread is resolved only when
   Porelo asks for that thread, and a judgment never reaches GitHub.
+- **`Post` says what it writes**: `opens` true writes a new thread (`thread-open`), false a reply (`comment`). A
+  document that says otherwise, a reply sent as a new thread or the reverse, is refused with `NotInProfile` naming
+  `porelo/replyTo`, before any call.
 
 ## Forgejo Actions
 
@@ -98,16 +112,27 @@ The adapter reads each workflow's single status.
 
 ### Opening the task's pull request
 
-The Forgejo adapter opens the pull request from a task's branch, with the build token the project's
-`builds.credential` names.
+The Forgejo adapter opens the pull request from a task's branch through its review service (function `open`), with
+the review token and the API Porelo lends for the call.
 
-- **Into the default branch**: it reads the repository's default branch and answers the pull request already open
-  from that branch of the same repository, never one from a fork, without opening a second one.
+- **The upstream** may be the repository's web address on the API's origin, or its ssh address,
+  `[user@]<host>:<owner>/<name>[.git]` or `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be
+  the API's; any other is refused before a request, and the token goes only to the API.
+- **The branch** is one git would name: segments of letters, digits, `.`, `_` and `-`, none empty or starting with a
+  dot.
+- **Into the default branch**, under whatever name Forgejo gives it: it answers the pull request already open from
+  that branch of the same repository into it, never one from a fork or into another branch, without opening a
+  second one. A list of open pull requests without its count is read for at most ten pages.
 - **Its title** is the one Porelo gives, or else the first line of the branch's newest commit.
-- **A cut-off opening**: when the call's time runs out after the request was sent, the next call finds the pull
-  request open and answers it.
-- **The token then needs `write:repository`** beside `read:repository`; a token that may only read is refused by
-  Forgejo, and the answer is a refused credential.
+- **An opening that may have landed**: when the call's time runs out after the request was sent, or Forgejo
+  answers it with anything but a refused credential, a missing repository or a rate limit, the answer is
+  `Unreachable`; the next call finds the pull request open and answers it.
+- **The review token needs `write:repository`** beside `read:repository`; a token that may only read is refused by
+  Forgejo, and the answer is `CredentialRefused`.
+- **Its address** is the pull request's on the API's own origin, `<web root>/<owner>/<name>/pulls/<number>`, as the
+  open pull request of a branch is named.
+- **On this machine**: an API `http://127.0.0.1:<port>/api/v1` on the loopback interface opens it too, as
+  [Addresses for a review](#addresses-for-a-review) says.
 
 ### A pull request's review on Forgejo
 
@@ -116,8 +141,8 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
 - **A pull request's facts**, as on GitHub. It counts as approved at its head when every reviewer's last submitted
   verdict is an approval of that commit, neither dismissed nor stale; a review list longer than one call reads
   counts as not approved.
-- **The open pull request of a branch** of the same repository, never one from a fork; opening one is the
-  build service's, as [above](#opening-the-tasks-pull-request).
+- **The open pull request of a branch** of the same repository, never one from a fork; opening one is described
+  [above](#opening-the-tasks-pull-request).
 - **Its conversation, page by page**: each line comment of a submitted review as one result, a comment on the same
   file, side and line as the thread's first one counted as its reply. A thread is named by its first comment's ID
   and reads resolved when Forgejo shows who resolved it. A pending review is the reading account's own and is left
@@ -129,15 +154,19 @@ What Forgejo's API cannot do:
 
 - **It cannot** answer a comment in its thread, comment on several lines at once, propose a change or resolve a
   conversation.
-- **So these are refused with `NotInProfile` before any call**: a reply, a region over more than one line, a
-  `suggestion`.
-- **`Resolve`** answers `ResolveUnsupported` without a request.
+- **So a reply, a `Post` with `opens` false, is answered `NotSupported` for the function `comment`**, and `Resolve`
+  for `thread-resolve`, both without a request.
+- **Refused with `NotInProfile` before any call**: a region over more than one line, a `suggestion`, and a reply
+  document sent with `opens` true, naming `porelo/replyTo`.
 
 #### Addresses for a review
 
-- **Https only**: the review contract names a repository by https, so the API must be
-  `https://<host>[:<port>][/<prefix>]/api/v1` and the pull request's address must lie on the same host and prefix;
-  anything else is refused before a request. A Forgejo on plain http serves builds but no review.
+- **Https, or http on the loopback interface**: the API must be `https://<host>[:<port>][/<prefix>]/api/v1`, or
+  the same on `http` at `127.0.0.1`, `[::1]` or `localhost`, where a host's own Forgejo answers; the pull request's
+  address, and an upstream named by its web address, must lie on the same origin and prefix. Anything else, http
+  elsewhere included, is refused before a request, so the token never crosses a network in the clear.
+- **A Forgejo on http at the loopback interface** opens the task's pull request and finds the open one of a
+  branch, but its review is not read: the review contract names a pull request's repository by https only.
 - **An empty API**, which the contract reads as the forge's own, is the API at the origin of the address the call
   names: `https://<host>[:<port>]/api/v1` for the pull request's address, or the upstream's for the open pull
   request of a branch. An instance under a path prefix needs its API named.
@@ -149,6 +178,6 @@ What Forgejo's API cannot do:
 |---|---|
 | **read:repository** | reading the pull request and its reviews |
 | **read:user** | reading, since the facts name the account the token stands for |
-| **write:repository** | writing a comment |
+| **write:repository** | writing a comment, opening the task's pull request |
 
 A token missing a scope is answered `CredentialRefused`, any other refusal `Failed` with Forgejo's own words.

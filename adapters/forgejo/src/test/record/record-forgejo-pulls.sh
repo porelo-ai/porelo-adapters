@@ -60,13 +60,13 @@ rec() { # rec <name> <method> <url> [auth|read] [body]
     curl -sS -K "$cfg" -X "$2" "${data[@]}" -D "$f.headers" -o "$f.body" -w '%{http_code}\n' "$3" >"$f.status"
     echo "$1 $(cat "$f.status") $2 ${3#$BASE}" >>"$OUT/index.txt"
 }
-OPEN='{"head":"porelo/t","base":"main","title":"Fix the login"}'
+OPEN='{"assignee":null,"assignees":null,"base":"main","body":null,"due_date":null,"head":"porelo/t","labels":null,"milestone":null,"title":"Fix the login"}'
 rec repo GET "$API/repos/core/probe"
-rec pulls-none GET "$API/repos/core/probe/pulls?state=open&limit=50&page=1"
+rec pulls-none GET "$API/repos/core/probe/pulls?state=open&page=1&limit=50"
 rec branch GET "$API/repos/core/probe/branches/porelo/t"
 rec open-read-only POST "$API/repos/core/probe/pulls" read "$OPEN"
 rec open POST "$API/repos/core/probe/pulls" auth "$OPEN"
-rec pulls-one GET "$API/repos/core/probe/pulls?state=open&limit=50&page=1"
+rec pulls-one GET "$API/repos/core/probe/pulls?state=open&page=1&limit=50"
 python3 -I - "$OUT" "$TOKEN" "$READ" <<'PY'
 import sys,pathlib
 toks=[t.encode() for t in sys.argv[2:]]

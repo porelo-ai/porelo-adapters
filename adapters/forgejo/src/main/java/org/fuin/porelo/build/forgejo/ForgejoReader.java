@@ -19,6 +19,7 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.PullRequest;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -30,10 +31,22 @@ import org.fuin.porelo.build.http.Http;
 import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.JsonException;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 
 /** Reads Forgejo Actions through an explicitly configured API, without following redirects. */
 public final class ForgejoReader implements BuildReader, ReviewReader {
+
+    /** What this adapter serves. */
+    static final AdapterDescription DESCRIPTION =
+            AdapterDescription.of(
+                    "forgejo",
+                    List.of("https://<host>/"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.REVIEW, List.of("token"), "read", "open", "thread-open"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+
     private static final Pattern UPSTREAM =
             Pattern.compile(
                     "^(?:[a-z+]+://)?(?:[^@/]+@)?[^:/]+[:/](?:\\d+/)?([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\\.git)?/?$");
@@ -165,22 +178,30 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         return review.comments(access, url, cursor);
     }
 
+    /** Opens the branch's pull request, or answers the open one, as {@link ForgejoReviewReader}. */
+    @Override
+    public PullRequest open(
+            final ForgeAccess access,
+            final String upstream,
+            final String branch,
+            final @Nullable String title) {
+        return review.open(access, upstream, branch, title);
+    }
+
     /** Writes one released result, once. */
     @Override
-    public String post(final ForgeAccess access, final String url, final String document) {
-        return review.post(access, url, document);
+    public String post(
+            final ForgeAccess access,
+            final String url,
+            final String document,
+            final boolean opens) {
+        return review.post(access, url, document, opens);
     }
 
-    /** Answers that Forgejo cannot resolve a conversation through its API. */
+    /** Returns what this adapter serves. */
     @Override
-    public void resolve(final ForgeAccess access, final String url, final String thread) {
-        review.resolve(access, url, thread);
-    }
-
-    /** Returns the forge this reader implements. */
-    @Override
-    public String forge() {
-        return "forgejo";
+    public AdapterDescription describe() {
+        return DESCRIPTION;
     }
 
     /** Returns the head commit of the named branch, or an empty string when absent. */
@@ -269,108 +290,6 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
                                         BuildFields.event(run.get("event")),
                                         BuildFields.id(run.get("id"))))
                 .toList();
-    }
-
-    /** Opens the branch's pull request into the default branch, or returns the one already open. */
-    @Override
-    public PullRequest openPullRequest(
-            final Target target, final String branch, final @Nullable String title) {
-        return oneCall().openPullRequestWithin(target, branch, title);
-    }
-
-    private PullRequest openPullRequestWithin(
-            final Target target, final String branch, final @Nullable String title) {
-        requireApi(target);
-        final Repository repository = repository(target);
-        if (!BRANCH.matcher(branch).matches() || branch.contains("..")) {
-            throw new IllegalArgumentException("'" + branch + "' is not a branch Porelo names");
-        }
-        final Http.Response found = api(target, repository.path(), 0);
-        refuse(found);
-        final String base = text(object(json(found)).get("default_branch"));
-        final String open = open(target, repository, branch, base);
-        if (open != null) return new PullRequest(open, false);
-        final Map<String, Object> asked = new LinkedHashMap<>();
-        asked.put("head", branch);
-        asked.put("base", base);
-        asked.put("title", title == null ? subject(target, repository, branch) : title);
-        final Http.Response opened;
-        try {
-            // A POST cut off by the call's time may still have opened it; a retry finds it open.
-            opened =
-                    http.post(
-                            URI.create(requireApi(target) + repository.path() + "/pulls"),
-                            Map.of(
-                                    "Authorization",
-                                    "token " + target.token(),
-                                    "Accept",
-                                    "application/json"),
-                            Json.write(asked));
-        } catch (java.net.http.HttpTimeoutException ex) {
-            // A timeout's words are the transport's own, never the forge's or an address.
-            throw unreachable("Forgejo did not answer: " + ex.getMessage());
-        } catch (IOException ex) {
-            throw unreachable("Forgejo did not answer: " + ex.getClass().getSimpleName());
-        }
-        refuse(opened);
-        return new PullRequest(url(object(json(opened))), true);
-    }
-
-    /** The open pull request from the branch into the default branch, or {@code null}. */
-    private @Nullable String open(
-            final Target target,
-            final Repository repository,
-            final String branch,
-            final String base) {
-        final String path = repository.path() + "/pulls?state=open&limit=" + PER_PAGE + "&page=";
-        long seen = 0;
-        long first = -1;
-        for (int page = 1; ; page++) {
-            final Http.Response response = api(target, path + page, 0);
-            refuse(response);
-            final String total = response.header("x-total-count");
-            if (!total.matches("[0-9]{1,18}"))
-                throw unreachable("Forgejo did not say how many pull requests are open");
-            // The first page's count bounds the reading, so a list that keeps growing ends.
-            if (first < 0) first = Long.parseLong(total);
-            final List<Map<?, ?>> entries = entries(json(response));
-            for (final Map<?, ?> pull : entries) {
-                final Map<?, ?> head = object(pull.get("head"));
-                // From this repository's own branch only: a fork's branch of the same name is
-                // somebody else's.
-                if (branch.equals(text(head.get("ref")))
-                        && repository
-                                .toString()
-                                .equalsIgnoreCase(text(object(head.get("repo")).get("full_name")))
-                        && base.equals(text(object(pull.get("base")).get("ref")))) {
-                    return url(pull);
-                }
-            }
-            seen += entries.size();
-            if (entries.isEmpty() || entries.size() < PER_PAGE || seen >= first) {
-                return null;
-            }
-        }
-    }
-
-    /** The first line of the branch's newest commit's message. */
-    private String subject(final Target target, final Repository repository, final String branch) {
-        final Http.Response response = api(target, repository.path() + "/branches/" + branch, 0);
-        if (response.status() == 404)
-            throw unreachable("Forgejo has no branch " + branch + " to open a pull request from");
-        refuse(response);
-        final String message =
-                text(object(object(json(response)).get("commit")).get("message")).strip();
-        final int end = message.indexOf('\n');
-        final String first = (end < 0 ? message : message.substring(0, end)).strip();
-        return first.isEmpty() ? branch : first;
-    }
-
-    private static String url(final Map<?, ?> pull) {
-        final String url = text(pull.get("html_url"));
-        if (!url.startsWith("https://") && !url.startsWith("http://"))
-            throw unreachable("Forgejo returned a pull request without an address");
-        return url;
     }
 
     private List<Map<?, ?>> runs(

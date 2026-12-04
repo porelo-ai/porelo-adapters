@@ -7,14 +7,17 @@ refusals and answer rules Porelo relies on.
 
 1. Add `porelo-build-contract` with test scope.
 2. Extend `org.fuin.porelo.build.contract.AdapterContract`; the subclass constructor calls
-   `super(MyAdapter.class, "forge-name", Path.of("src/test/resources/recordings"), "token")`.
+   `super(MyAdapter.class, "forge-name", Path.of("src/test/resources/recordings"), "token")`, and `declared()`
+   returns the `AdapterDescription` the adapter must describe; a test of its own passes it to
+   `AdapterDescribeContract.check`. A forge whose API is not at `/api/v3` on its origin
+   overrides `reviewApiPath()`, as Forgejo does with `/api/v1`.
 3. Give the main a `serve <socket>` command: the suite starts it on the current test class path.
 
 `JavaExecutable.write(directory, main)` is also available for tests that need an executable launcher.
 
 ## How a case runs
 
-- **A fresh adapter per case**, started with `InstalledBuildReader`, speaking `org.fuin.porelo.Build2` over an
+- **A fresh adapter per case**, started with `InstalledBuildReader`, speaking `org.fuin.porelo.Build3` over an
   owner-only Unix socket.
 - **A loopback HTTP server supplies the forge answers.** It binds only to `127.0.0.1`.
 - **The target upstream** is `git@<web-host>:porelo-ai/porelo-frontend.git`, with a fresh token and the loopback API
@@ -87,26 +90,43 @@ The questions, verdicts, refusals and answer rules are fixed in the suite. Each 
   identify the API origin.
 - **Diagnostics never print the token.**
 
-## Pull requests
+## The describe and functions left out
 
-An adapter that opens pull requests overrides `opensPullRequests()` to return `true`. Any other adapter must answer
-that it cannot, without asking its forge.
+- **The describe** is held to what the adapter's test declares by the build API's own describe contract,
+  `AdapterDescribeContract.check(executable, declared, scratch)` in `porelo-build-api`'s test jar, which each
+  adapter's test calls: the `describe` mode and `org.fuin.porelo.Adapter1` must both give the declared describe,
+  and every optional function it leaves out must be answered `NotSupported` before any request. A describe that
+  names a function the adapter does not serve, or leaves out one it serves, turns it red.
+- **`comment` and `thread-open` are checked each alone**: a `Post` carries `opens`, so a reply to an adapter that
+  serves only new threads is answered `NotSupported` for `comment` before it reaches the adapter. A document that
+  disagrees with `opens` reaches it and is refused with `NotInProfile`; the Forgejo adapter's own test checks that
+  over the socket with a loopback forge that must be asked nothing.
+- **Retired contract versions**: the version before each served one is neither described nor callable; the socket
+  answers `InterfaceNotFound` and `MethodNotFound`.
 
-An adapter that opens them has three more recordings, made on the repository `core/probe` with the branch
-`porelo/t` and no title given:
+## Review cases
+
+Each published review case names its method, the forge its exchanges were recorded on, its parameters and the
+expected answer or error. A case runs for an adapter of that forge whose declared describe names the case's function:
+`read` for `PullRequest`, `PullRequestOf` and `Comments`, `thread-open` for a `Post` with `opens` true, `comment`
+for one with `opens` false, `thread-resolve` for `Resolve`, `open` for `OpenPullRequest`. Its forge is served over TLS at the
+adapter's `reviewApiPath()`, and a write's recorded request body must equal the one sent.
+
+The Forgejo cases for opening a pull request were recorded on the repository `core/probe` with the branch `porelo/t`
+and no title given:
 
 | Case | What it records |
 |---|---|
 | `pull-request-opened` | none open, the branch's newest commit read for the title, the pull request opened |
 | `pull-request-open` | the one open from the branch found, nothing opened |
-| `pull-request-refused` | a token that may only read, refused as `CREDENTIAL_REFUSED` |
+| `pull-request-refused` | a token that may only read, refused as `CredentialRefused` |
 
 ## Expected recording values
 
 Every case directory requires `expect.json`. Only the following fields are accepted; a verdict, refusal, log
 policy, size limit or alternative question cannot be supplied there.
 
-### Head, refusals and pull requests
+### Head and refusals
 
 - **`head`**: `head` is the SHA and `headFrom` its exchange and JSON pointer, for example
   `{"head":"068ad307633718a7b9fdaf5381f9b8d53c3b87ec","headFrom":"01.json#/object/sha"}`. The value pointed to
@@ -115,9 +135,6 @@ policy, size limit or alternative question cannot be supplied there.
   that header is absent, the suite checks the 60-second fallback. GitHub's primary-limit recording exercises this
   fallback on purpose; Forgejo records an explicit 60-second header.
 - **Absent branches and other refusals** use `{}`, since they supply no further answer values.
-- **Pull requests**: `url` is the pull request's address and `urlFrom` its exchange and JSON pointer, for example
-  `{"url":"http://localhost:3000/core/probe/pulls/1","urlFrom":"04.json#/html_url"}`; whether it was opened is
-  the case's, not the recording's.
 
 ### Jobs
 

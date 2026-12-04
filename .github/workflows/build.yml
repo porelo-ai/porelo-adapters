@@ -110,16 +110,42 @@ jobs:
                   fi
                   ./mvnw -B -s settings.xml -N exec:exec@release -Drelease.args="check-commits $start..$GITHUB_SHA"
 
-            - name: The reader answers as one
+            - name: The adapter describes what it serves
               if: env.PUBLISH_ONLY != 'true'
               run: |
                   set -eu
                   for forge in github forgejo; do
-                      description="$(adapters/$forge/target/porelo-adapter-$forge describe)"
-                      echo "$description"
-                      echo "$description" | grep -q "\"forge\":\"$forge\""
-                      echo "$description" | grep -q '"protocolVersion":2'
+                      adapters/$forge/target/porelo-adapter-$forge describe >"$RUNNER_TEMP/describe-$forge.json"
+                      cat "$RUNNER_TEMP/describe-$forge.json"
                   done
+                  python3 -I - "$RUNNER_TEMP" <<'PY'
+                  import json, pathlib, sys
+                  expected = {
+                      "github": {
+                          "review": ("Review", 2, {"read", "comment", "thread-open", "thread-resolve"}),
+                          "build": ("Build", 3, {"read-status", "read-log"}),
+                          "git": {"https://<host>/", "ssh://git@<host>/"},
+                      },
+                      "forgejo": {
+                          "review": ("Review", 2, {"read", "open", "thread-open"}),
+                          "build": ("Build", 3, {"read-status", "read-log"}),
+                          "git": {"https://<host>/"},
+                      },
+                  }
+                  for forge, wanted in expected.items():
+                      said = json.loads(pathlib.Path(sys.argv[1], f"describe-{forge}.json").read_text())
+                      assert said["adapter"] == forge, (forge, said["adapter"])
+                      services = {s["name"]: s for s in said["services"]}
+                      assert set(services) == {"review", "build"}, (forge, set(services))
+                      for name in ("review", "build"):
+                          contract, version, functions = wanted[name]
+                          service = services[name]
+                          got = (service["contract"], service["version"], set(service["functions"]))
+                          assert got == (contract, version, functions), (forge, name, got)
+                          assert service["credentialKinds"] == ["token"], (forge, name, service["credentialKinds"])
+                      assert set(said["git"]["addresses"]) == wanted["git"], (forge, said["git"])
+                  print("both adapters describe what they serve")
+                  PY
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:

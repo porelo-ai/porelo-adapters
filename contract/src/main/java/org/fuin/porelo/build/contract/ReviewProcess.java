@@ -14,8 +14,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.fuin.porelo.build.api.ReviewProtocol;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.AdapterProtocol;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.jspecify.annotations.Nullable;
 
@@ -24,12 +26,61 @@ final class ReviewProcess {
 
     private ReviewProcess() {}
 
+    /** What a test does with the adapter's socket while it serves. */
+    interface Session {
+
+        /**
+         * Asks the serving adapter.
+         *
+         * @param client Connected to its socket.
+         * @throws Exception When a question or its comparison fails.
+         */
+        void ask(VarlinkClient client) throws Exception;
+    }
+
     static void run(
             final Path executable,
             final String forge,
             final Path scratch,
             final ReviewCase test,
             final RecordedForge server)
+            throws Exception {
+        serve(
+                executable,
+                scratch,
+                server.token(),
+                client -> {
+                    final AdapterDescription described = described(client, forge);
+                    assertThat(described.service(ForgeContracts.REVIEW.name()))
+                            .as("the installed executable serves this forge's review service")
+                            .isPresent();
+                    test.expected().compare(test, client, server);
+                });
+    }
+
+    /**
+     * Reads the adapter's describe over its socket, as Porelo does before any call.
+     *
+     * @param client Connected to its socket.
+     * @param forge The adapter's name.
+     * @return The describe, checked against the contracts Porelo speaks.
+     * @throws Exception When it cannot be asked.
+     */
+    static AdapterDescription described(final VarlinkClient client, final String forge)
+            throws Exception {
+        final AdapterDescription described =
+                AdapterDescription.parse(client.call(AdapterProtocol.DESCRIBE, Map.of()), forge)
+                        .checked(ForgeContracts.KNOWN);
+        assertThat(described.adapter()).as("the describe names the adapter").isEqualTo(forge);
+        return described;
+    }
+
+    /**
+     * Starts the executable as Porelo does, hands its socket to the session and stops it, holding
+     * its output free of the token.
+     */
+    static void serve(
+            final Path executable, final Path scratch, final String token, final Session session)
             throws Exception {
         final Path socket = scratch.resolve("s").toAbsolutePath();
         final ProcessBuilder builder =
@@ -50,14 +101,7 @@ final class ReviewProcess {
                     .as("the adapter announces its listening socket")
                     .isEqualTo("ready " + socket);
             try (VarlinkClient client = new VarlinkClient(socket)) {
-                final Map<String, Object> described =
-                        client.call(ReviewProtocol.DESCRIBE, Map.of());
-                assertThat(described)
-                        .as("the installed executable speaks this forge's Review1")
-                        .containsOnlyKeys("protocolVersion", "forge");
-                assertThat(described.get("protocolVersion")).as("Review1 version").isEqualTo(1L);
-                assertThat(described.get("forge")).as("Review1 forge identity").isEqualTo(forge);
-                test.expected().compare(test, client, server);
+                session.ask(client);
             }
         } finally {
             stopping.set(true);
@@ -65,10 +109,8 @@ final class ReviewProcess {
             if (!process.waitFor(machineMillis(), TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly().waitFor();
             }
-            ReviewExpectation.secretFree(
-                    output.get(machineMillis(), TimeUnit.MILLISECONDS), server.token());
-            ReviewExpectation.secretFree(
-                    errors.get(machineMillis(), TimeUnit.MILLISECONDS), server.token());
+            ReviewExpectation.secretFree(output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
+            ReviewExpectation.secretFree(errors.get(machineMillis(), TimeUnit.MILLISECONDS), token);
         }
     }
 

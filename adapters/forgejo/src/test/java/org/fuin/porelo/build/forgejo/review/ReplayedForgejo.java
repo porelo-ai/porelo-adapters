@@ -30,8 +30,22 @@ final class ReplayedForgejo {
 
     private ReplayedForgejo() {}
 
-    /** One arranged answer: its status and JSON body. */
-    record Reply(int status, String json) {}
+    /**
+     * One arranged answer: its status, JSON body and headers; a status of 0 is a request sent and
+     * never answered.
+     */
+    record Reply(int status, String json, Map<String, List<String>> headers) {
+
+        /** An answer without headers. */
+        Reply(int status, String json) {
+            this(status, json, Map.of());
+        }
+
+        /** A request sent and cut off before any answer. */
+        static Reply lost() {
+            return new Reply(0, "");
+        }
+    }
 
     /** Answers the arranged replies in order, keeps each request, and fails on one more. */
     static final class RecordingHttpClient extends HttpClient {
@@ -53,8 +67,11 @@ final class ReplayedForgejo {
                     .isLessThan(replies.size());
             final Reply reply = replies.get(requests.size());
             requests.add(request);
+            if (reply.status() == 0) {
+                throw new java.net.http.HttpTimeoutException("request timed out");
+            }
             final HttpResponse.BodySubscriber<T> subscriber =
-                    handler.apply(new Answer<>(request, "", reply.status()));
+                    handler.apply(new Answer<>(request, "", reply.status(), reply.headers()));
             subscriber.onSubscribe(
                     new Flow.Subscription() {
                         /** The small arranged answer is delivered synchronously. */
@@ -69,7 +86,10 @@ final class ReplayedForgejo {
                     List.of(ByteBuffer.wrap(reply.json().getBytes(StandardCharsets.UTF_8))));
             subscriber.onComplete();
             return new Answer<>(
-                    request, subscriber.getBody().toCompletableFuture().join(), reply.status());
+                    request,
+                    subscriber.getBody().toCompletableFuture().join(),
+                    reply.status(),
+                    reply.headers());
         }
 
         /** Async requests are never part of the arranged exchange. */
@@ -143,13 +163,14 @@ final class ReplayedForgejo {
         }
     }
 
-    private record Answer<T>(HttpRequest request, T body, int statusCode)
+    private record Answer<T>(
+            HttpRequest request, T body, int statusCode, Map<String, List<String>> arranged)
             implements HttpResponse<T>, HttpResponse.ResponseInfo {
 
-        /** No transport headers affect the arranged answer. */
+        /** The arranged headers, such as a list's count. */
         @Override
         public HttpHeaders headers() {
-            return HttpHeaders.of(Map.of(), (name, value) -> true);
+            return HttpHeaders.of(arranged, (name, value) -> true);
         }
 
         /** Redirects would require an unarranged exchange. */

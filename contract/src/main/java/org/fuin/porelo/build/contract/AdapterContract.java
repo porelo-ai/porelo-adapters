@@ -13,13 +13,18 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.InstalledBuildReader;
-import org.fuin.porelo.build.api.PullRequest;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
-/** The Build2 and optional Review1 socket contracts, run through installed executables. */
+/**
+ * The build and review contracts an adapter's describe names, run through installed executables:
+ * its describe against what its test declares, every recorded case of a function it serves, and the
+ * typed answer of every function it leaves out.
+ */
 public abstract class AdapterContract {
 
     private final Class<?> main;
@@ -31,7 +36,7 @@ public abstract class AdapterContract {
      * Configures an adapter's contract tests.
      *
      * @param main The executable adapter's main class.
-     * @param forge Its Describe identity.
+     * @param forge Its name, as its describe gives it.
      * @param recordings Directory containing one subdirectory for every suite case.
      * @param authorization Exact API authorization scheme, such as Bearer or token.
      */
@@ -59,12 +64,60 @@ public abstract class AdapterContract {
     }
 
     /**
-     * Whether this adapter serves Review1 beside Build2.
+     * Returns what the adapter's describe must say: its name, its services with their functions and
+     * credential kinds, and its git addresses. The suite holds the adapter to it.
      *
-     * @return {@code false} unless the adapter opts in.
+     * @return The declared describe.
      */
-    protected boolean readsReviews() {
-        return false;
+    protected abstract AdapterDescription declared();
+
+    /**
+     * Returns the path of the forge's API on its origin in a review call.
+     *
+     * @return {@code /api/v3} unless the adapter's forge names its API otherwise.
+     */
+    protected String reviewApiPath() {
+        return "/api/v3";
+    }
+
+    /**
+     * Checks that the adapter serves no retired contract version: the version before each it speaks
+     * is neither described nor callable on its socket. Its describe and the functions it leaves out
+     * are held to {@link #declared()} by the build API's own describe contract, which the adapter's
+     * test runs.
+     *
+     * @return One dynamic test.
+     */
+    @TestFactory
+    public final Stream<DynamicTest> noRetiredContractVersionIsServed() {
+        return Stream.of(
+                DynamicTest.dynamicTest(
+                        "retired-contracts",
+                        () ->
+                                scratch(
+                                        "d-",
+                                        scratch ->
+                                                RetiredContracts.check(
+                                                        reviewExecutable(scratch), scratch))));
+    }
+
+    /** What runs in a scratch directory of its own. */
+    private interface InScratch {
+        void run(Path scratch) throws Exception;
+    }
+
+    private static void scratch(final String prefix, final InScratch body) throws Exception {
+        Files.createDirectories(Path.of("target"));
+        final Path scratch = Files.createTempDirectory(Path.of("target"), prefix);
+        try {
+            body.run(scratch);
+        } finally {
+            try (Stream<Path> paths = Files.walk(scratch)) {
+                for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(path);
+                }
+            }
+        }
     }
 
     /**
@@ -97,18 +150,19 @@ public abstract class AdapterContract {
     }
 
     /**
-     * Exercises each published Review1 call through a fresh executable and a trusted TLS forge.
+     * Exercises each published review call recorded on this adapter's forge whose function its
+     * declared describe names, through a fresh executable and a trusted TLS forge.
      *
-     * @return One dynamic test per case for an adapter that opts in, otherwise no tests.
+     * @return One dynamic test per such case.
      * @throws IOException When a published case cannot be read.
      */
     @TestFactory
     public final Stream<DynamicTest> everyReviewAdapterAnswersTheReviewContract()
             throws IOException {
-        if (!readsReviews()) {
-            return Stream.empty();
-        }
+        final AdapterDescription declared = declared();
         return ReviewCase.all().stream()
+                .filter(each -> each.forge().equals(forge))
+                .filter(each -> declared.serves(ForgeContracts.REVIEW.name(), each.function()))
                 .map(each -> DynamicTest.dynamicTest(each.name(), () -> runReview(each)));
     }
 
@@ -125,7 +179,8 @@ public abstract class AdapterContract {
                             reviewRecordings(bundled).resolve(test.name()),
                             UUID.randomUUID().toString(),
                             authorization,
-                            tls)) {
+                            tls,
+                            reviewApiPath())) {
                 try {
                     ReviewProcess.run(reviewExecutable(scratch), forge, scratch, test, server);
                 } catch (Throwable failure) {
@@ -139,58 +194,6 @@ public abstract class AdapterContract {
                 }
                 server.verify();
             }
-        } finally {
-            try (Stream<Path> paths = Files.walk(scratch)) {
-                for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                    Files.delete(path);
-                }
-            }
-        }
-    }
-
-    /**
-     * Whether this adapter opens pull requests; one that does not must say it cannot, asking its
-     * forge nothing.
-     *
-     * @return {@code false} unless the adapter overrides it.
-     */
-    protected boolean opensPullRequests() {
-        return false;
-    }
-
-    /**
-     * Returns the pull request cases: recorded ones for an adapter that opens them, one that it
-     * cannot for any other.
-     *
-     * @return One dynamic test per case.
-     */
-    @TestFactory
-    Stream<DynamicTest> pullRequestContract() {
-        if (opensPullRequests()) {
-            return ContractCase.pullRequests().stream()
-                    .map(each -> DynamicTest.dynamicTest(each.name(), () -> run(each)));
-        }
-        return Stream.of(DynamicTest.dynamicTest("pull-request-cannot", this::cannot));
-    }
-
-    private void cannot() throws Exception {
-        Files.createDirectories(Path.of("target"));
-        final Path scratch = Files.createTempDirectory(Path.of("target"), "c-");
-        try (InstalledBuildReader reader =
-                new InstalledBuildReader(
-                        JavaExecutable.write(scratch, main), forge, scratch.resolve("s"))) {
-            // Port 9 answers nothing: an adapter that asks its forge fails here instead of saying
-            // it cannot.
-            assertThat(
-                            reader.openPullRequest(
-                                    new Target(
-                                            "git@forge.example:" + ContractCase.PULLS + ".git",
-                                            "http://127.0.0.1:9",
-                                            UUID.randomUUID().toString()),
-                                    "porelo/t",
-                                    null))
-                    .as("an adapter that opens no pull request says it cannot")
-                    .isNull();
         } finally {
             try (Stream<Path> paths = Files.walk(scratch)) {
                 for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
@@ -262,12 +265,6 @@ public abstract class AdapterContract {
             return;
         }
         final Object answer = test.question().ask(reader, target);
-        if (test.expected() instanceof ContractCase.PullRequestAnswer expected) {
-            assertThat(answer)
-                    .as("%s recorded pull request", test.name())
-                    .isEqualTo(new PullRequest(values.url(), expected.opened()));
-            return;
-        }
         if (test.expected() instanceof ContractCase.HeadAnswer) {
             assertThat(answer).as("%s recorded head", test.name()).isEqualTo(values.head());
             return;

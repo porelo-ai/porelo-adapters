@@ -16,6 +16,7 @@ import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
 import org.fuin.porelo.build.review.ReviewPage;
+import org.fuin.porelo.build.review.Submission;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.RateLimit;
 import org.jspecify.annotations.Nullable;
@@ -102,8 +103,9 @@ public final class GitHubReviewReader implements ReviewReader {
     }
 
     @Override
-    public String post(ForgeAccess access, String url, String document) {
+    public String post(ForgeAccess access, String url, String document, boolean opens) {
         final byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
+        Submission.requireOpens(bytes, opens);
         try {
             ProfileCheck.check(ProfileCheck.Channel.TASK, SarifReading.read(bytes));
         } catch (SarifRefused ex) {

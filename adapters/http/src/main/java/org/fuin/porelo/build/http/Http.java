@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 
-/** One HTTP GET, or a POST, and its answer: the transport shared by forge adapters. */
+/** One HTTP GET and its answer: the transport shared by forge adapters. */
 @FunctionalInterface
 public interface Http {
 
@@ -51,14 +51,6 @@ public interface Http {
                 cut(REQUEST, left);
                 return whole.get(uri, headers, tail);
             }
-
-            @Override
-            public Response post(
-                    final URI uri, final Map<String, String> headers, final String json)
-                    throws IOException {
-                cut(REQUEST, left);
-                return whole.post(uri, headers, json);
-            }
         };
     }
 
@@ -73,21 +65,6 @@ public interface Http {
      * @throws IOException When nothing answered.
      */
     Response get(URI uri, Map<String, String> headers, int tail) throws IOException;
-
-    /**
-     * Sends a POST of a JSON body and follows no redirect.
-     *
-     * @param uri Where.
-     * @param headers What to send.
-     * @param json The body, sent as {@code application/json}.
-     * @return The answer, its whole body.
-     * @throws IOException When nothing answered.
-     * @throws UnsupportedOperationException When this transport only reads.
-     */
-    default Response post(final URI uri, final Map<String, String> headers, final String json)
-            throws IOException {
-        throw new UnsupportedOperationException("this transport only reads");
-    }
 
     /**
      * An HTTP answer.
@@ -172,23 +149,6 @@ public interface Http {
                     throws IOException {
                 return send(
                         client, HttpRequest.newBuilder(uri).GET(), headers, tail, request, left);
-            }
-
-            @Override
-            public Response post(
-                    final URI uri, final Map<String, String> headers, final String json)
-                    throws IOException {
-                return send(
-                        client,
-                        HttpRequest.newBuilder(uri)
-                                .header("Content-Type", "application/json")
-                                .POST(
-                                        HttpRequest.BodyPublishers.ofString(
-                                                json, java.nio.charset.StandardCharsets.UTF_8)),
-                        headers,
-                        0,
-                        request,
-                        left);
             }
 
             @Override

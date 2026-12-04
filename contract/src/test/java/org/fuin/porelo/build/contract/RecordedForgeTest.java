@@ -247,7 +247,7 @@ class RecordedForgeTest {
                 HttpClient client = HttpClient.newHttpClient()) {
             for (int attempt = 0; attempt < 2; attempt++) {
                 assertThatThrownBy(() -> get(client, forge.api() + "/read"))
-                        .as("Build2 transport loss still tolerates the client's GET retry")
+                        .as("a build transport loss still tolerates the client's GET retry")
                         .isInstanceOf(java.io.IOException.class);
             }
             forge.verify();

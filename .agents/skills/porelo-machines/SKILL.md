@@ -3,14 +3,15 @@ name: porelo-machines
 description: Porelo rules for local VMs and rented machines: restarts, names, clean-up, shared machines, package removal, leases, provider credentials, shell pitfalls on remote machines. Use before any run on a VM or rented machine.
 ---
 
-> **BEGIN Shared Skill porelo-machines** · sha256 `c9131191da90fb10` · changed 2026-11-20T07:25Z
+> **BEGIN Shared Skill porelo-machines** · sha256 `2f6db79a09fe623a` · changed 2026-12-04T12:59Z
 
 # porelo-machines
 
 ## Testing and machines
 
-- **A small change is tried on a local VM only as far as the change needs, not by a full run of
-  the whole flow.** The complete run is the workflow's on GitHub afterwards.
+- **A change is tried on a local VM as far as it needs while it is built; before its hand-over, a
+  repository with acceptance scenarios runs all of them on a VM once**, since a changed output line
+  breaks scenarios no targeted choice finds. The workflow's run on GitHub follows the push.
 - **A local VM is restarted only when agreed in the channel or asked of the operator.** A rented
   machine reachable from here is restarted only by the operator.
 - **A rented machine's name says which agent and which run made it.** Every run deletes exactly what
@@ -33,8 +34,9 @@ description: Porelo rules for local VMs and rented machines: restarts, names, cl
 
 ## Security and tools
 
-- **`pkill -f` and `pgrep -f` match their own command line**, and can kill the shell running them;
-  use a bracket pattern like `[p]odman`, and stop a stray agent run the same way (`pkill -f '[a]gy -p ...'`).
+- **A process is stopped by its PID, never by `pkill -f` or a name pattern**, which also hits other
+  runs and can kill the shell running it; `pgrep -f` finds the PID, with a bracket pattern like
+  `[p]odman` so it does not match its own command line.
 - **`ssh -n host 'bash -s' <<EOF` runs nothing and exits 0**; a script sent on standard input goes
   without `-n`.
 - **Organization secrets and variables have separate repository access lists.** Before a repository
@@ -57,4 +59,4 @@ description: Porelo rules for local VMs and rented machines: restarts, names, cl
 - **A killed `podman build` leaves a working container holding its base image**, which only `podman ps -a --external`
   shows; a run that builds images checks for it and removes it with its own container, image and pulled base.
 
-> **END Shared Skill porelo-machines** · sha256 `c9131191da90fb10`
+> **END Shared Skill porelo-machines** · sha256 `2f6db79a09fe623a`

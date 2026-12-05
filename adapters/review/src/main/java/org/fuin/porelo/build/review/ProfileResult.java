@@ -164,7 +164,7 @@ public final class ProfileResult {
         final String text = body.replace("\r\n", "\n").replace('\r', '\n');
         if (text.isBlank()
                 || text.getBytes(StandardCharsets.UTF_8).length > TEXT_LIMIT
-                || ReviewText.refusedCharacter(text) != null) {
+                || RefusedCharacters.find(text) != null) {
             return null;
         }
         return text.replace("\\", "\\\\")
@@ -183,7 +183,7 @@ public final class ProfileResult {
     public static boolean isName(@Nullable String login) {
         return login != null
                 && !login.isEmpty()
-                && ReviewText.refusedCharacter(login) == null
+                && RefusedCharacters.find(login) == null
                 && login.codePointCount(0, login.length()) <= ReviewText.DISPLAY_NAME_LIMIT;
     }
 }

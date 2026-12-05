@@ -3,11 +3,9 @@ package org.fuin.porelo.build.review;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
-import org.fuin.porelo.build.api.review.ProfileCheck;
 
 /**
  * The one result of a released submission, already read and held to profile 2, read as what a forge
@@ -16,12 +14,6 @@ import org.fuin.porelo.build.api.review.ProfileCheck;
  * new side, where the forge shows one.
  */
 public final class Submission {
-
-    private static final int FIX_BYTES = ProfileCheck.MAX_TEXT_BYTES;
-
-    private static final int FIX_EXTRA_LINES = ProfileCheck.EXTRA_REPLACEMENT_LINES;
-
-    private static final int FIX_LINE = ProfileCheck.MAX_REPLACEMENT_LINE;
 
     private static final Pattern THREAD = Pattern.compile("[1-9][0-9]{0,18}");
 
@@ -106,7 +98,7 @@ public final class Submission {
      */
     public static Write read(JsonNode result, boolean suggestions) {
         final JsonNode properties = result.path("properties");
-        final String body = body(result);
+        final String body = ForgeMarkdown.fromProfile(result.path("message").path("text").asText());
         final JsonNode replyTo = properties.path("porelo/replyTo");
         if (!replyTo.isMissingNode()) {
             if (result.has("fixes")) {
@@ -162,7 +154,7 @@ public final class Submission {
             final int at = text.length() + 2;
             text.append("\n\n").append(fence(result.path("fixes"), uri, start, end));
             // An open fence in the text would swallow the suggestion, which then fixes nothing.
-            final List<int[]> fences = ReviewText.fences(text.toString());
+            final List<int[]> fences = MarkdownFences.fences(text.toString());
             if (fences.isEmpty() || fences.get(fences.size() - 1)[0] != at) {
                 throw refusal("the text leaves a code fence open before the fix", "message.text");
             }
@@ -172,29 +164,6 @@ public final class Submission {
                     "a text and fix over " + ReviewText.BODY_LIMIT + " characters", "message.text");
         }
         return new Line(path, start, end, newSide, text.toString(), fixed);
-    }
-
-    /** The profile's plain text as the forge's body: escapes undone, mentions made code spans. */
-    private static String body(JsonNode result) {
-        final String message = result.path("message").path("text").asText();
-        final StringBuilder plain = new StringBuilder(message.length());
-        for (int i = 0; i < message.length(); i++) {
-            final char c = message.charAt(i);
-            if (c == '\\') {
-                final char next = i + 1 < message.length() ? message.charAt(i + 1) : 0;
-                if (next != '\\' && next != '[' && next != ']') {
-                    throw refusal(
-                            "a backslash at " + i + " escapes no backslash or bracket",
-                            "message.text");
-                }
-                plain.append(next);
-                i++;
-            } else {
-                plain.append(c);
-            }
-        }
-        // toForge reads braces doubled, as the profile writes them, and undoes that too.
-        return ReviewText.toForge(plain.toString());
     }
 
     /** The one replacement of the anchor's lines, as a fence the forge shows as a suggestion. */
@@ -212,47 +181,7 @@ public final class Submission {
                     "fixes");
         }
         final String inserted = replacement.path("insertedContent").path("text").asText();
-        final String refused = ReviewText.refusedCharacter(inserted);
-        if (refused != null) {
-            throw new ReviewRefusal(ReviewRefusal.Reason.UNSAFE_TEXT, refused, "fixes");
-        }
-        final String marks = "`".repeat(Math.max(3, longestRun(inserted) + 1));
-        // SARIF's inserted lines end in a line feed; the fence holds the lines without the last.
-        final String lines =
-                inserted.endsWith("\n") ? inserted.substring(0, inserted.length() - 1) : inserted;
-        bounded(lines, inserted, end - start + 1);
-        return marks
-                + "suggestion\n"
-                + (lines.isEmpty() && inserted.isEmpty() ? "" : lines + "\n")
-                + marks;
-    }
-
-    /** Holds a suggestion to profile 2's bounds, which the forge would otherwise take or refuse. */
-    private static void bounded(String lines, String inserted, int anchored) {
-        if (inserted.getBytes(StandardCharsets.UTF_8).length > FIX_BYTES) {
-            throw refusal("a fix over " + FIX_BYTES + " bytes", "fixes");
-        }
-        final String[] each = lines.isEmpty() ? new String[0] : lines.split("\n", -1);
-        if (each.length > anchored + FIX_EXTRA_LINES) {
-            throw refusal(
-                    "a fix of more lines than its anchor's and " + FIX_EXTRA_LINES + " more",
-                    "fixes");
-        }
-        for (final String line : each) {
-            if (line.codePointCount(0, line.length()) > FIX_LINE) {
-                throw refusal("a fix line over " + FIX_LINE + " characters", "fixes");
-            }
-        }
-    }
-
-    private static int longestRun(String text) {
-        int longest = 0;
-        int run = 0;
-        for (int i = 0; i < text.length(); i++) {
-            run = text.charAt(i) == '`' ? run + 1 : 0;
-            longest = Math.max(longest, run);
-        }
-        return longest;
+        return MarkdownFences.suggestion(inserted, end - start + 1);
     }
 
     private static ReviewRefusal notAThread() {

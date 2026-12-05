@@ -3,7 +3,7 @@ name: porelo-testing
 description: Porelo test rules: the pyramid, red first, what a test guards, independence, flaky tests, reruns after a failure, document checks before a hand-over. Use when writing, running or judging tests.
 ---
 
-> **BEGIN Shared Skill porelo-testing** · sha256 `03eb24fed8be0ebd` · changed 2026-11-30T16:34Z
+> **BEGIN Shared Skill porelo-testing** · sha256 `1e96ba2f8fd0e2e7` · changed 2026-12-05T16:08Z
 
 # porelo-testing
 
@@ -73,11 +73,11 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
   changed; the full suite runs once before a hand-over, as its own step, and its result is read.**
   Both are gated on the exit code, never on grepped output, and never chained onto the test run.
 - **A change handed over says which test levels actually ran** - unit tests, local VM, rented
-  machine - never which ought to have. A change to documents or issues only needs the tests tagged
-  `documents`, which run alone; every test that reads a document carries that tag, and a test fails
-  when one does not.
+  machine - never which ought to have. A change to documents or issues only needs the document
+  checks and the tests that read documents, which are kept apart from the product's tests and run
+  alone; no test checks how other tests are tagged.
 - **A repository with a workflow runs `porelo-release`'s `check-shared`, `check-citations` and, where
-  there is a documentation chapter, `check-doc-site`, with the tests tagged `documents`, on every
+  there is a documentation chapter, `check-doc-site`, with the tests that read documents, on every
   push and pull request**, on a GitHub runner; the build skips a change to documents only.
 - **A test result names every skipped test**, never just a count.
 - **An obviously flaky test that blocks a delivery is disabled for the time being, and an issue for it
@@ -107,4 +107,4 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
   skipped test by name and each rerun after a failure**; new tests follow the pyramid and name the harm they guard.
   Old tests are not rewritten for the pyramid alone.
 
-> **END Shared Skill porelo-testing** · sha256 `03eb24fed8be0ebd`
+> **END Shared Skill porelo-testing** · sha256 `1e96ba2f8fd0e2e7`

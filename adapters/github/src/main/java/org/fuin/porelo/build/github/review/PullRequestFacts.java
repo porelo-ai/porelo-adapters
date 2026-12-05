@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.fuin.porelo.build.review.ProfileResult;
-import org.fuin.porelo.build.review.ReviewText;
+import org.fuin.porelo.build.review.RefusedCharacters;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.model.PullRequest;
@@ -438,7 +438,7 @@ public final class PullRequestFacts {
     public static void checkBranch(String branch) {
         if (branch.isEmpty()
                 || branch.length() > 255
-                || ReviewText.refusedCharacter(branch) != null
+                || RefusedCharacters.find(branch) != null
                 || branch.chars().anyMatch(c -> c == '\n' || c == '\t' || c == ' ' || c == ':')) {
             throw new IllegalArgumentException("not a branch name");
         }

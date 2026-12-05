@@ -77,7 +77,7 @@ public final class RepositoryPath {
                 || path.indexOf('%') >= 0
                 || path.indexOf('�') >= 0
                 || (path.length() > 1 && path.charAt(1) == ':')
-                || ReviewText.refusedCharacter(path) != null
+                || RefusedCharacters.find(path) != null
                 || path.indexOf('\n') >= 0
                 || path.indexOf('\t') >= 0) {
             throw new IllegalArgumentException("A path the profile refuses");

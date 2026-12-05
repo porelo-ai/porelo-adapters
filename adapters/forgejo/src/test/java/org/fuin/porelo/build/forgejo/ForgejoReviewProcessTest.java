@@ -4,25 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.InstalledBuildReader;
 import org.fuin.porelo.build.api.InstalledReviewReader;
+import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.contract.JavaExecutable;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Speaks the review contract to Forgejo's adapter as Porelo does: an executable on a socket. */
+/**
+ * Speaks to Forgejo's adapter as it ships, as Porelo does: an executable on a socket, the native
+ * image once built. Only what needs no answer of Forgejo's: the describe, what it does not serve, a
+ * refusal before any request, and an instance that does not answer.
+ */
 class ForgejoReviewProcessTest {
 
     private static final String TOKEN = "0123456789abcdef0123456789abcdef01234567";
@@ -74,40 +78,47 @@ class ForgejoReviewProcessTest {
 
     @Test
     void aReplySentAsANewThreadIsRefusedOverTheSocketBeforeAnyRequest() throws IOException {
-        final AtomicInteger asked = new AtomicInteger();
-        final HttpServer forge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        forge.createContext(
-                "/",
-                exchange -> {
-                    try (exchange) {
-                        asked.incrementAndGet();
-                        exchange.sendResponseHeaders(404, -1);
-                    }
-                });
-        forge.start();
-        final String web = "http://127.0.0.1:" + forge.getAddress().getPort();
-        final String pull = web + "/core/probe/pulls/1";
         final byte[] reply =
                 ("{\"runs\":[{\"properties\":{\"porelo/pullRequest\":\""
-                                + pull
+                                + PULL
                                 + "\"},\"results\":[{\"message\":{\"text\":\"Done.\"},"
                                 + "\"properties\":{\"porelo/replyTo\":\"2\"}}]}]}")
                         .getBytes(StandardCharsets.UTF_8);
         try (InstalledReviewReader reader = reader()) {
             assertThat(reader.serves("comment")).as("the describe leaves replies out").isFalse();
-            assertThatThrownBy(
-                            () -> reader.post(new ForgeAccess(web + "/", TOKEN), pull, reply, true))
-                    .as("the call opens a thread, its document answers one: the adapter refuses it")
+            assertThatThrownBy(() -> reader.post(ACCESS, PULL, reply, true))
+                    .as(
+                            "the call opens a thread, its document answers one: refused before"
+                                    + " Forgejo, which nothing answers here, is asked")
                     .isInstanceOfSatisfying(
                             ForgeReviewRefused.class,
                             e ->
                                     assertThat(e.field())
                                             .isEqualTo(
                                                     "runs[0].results[0].properties.porelo/replyTo"));
-        } finally {
-            forge.stop(0);
         }
-        assertThat(asked.get()).as("Forgejo is asked nothing").isZero();
+    }
+
+    @Test
+    void aBuildThatReachesNoForgejoIsUnreachableAndNamesNoToken() throws IOException {
+        try (InstalledBuildReader reader =
+                new InstalledBuildReader(executable(), "forgejo", scratch.resolve("b"))) {
+            assertThatThrownBy(
+                            () ->
+                                    reader.head(
+                                            new Target(
+                                                    "https://127.0.0.1:9/core/probe.git",
+                                                    "https://127.0.0.1:9/api/v1",
+                                                    TOKEN),
+                                            "main"))
+                    .as("nothing listens on port 9")
+                    .isInstanceOfSatisfying(
+                            BuildRefused.class,
+                            e -> {
+                                assertThat(e.reason()).isEqualTo(BuildRefused.Reason.UNREACHABLE);
+                                assertThat(String.valueOf(e.getMessage())).doesNotContain(TOKEN);
+                            });
+        }
     }
 
     @Test

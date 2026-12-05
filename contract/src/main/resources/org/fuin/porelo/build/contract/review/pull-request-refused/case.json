@@ -8,12 +8,5 @@
   "expected": {
     "error": "CredentialRefused",
     "fields": {}
-  },
-  "exchanges": [
-    "01.json",
-    "02.json",
-    "03.json",
-    "04.json"
-  ],
-  "source": "Recorded on Forgejo 17: a token that may only read is refused the opening for its missing scope."
+  }
 }

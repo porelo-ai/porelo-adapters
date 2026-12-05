@@ -1,0 +1,38 @@
+package org.fuin.porelo.build.github;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import org.fuin.porelo.build.http.Transport;
+import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubClient;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubThreads;
+import org.fuin.porelo.wire.LimitFactors;
+
+/**
+ * The clients of {@code porelo-forge-clients} over the network, all sending through one HTTP client
+ * that trusts public roots and the account's configured authorities and follows no redirect.
+ */
+final class NetworkClients implements GitHubClients {
+
+    private final HttpClient http;
+
+    NetworkClients(final LimitFactors limits) {
+        this.http = Transport.trusting(limits);
+    }
+
+    @Override
+    public GitHub forApi(final String api) {
+        return GitHubClient.forApi(URI.create(api), http);
+    }
+
+    @Override
+    public GitHub forWeb(final String web) {
+        return GitHubClient.forWeb(URI.create(web), http);
+    }
+
+    @Override
+    public GitHubThreads threadsForWeb(final String web) {
+        return GitHubGraphQl.forWeb(URI.create(web), http);
+    }
+}

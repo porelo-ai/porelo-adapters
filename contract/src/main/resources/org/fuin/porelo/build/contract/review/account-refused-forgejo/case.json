@@ -5,9 +5,5 @@
   "expected": {
     "error": "CredentialRefused",
     "fields": {}
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Recorded on Forgejo 17 in podman: a signed-in token whose client was deleted is refused, and Forgejo names the token in its message."
+  }
 }

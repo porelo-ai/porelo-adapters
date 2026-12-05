@@ -35,7 +35,7 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
         throw new IOException("Expected either a review answer or an error with fields");
     }
 
-    void compare(final ReviewCase test, final VarlinkClient client, final RecordedForge forge)
+    void compare(final ReviewCase test, final VarlinkClient client, final FakedInstance forge)
             throws Exception {
         Map<String, Object> answer;
         try {

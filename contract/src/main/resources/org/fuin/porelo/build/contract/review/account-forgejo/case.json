@@ -7,9 +7,5 @@
       "id": "1",
       "login": "core"
     }
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Recorded on Forgejo 17 in podman with a token from a real browser sign-in with PKCE: GET /user names its account."
+  }
 }

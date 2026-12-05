@@ -1,8 +1,8 @@
 # How the adapters answer
 
 What the GitHub and Forgejo adapters answer, what they need from a token, and how each reads its forge. The
-[overview](index.md) says how to install them; the [contract documentation](contract.md) gives the recordings and
-tests.
+[overview](index.md) says how to install them; the [contract documentation](contract.md) gives the cases
+every adapter is held to.
 
 What each adapter serves is what its describe names:
 
@@ -39,9 +39,9 @@ project file's `builds.credential` gives.
 - **Without Contents: Read**, a token given Actions alone is refused with 403.
 - **Why the head comes from the branch**: it is asked of the branch rather than taken from the newest run, because a
   push GitHub starts no run for would never be seen otherwise, and its "no build" never said.
-- **A refused token** is reported with GitHub's own message and what was asked, such as
-  `GitHub refused this credential /repos/<owner>/<name>/git/ref/heads/<branch> (403): Resource not accessible by
-  personal access token. A build reader needs Actions: Read and Contents: Read on <owner>/<name>`.
+- **A refused token** is reported with the repository and what the token needs, such as
+  `GitHub does not take this credential for <owner>/<name>: it is expired, revoked or wrong, or lacks Actions: Read
+  and Contents: Read`.
 
 ### Signing in at GitHub
 
@@ -60,8 +60,8 @@ project file's `builds.credential` gives.
 - **How long it holds**: as the App's user-to-server token expiration says. With it on, a token holds eight hours
   and comes with a refresh token, which Porelo uses at the token URL; with it off, a token holds until it is
   revoked.
-- **`account`** answers whose a token is, by `GET /user`: the account's numeric id and login. A token GitHub does not
-  know is answered `CredentialRefused`.
+- **`account`** answers whose a token is, as the GitHub client reads the signed-in user: the account's numeric id
+  and login. A token GitHub does not know is answered `CredentialRefused`.
 
 ### Opening the task's pull request on GitHub
 
@@ -84,8 +84,8 @@ the review token Porelo lends for the call, at the instance the call names.
 - **A refused token**: a 401, or a 403 saying the token lacks a permission, is `CredentialRefused`.
 - **Its address** is the pull request's on the instance's web host,
   `https://<web host>/<owner>/<name>/pull/<number>`, as the open pull request of a branch is named.
-- **The branch's newest commit** is read with one request of the adapter's own, since the forge client has no call
-  for a branch; it goes to the API only and follows no redirect.
+- **The branch's newest commit** is read through the GitHub client's comparison of the branch with itself, at the
+  API only, following no redirect.
 
 ### A pull request's review on GitHub
 
@@ -135,8 +135,8 @@ What it never does and what it leaves out:
   [local forge](https://github.com/porelo-ai/porelo-host/blob/main/doc/local-forge.md), may also be named as
   `api: http://127.0.0.1:<port>/api/v1` on the host's loopback interface; Porelo's
   [ways of working](https://github.com/porelo-ai/porelo/blob/main/doc/way-of-working.md) say when to use one.
-- **The token** is held in Porelo's vault and passed to the adapter in each call, as `Authorization: token <token>`
-  on API requests.
+- **The token** is held in Porelo's vault and passed to the adapter in each call, which hands it to the Forgejo
+  client for that call's API requests.
 - **Redirects are refused**; credentials never travel to a redirect destination.
 - **Public repositories** can allow anonymous reads, although a configured credential still goes with the adapter's
   requests.
@@ -235,7 +235,7 @@ What Forgejo's API cannot do:
   token to them, so it writes no issue and reads no organization.
 - **How long it holds**: Forgejo's access token holds for an hour by default and comes with a refresh token, which
   Porelo uses at the token URL without a client secret.
-- **`account`** answers whose a token is, by `GET /api/v1/user`: the account's id and login. A token Forgejo refuses,
+- **`account`** answers whose a token is, as the Forgejo client reads the signed-in user: the account's id and login. A token Forgejo refuses,
   such as one of a deleted application, is answered `CredentialRefused`.
 
 #### Token scopes for a review

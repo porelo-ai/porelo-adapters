@@ -7,9 +7,5 @@
   },
   "expected": {
     "answer": {}
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Hand-shaped already resolved target; only the lookup is permitted."
+  }
 }

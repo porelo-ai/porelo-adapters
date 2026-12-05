@@ -10,12 +10,16 @@ import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
-/** Exercises Forgejo's adapter as an installed executable through its build and review services. */
+/**
+ * Exercises Forgejo's adapter as an installed executable through its build and review services, its
+ * reader built on a fake Forgejo client that answers each published case.
+ */
 class ForgejoContractTest extends AdapterContract {
     ForgejoContractTest() {
-        super(ForgejoReader.class, "forgejo", Path.of("src/test/resources/recordings"), "token");
+        super(ForgejoFakedAdapter.class, "forgejo");
     }
 
     /** Reading, opening and a new thread; neither a reply nor resolving, approving or merging. */
@@ -36,15 +40,15 @@ class ForgejoContractTest extends AdapterContract {
                         ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
     }
 
-    /** Forgejo's API lies at {@code /api/v1} on its origin. */
     @Override
-    protected String reviewApiPath() {
-        return "/api/v1";
+    protected @Nullable Object expectedBuildAnswer(final String name) {
+        return ForgejoScenes.expected(name);
     }
 
     /**
-     * Holds the describe, by the describe mode and over the socket, to {@link #declared()}, and
-     * every function it leaves out to the typed answer, through the build API's describe contract.
+     * Holds the describe of the adapter as it ships, by the describe mode and over the socket, to
+     * {@link #declared()}, and every function it leaves out to the typed answer, through the build
+     * API's describe contract.
      */
     @Test
     void theDescribeIsTheDeclaredOne() throws Exception {

@@ -10,12 +10,5 @@
       "url": "{{web}}/porelo-ai-test/foo-2/pull/1",
       "opened": true
     }
-  },
-  "exchanges": [
-    "01.json",
-    "02.json",
-    "03.json",
-    "04.json"
-  ],
-  "source": "Recorded on github.com: none open from porelo/t, so it is opened into the default branch, titled by the branch's newest commit."
+  }
 }

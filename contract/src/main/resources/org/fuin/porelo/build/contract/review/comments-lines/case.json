@@ -196,13 +196,5 @@
         ]
       }
     }
-  },
-  "exchanges": [
-    "01.json",
-    "02.json",
-    "03.json",
-    "04.json",
-    "05.json"
-  ],
-  "source": "Recorded pull, compare and reviews; adapter conversation fixtures for both diff sides and authors."
+  }
 }

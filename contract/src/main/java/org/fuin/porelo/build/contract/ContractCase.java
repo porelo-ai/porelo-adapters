@@ -1,7 +1,5 @@
 package org.fuin.porelo.build.contract;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
@@ -107,13 +105,5 @@ record ContractCase(String name, String repository, Question question, Expected 
 
     private static ContractCase refusal(final String name, final BuildRefused.Reason reason) {
         return new ContractCase(name, new Commit(COMMIT, Build.Logs.FAILURE), new Refusal(reason));
-    }
-
-    static byte[] generatedTail(final int bytes) {
-        final byte[] body = new byte[bytes];
-        Arrays.fill(body, (byte) 'x');
-        final byte[] end = "END\n".getBytes(StandardCharsets.UTF_8);
-        System.arraycopy(end, 0, body, bytes - end.length, end.length);
-        return body;
     }
 }

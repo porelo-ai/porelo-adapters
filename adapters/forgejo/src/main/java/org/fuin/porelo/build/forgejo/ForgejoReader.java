@@ -1,15 +1,17 @@
 package org.fuin.porelo.build.forgejo;
 
-import java.io.IOException;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,14 +31,24 @@ import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
 import org.fuin.porelo.build.http.BuildFields;
 import org.fuin.porelo.build.http.FailedTests;
-import org.fuin.porelo.build.http.Http;
-import org.fuin.porelo.wire.Json;
-import org.fuin.porelo.wire.JsonException;
+import org.fuin.porelo.build.http.Transport;
+import org.fuin.porelo.forge.forgejo.FailureKind;
+import org.fuin.porelo.forge.forgejo.Forgejo;
+import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.forgejo.ForgejoException;
+import org.fuin.porelo.forge.forgejo.Listing;
+import org.fuin.porelo.forge.forgejo.model.ActionRun;
+import org.fuin.porelo.forge.forgejo.model.ActionRunJob;
+import org.fuin.porelo.forge.forgejo.model.Branch;
+import org.fuin.porelo.forge.forgejo.model.PayloadCommit;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 
-/** Reads Forgejo Actions through an explicitly configured API, without following redirects. */
+/**
+ * Reads Forgejo Actions through the Forgejo client of the instance Porelo names; it asks nothing of
+ * Forgejo itself and judges every failure by the client's kind alone.
+ */
 public final class ForgejoReader implements BuildReader, ReviewReader {
 
     /** What this adapter serves. */
@@ -55,104 +67,98 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
                     AdapterDescription.Service.of(
                             ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
 
+    /**
+     * How long one call of Porelo's, all of its requests together, may take, before {@code
+     * limits.services}; Porelo's own bound on a call lies above it, so this answer arrives first.
+     */
+    public static final Duration CALL = Duration.ofSeconds(300);
+
+    /** The most runs of a commit read; a run left unread may be the one that failed. */
+    static final int MOST_RUNS_READ = 1000;
+
     private static final Pattern UPSTREAM =
             Pattern.compile(
                     "^(?:[a-z+]+://)?(?:[^@/]+@)?[^:/]+[:/](?:\\d+/)?([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\\.git)?/?$");
     private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9._/-]+");
+    private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}");
     private static final List<String> OUTSTANDING = List.of("waiting", "blocked", "running");
     private static final List<String> STATUSES =
             List.of("waiting", "blocked", "running", "failure", "cancelled", "success", "skipped");
-    private static final int PER_PAGE = 50;
 
-    private final Function<LimitFactors, Http> transport;
-    private final Http http;
+    /** Makes the Forgejo clients of the instances Porelo names. */
+    public interface Clients {
+
+        /**
+         * Returns the client of the instance whose API a build call names.
+         *
+         * @param api The API address, {@code <root>api/v1}.
+         * @return Its client.
+         * @throws IllegalArgumentException When the address is no Forgejo API.
+         */
+        Forgejo api(String api);
+
+        /**
+         * Returns the client of the instance whose web address a review call names.
+         *
+         * @param web The instance's web address, {@code <root>}.
+         * @return Its client.
+         * @throws IllegalArgumentException When the address is no instance's.
+         */
+        Forgejo web(String web);
+
+        /**
+         * Returns the clients that reach Forgejo over the network through one transport.
+         *
+         * @param limits The time factors, whose {@code services} scales the connect bound.
+         * @return They.
+         */
+        static Clients overNetwork(final LimitFactors limits) {
+            final HttpClient http = Transport.trusting(limits);
+            return new Clients() {
+                @Override
+                public Forgejo api(final String api) {
+                    return ForgejoClient.forApi(URI.create(api), http);
+                }
+
+                @Override
+                public Forgejo web(final String web) {
+                    return ForgejoClient.forWeb(URI.create(web), http);
+                }
+            };
+        }
+    }
+
+    private final Function<LimitFactors, Clients> made;
+    private final Clients clients;
     private final Clock clock;
 
-    /** How long one call may take, {@link Http#CALL} times {@code limits.services}. */
+    /** How long one call may take, {@link #CALL} times {@code limits.services}. */
     private final Duration call;
-
-    private final Function<LimitFactors, ReviewReader> reviews;
 
     private final ReviewReader review;
 
     /**
-     * Creates a reader with an HTTP transport.
+     * Creates a reader.
      *
-     * @param transport Makes how each request is sent, its deadlines scaled by the factors given;
-     *     redirects must not be followed.
+     * @param clients Makes the clients, their connects bounded by the factors given.
      * @param clock What a call is timed by.
      * @param limits The time factors, whose {@code services} scales each deadline.
      */
     public ForgejoReader(
-            final Function<LimitFactors, Http> transport,
+            final Function<LimitFactors, Clients> clients,
             final Clock clock,
             final LimitFactors limits) {
-        this(transport, clock, limits, l -> reviewOverNetwork(l, clock));
-    }
-
-    /**
-     * Creates a reader whose review calls go through the given reader.
-     *
-     * @param transport Makes how each request is sent, its deadlines scaled by the factors given;
-     *     redirects must not be followed.
-     * @param clock What a call is timed by.
-     * @param limits The time factors, whose {@code services} scales each deadline.
-     * @param reviews Makes what answers the review contract, its deadlines scaled by the factors.
-     */
-    public ForgejoReader(
-            final Function<LimitFactors, Http> transport,
-            final Clock clock,
-            final LimitFactors limits,
-            final Function<LimitFactors, ReviewReader> reviews) {
-        this(
-                transport,
-                clock,
-                limits.services(Http.CALL),
-                transport.apply(limits),
-                reviews,
-                reviews.apply(limits));
-    }
-
-    private ForgejoReader(
-            final Function<LimitFactors, Http> transport,
-            final Clock clock,
-            final Duration call,
-            final Http http,
-            final Function<LimitFactors, ReviewReader> reviews,
-            final ReviewReader review) {
-        this.transport = transport;
+        this.made = clients;
+        this.clients = clients.apply(limits);
         this.clock = clock;
-        this.call = call;
-        this.http = http;
-        this.reviews = reviews;
-        this.review = review;
-    }
-
-    private static ReviewReader reviewOverNetwork(final LimitFactors limits, final Clock clock) {
-        // One client per limits: each holds a selector thread and has read the certificates.
-        final java.net.http.HttpClient client = Http.trusting(limits);
-        return new ForgejoReviewReader(
-                () -> client, limits.services(Http.REQUEST), limits.services(Http.CALL), clock);
-    }
-
-    /**
-     * Returns a reader for one call, each of whose requests waits no longer than the call has left.
-     */
-    private ForgejoReader oneCall() {
-        final Instant end = clock.instant().plus(call);
-        return new ForgejoReader(
-                transport,
-                clock,
-                call,
-                http.within(() -> Duration.between(clock.instant(), end)),
-                reviews,
-                review);
+        this.call = limits.services(CALL);
+        this.review = new ForgejoReviewReader(this.clients::web, call, clock);
     }
 
     /** Returns this reader with the deadlines Porelo's limits line scales. */
     @Override
     public ForgejoReader withLimits(final LimitFactors limits) {
-        return new ForgejoReader(transport, clock, limits, reviews);
+        return new ForgejoReader(made, clock, limits);
     }
 
     /**
@@ -162,7 +168,7 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
      */
     public static void main(final String[] arguments) {
         BuildMain.run(
-                new ForgejoReader(Http::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
+                new ForgejoReader(Clients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
                 arguments);
     }
 
@@ -227,44 +233,68 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
     /** Returns the head commit of the named branch, or an empty string when absent. */
     @Override
     public String head(final Target target, final String branch) {
-        return oneCall().headWithin(target, branch);
-    }
-
-    private String headWithin(final Target target, final String branch) {
-        requireApi(target);
         final Repository repository = repository(target);
         if (!BRANCH.matcher(branch).matches() || branch.contains("..")) {
             throw new IllegalArgumentException("'" + branch + "' is not a branch Porelo names");
         }
-        final String path = repository.path() + "/branches/" + branch;
-        final Http.Response response = api(target, path, 0);
-        if (response.status() == 404) {
-            // Forgejo uses the same 404 for an absent branch and an invisible repository.
-            final Http.Response confirmation = api(target, repository.path(), 0);
-            refuse(confirmation);
-            json(confirmation);
+        final Forgejo forgejo = oneCall(target);
+        final Branch found;
+        try {
+            found = forgejo.branch(target.token(), repository.owner(), repository.name(), branch);
+        } catch (ForgejoException ex) {
+            if (ex.kind() != FailureKind.NOT_FOUND) throw refused(ex);
+            // Forgejo answers an absent branch and an invisible repository alike.
+            try {
+                forgejo.repository(target.token(), repository.owner(), repository.name());
+            } catch (ForgejoException missing) {
+                throw refused(missing);
+            }
             return "";
         }
-        refuse(response);
-        final Map<?, ?> found = object(json(response));
-        final Map<?, ?> commit = object(found.get("commit"));
-        final String sha = text(commit.get("id"));
-        if (!sha.matches("[0-9a-f]{40}")) throw unreachable("Forgejo returned no branch commit id");
+        final PayloadCommit commit = found.commit();
+        final String sha = commit == null ? null : commit.id();
+        if (sha == null || !SHA.matcher(sha).matches())
+            throw unreachable("Forgejo returned no branch commit id");
         return sha;
     }
 
     /** Reads the commit's aggregate verdict, bounded run and job lists, and requested log tails. */
     @Override
     public Build build(final Target target, final String commit, final Build.Logs logs) {
-        return oneCall().buildWithin(target, commit, logs);
+        final Repository repository = repository(target);
+        if (!SHA.matcher(commit).matches())
+            return Build.unknown("'" + commit + "' is not a full commit sha");
+        final Forgejo forgejo = oneCall(target);
+        try {
+            return build(forgejo, target, repository, commit, logs);
+        } catch (ForgejoException ex) {
+            throw refused(ex);
+        }
     }
 
-    private Build buildWithin(final Target target, final String commit, final Build.Logs logs) {
-        requireApi(target);
-        final Repository repository = repository(target);
-        if (!commit.matches("[0-9a-f]{40}"))
-            return Build.unknown("'" + commit + "' is not a full commit sha");
-        final List<Map<?, ?>> runs = BuildFields.distinct(runs(target, repository, commit));
+    private Build build(
+            final Forgejo forgejo,
+            final Target target,
+            final Repository repository,
+            final String commit,
+            final Build.Logs logs) {
+        final Listing<ActionRun> listed =
+                forgejo.runsUpTo(
+                        target.token(),
+                        repository.owner(),
+                        repository.name(),
+                        commit,
+                        MOST_RUNS_READ);
+        if (!listed.whole()) {
+            // A run left unread can be the one that failed.
+            return Build.unknown(
+                    "more runs of "
+                            + commit.substring(0, 12)
+                            + " at "
+                            + repository
+                            + " than the forge lists");
+        }
+        final List<ActionRun> runs = distinct(listed.items());
         if (runs.isEmpty())
             return Build.unknown(
                     "no build of " + commit.substring(0, 12) + " at " + repository + " yet");
@@ -273,8 +303,8 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         boolean running = false;
         boolean cancelled = false;
         String unknown = "";
-        for (final Map<?, ?> run : runs) {
-            final String status = text(run.get("status"));
+        for (final ActionRun run : runs) {
+            final String status = text(run.status());
             if (!STATUSES.contains(status)) unknown = "unknown Forgejo status: " + status;
             failed |= status.equals("failure");
             outstanding |= OUTSTANDING.contains(status);
@@ -288,7 +318,7 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
                 logs == Build.Logs.ALL && (outstanding || !unknown.isEmpty())
                         ? Build.Logs.FAILURE
                         : logs;
-        final List<Build.Job> jobs = jobs(target, repository, runs, wanted);
+        final List<Build.Job> jobs = jobs(forgejo, target, repository, runs, wanted);
         return new Build(
                 failed ? Build.FAILURE : cancelled ? Build.CANCELLED : Build.SUCCESS,
                 jobs,
@@ -299,105 +329,107 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
     }
 
     /** Each run in Forgejo's order, named by its workflow file, with its status. */
-    private static List<Build.Run> named(final List<Map<?, ?>> runs) {
+    private static List<Build.Run> named(final List<ActionRun> runs) {
         return runs.stream()
                 .limit(Build.MOST_RUNS)
                 .map(
                         run ->
                                 new Build.Run(
-                                        text(run.get("workflow_id")),
-                                        text(run.get("status")),
-                                        BuildFields.event(run.get("event")),
-                                        BuildFields.id(run.get("id"))))
+                                        text(run.workflowId()),
+                                        text(run.status()),
+                                        BuildFields.event(run.event()),
+                                        BuildFields.id(run.id())))
                 .toList();
     }
 
-    private List<Map<?, ?>> runs(
-            final Target target, final Repository repository, final String commit) {
-        final List<Map<?, ?>> runs = new ArrayList<>();
-        final String path =
-                repository.path()
-                        + "/actions/runs?head_sha="
-                        + commit
-                        + "&limit="
-                        + PER_PAGE
-                        + "&page=";
-        long first = -1;
-        for (int page = 1; ; page++) {
-            final Http.Response response = api(target, path + page, 0);
-            refuse(response);
-            final Map<?, ?> result = object(json(response));
-            final long total = nonnegative(result.get("total_count"));
-            if (first < 0) first = total;
-            // A list that changed while it was read has no single verdict, and one that keeps
-            // growing would never end.
-            if (total != first) throw unreachable("Forgejo's run list changed while it was read");
-            final List<Map<?, ?>> entries = entries(result.get("workflow_runs"));
-            runs.addAll(entries);
-            if (runs.size() == total) return runs;
-            // A short page can have a successor; only total_count says the list is whole.
-            if (entries.isEmpty() || runs.size() > total)
-                throw unreachable("Forgejo returned an incomplete run list");
+    /** The first appearance of each valid id, keeping runs without one for the verdict. */
+    private static List<ActionRun> distinct(final List<ActionRun> runs) {
+        final Set<String> seen = new HashSet<>();
+        final List<ActionRun> distinct = new ArrayList<>();
+        for (final ActionRun run : runs) {
+            final String id = BuildFields.id(run.id());
+            if (id == null || seen.add(id)) distinct.add(run);
         }
+        return distinct;
     }
 
-    private List<Build.Job> jobs(
+    /**
+     * At most {@link Build#MOST_RUNS} runs with an id, the failed ones first, in Forgejo's order.
+     */
+    private static List<ActionRun> forJobs(final List<ActionRun> runs) {
+        final List<ActionRun> selected = new ArrayList<>();
+        for (final boolean failures : List.of(true, false)) {
+            for (final ActionRun run : runs) {
+                if (selected.size() == Build.MOST_RUNS) return selected;
+                if (BuildFields.id(run.id()) != null && "failure".equals(run.status()) == failures)
+                    selected.add(run);
+            }
+        }
+        return selected;
+    }
+
+    private static List<Build.Job> jobs(
+            final Forgejo forgejo,
             final Target target,
             final Repository repository,
-            final List<Map<?, ?>> runs,
+            final List<ActionRun> runs,
             final Build.Logs logs) {
-        final List<ListedJob> all = new ArrayList<>();
-        final Map<String, List<Map<?, ?>>> byRun = new LinkedHashMap<>();
-        for (final Map<?, ?> run :
-                BuildFields.forJobs(runs, each -> "failure".equals(each.get("status")))) {
-            final String id = BuildFields.id(run.get("id"));
-            if (id == null) continue;
-            final Http.Response response =
-                    api(target, repository.path() + "/actions/runs/" + id + "/jobs", 0);
-            refuse(response);
-            byRun.put(id, entries(json(response)));
+        final Map<Long, List<ActionRunJob>> byRun = new LinkedHashMap<>();
+        for (final ActionRun run : forJobs(runs)) {
+            final long id = Objects.requireNonNull(run.id());
+            byRun.put(id, forgejo.jobs(target.token(), repository.owner(), repository.name(), id));
         }
-        final java.util.Set<String> named = new java.util.HashSet<>();
+        final Set<String> named = new HashSet<>();
         for (final Build.Run run : named(runs)) {
             if (run.id() != null) named.add(run.id());
         }
-        for (final Map<?, ?> run : runs) {
-            final String id = BuildFields.id(run.get("id"));
+        final List<ListedJob> all = new ArrayList<>();
+        for (final ActionRun run : runs) {
+            final String id = BuildFields.id(run.id());
             if (id == null) continue;
-            final List<Map<?, ?>> listed = byRun.getOrDefault(id, List.of());
+            final List<ActionRunJob> listed = byRun.getOrDefault(run.id(), List.of());
             for (int index = 0; index < listed.size(); index++) {
-                final Map<?, ?> job = listed.get(index);
+                final ActionRunJob job = listed.get(index);
                 all.add(
                         new ListedJob(
-                                text(run.get("workflow_id")) + " / " + text(job.get("name")),
-                                text(job.get("status")),
-                                BuildFields.id(job.get("id")),
+                                text(run.workflowId()) + " / " + text(job.name()),
+                                text(job.status()),
+                                BuildFields.id(job.id()) == null ? null : job.id(),
                                 named.contains(id) ? id : null,
                                 jobPage(run, index, target)));
             }
         }
         final List<Build.Job> jobs = new ArrayList<>();
         for (final ListedJob job : kept(all)) {
-            if (job.id() == null
+            final Long id = job.id();
+            if (id == null
                     || logs == Build.Logs.NONE
                     || OUTSTANDING.contains(job.result())
                     || logs == Build.Logs.FAILURE && !job.failed()) {
                 jobs.add(job.answer(null));
-                continue;
-            }
-            final Http.Response response =
-                    api(
-                            target,
-                            repository.path() + "/actions/jobs/" + job.id() + "/logs",
-                            Build.TAIL);
-            if (response.status() == 404 && unexecuted(response)) {
-                jobs.add(job.answer(null));
             } else {
-                refuse(response);
-                jobs.add(job.answer(response.body()));
+                jobs.add(job.answer(log(forgejo, target, repository, id)));
             }
         }
         return jobs;
+    }
+
+    /** A job's log's last {@link Build#TAIL} bytes, or none for a job that never ran. */
+    private static byte @Nullable [] log(
+            final Forgejo forgejo,
+            final Target target,
+            final Repository repository,
+            final long job) {
+        try {
+            return forgejo.jobLogs(
+                            target.token(), repository.owner(), repository.name(), job, Build.TAIL)
+                    .text()
+                    .getBytes(StandardCharsets.UTF_8);
+        } catch (ForgejoException ex) {
+            // A job that never ran has no log; its result still stands.
+            if (ex.kind() == FailureKind.NOT_FOUND) return null;
+            throw ex;
+        }
     }
 
     private static List<ListedJob> kept(final List<ListedJob> all) {
@@ -419,9 +451,10 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         return kept;
     }
 
+    /** A job's page: its run's page on the upstream's host, and the job's place in the run. */
     private static @Nullable String jobPage(
-            final Map<?, ?> run, final int index, final Target target) {
-        final String page = BuildFields.page(run.get("html_url"), target.upstream());
+            final ActionRun run, final int index, final Target target) {
+        final String page = BuildFields.page(run.htmlUrl(), target.upstream());
         if (page == null) return null;
         final URI address = URI.create(page);
         if (address.getRawQuery() != null || address.getRawFragment() != null) return null;
@@ -431,7 +464,7 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
     private record ListedJob(
             String name,
             String result,
-            @Nullable String id,
+            @Nullable Long id,
             @Nullable String run,
             @Nullable String url) {
         Build.Job answer(final byte @Nullable [] log) {
@@ -449,105 +482,56 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         }
     }
 
-    private Http.Response api(final Target target, final String path, final int tail) {
-        final String base = requireApi(target);
-        try {
-            // Every URL is constructed here; external response URLs never receive credentials.
-            return http.get(
-                    URI.create(base + path),
-                    Map.of(
-                            "Authorization",
-                            "token " + target.token(),
-                            "Accept",
-                            "application/json"),
-                    tail);
-        } catch (java.net.http.HttpTimeoutException ex) {
-            // A timeout's words are the transport's own, never the forge's or an address.
-            throw unreachable("Forgejo did not answer: " + ex.getMessage());
-        } catch (IOException ex) {
-            throw unreachable("Forgejo did not answer: " + ex.getClass().getSimpleName());
-        }
-    }
-
-    private static String requireApi(final Target target) {
+    /** The client of the target's instance, its every request ending within this one call. */
+    private Forgejo oneCall(final Target target) {
         if (target.api().isBlank())
             throw new IllegalArgumentException(
                     "Target.api is required: Forgejo has no public default API");
-        final URI uri = URI.create(target.api());
-        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                || uri.getHost() == null
-                || uri.getUserInfo() != null
-                || uri.getQuery() != null
-                || uri.getFragment() != null) {
-            throw new IllegalArgumentException(
-                    "Target.api must name an HTTP or HTTPS API without credentials, query, or"
-                            + " fragment");
-        }
-        final String base = target.api();
-        return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
-    }
-
-    private static void refuse(final Http.Response response) {
-        final int status = response.status();
-        if (status >= 200 && status < 300) return;
-        if (status == 401 || status == 403)
-            throw new BuildRefused(
-                    BuildRefused.Reason.CREDENTIAL_REFUSED,
-                    "Forgejo refused this credential (" + status + ")");
-        if (status == 404 || status >= 300 && status < 400)
-            throw new BuildRefused(
-                    BuildRefused.Reason.NO_SUCH_REPOSITORY,
-                    "Forgejo shows no repository at this address (" + status + ")");
-        if (status == 429) {
-            final String after = response.header("retry-after");
-            long seconds = 60;
-            try {
-                if (after.matches("[0-9]+")) seconds = Long.parseLong(after);
-            } catch (NumberFormatException ex) {
-                throw unreachable("Forgejo returned an invalid Retry-After");
-            }
-            throw new BuildRefused(
-                    BuildRefused.Reason.RATE_LIMITED, "Forgejo asks to slow down (429)", seconds);
-        }
-        throw unreachable("Forgejo answered HTTP " + status);
-    }
-
-    private static boolean unexecuted(final Http.Response response) {
-        return json(response) instanceof Map<?, ?> map
-                && "job has not been executed yet".equals(map.get("message"));
-    }
-
-    private static @Nullable Object json(final Http.Response response) {
+        final Forgejo forgejo;
         try {
-            return Json.parseExact(new String(response.body(), StandardCharsets.UTF_8));
-        } catch (JsonException ex) {
-            throw unreachable("Forgejo answered with something that is not JSON");
+            forgejo = clients.api(target.api());
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(
+                    "Target.api must name a Forgejo API, <root>api/v1, without credentials, query"
+                            + " or fragment");
         }
+        return forgejo.within(clock.instant().plus(call));
     }
 
-    private static Map<?, ?> object(final @Nullable Object value) {
-        if (value instanceof Map<?, ?> object) return object;
-        throw unreachable("Forgejo returned a JSON value where an object was required");
+    /**
+     * A failure as the build contract names it, judged by its kind alone; its words are this
+     * adapter's, never Forgejo's, which may carry the token.
+     */
+    private static BuildRefused refused(final ForgejoException ex) {
+        return switch (ex.kind()) {
+            case CREDENTIAL_REFUSED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.CREDENTIAL_REFUSED,
+                            "Forgejo refused this credential");
+            case NOT_FOUND ->
+                    new BuildRefused(
+                            BuildRefused.Reason.NO_SUCH_REPOSITORY,
+                            "Forgejo shows no repository at this address");
+            case RATE_LIMITED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.RATE_LIMITED,
+                            "Forgejo asks to slow down",
+                            seconds(ex.delay()));
+            case MALFORMED -> unreachable("Forgejo answered something this adapter cannot read");
+            case REFUSED -> unreachable("Forgejo refused the request");
+            case WRITE_OUTCOME_UNKNOWN, UNAVAILABLE -> unreachable("Forgejo did not answer");
+        };
     }
 
-    private static List<Map<?, ?>> entries(final @Nullable Object value) {
-        if (!(value instanceof List<?> list))
-            throw unreachable("Forgejo returned a JSON value where an array was required");
-        final List<Map<?, ?>> result = new ArrayList<>();
-        for (final Object entry : list) result.add(object(entry));
-        return result;
+    /** A wait in whole seconds, rounded up; a rate limit that names none waits a minute. */
+    private static long seconds(final @Nullable Duration delay) {
+        if (delay == null) return 60;
+        return Math.max(0, (delay.toMillis() + 999) / 1000);
     }
 
-    private static String text(final @Nullable Object value) {
-        if (value instanceof String text) return text;
-        throw unreachable("Forgejo returned a non-text field");
-    }
-
-    private static long nonnegative(final @Nullable Object value) {
-        if (value instanceof Number number
-                && number.longValue() >= 0
-                && number.doubleValue() == number.longValue()) return number.longValue();
-        throw unreachable("Forgejo returned an invalid count or id");
+    private static String text(final @Nullable String value) {
+        if (value != null) return value;
+        throw unreachable("Forgejo returned no text where one was required");
     }
 
     private static BuildRefused unreachable(final String detail) {
@@ -566,10 +550,6 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
     }
 
     private record Repository(String owner, String name) {
-        String path() {
-            return "/repos/" + owner + "/" + name;
-        }
-
         /** Returns the repository's owner and name as the forge spells them. */
         @Override
         public String toString() {

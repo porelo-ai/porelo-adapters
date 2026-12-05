@@ -2,13 +2,7 @@ package org.fuin.porelo.build.http;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.function.Predicate;
 import org.fuin.porelo.build.api.Build;
 import org.jspecify.annotations.Nullable;
 
@@ -86,40 +80,5 @@ public final class BuildFields {
         final int slash = address.indexOf('/', at + 1);
         final int end = colon < 0 ? slash : slash < 0 ? colon : Math.min(colon, slash);
         return end < 0 ? "" : address.substring(at + 1, end);
-    }
-
-    /**
-     * Keeps the first appearance of each valid id, retaining unidentifiable runs for the verdict.
-     *
-     * @param runs All runs in forge order.
-     * @return The runs in that order, without repeated ids.
-     */
-    public static List<Map<?, ?>> distinct(final List<Map<?, ?>> runs) {
-        final Set<String> seen = new HashSet<>();
-        final List<Map<?, ?>> distinct = new ArrayList<>();
-        for (final Map<?, ?> run : runs) {
-            final String id = id(run.get("id"));
-            if (id == null || seen.add(id)) distinct.add(run);
-        }
-        return List.copyOf(distinct);
-    }
-
-    /**
-     * Selects a bounded number of addressable runs, failures before the others in forge order.
-     *
-     * @param runs Distinct runs in forge order.
-     * @param failed Whether a run failed.
-     * @return At most {@link Build#MOST_RUNS} runs whose jobs may be requested.
-     */
-    public static List<Map<?, ?>> forJobs(
-            final List<Map<?, ?>> runs, final Predicate<Map<?, ?>> failed) {
-        final List<Map<?, ?>> selected = new ArrayList<>();
-        for (final boolean failures : List.of(true, false)) {
-            for (final Map<?, ?> run : runs) {
-                if (selected.size() == Build.MOST_RUNS) return List.copyOf(selected);
-                if (id(run.get("id")) != null && failed.test(run) == failures) selected.add(run);
-            }
-        }
-        return List.copyOf(selected);
     }
 }

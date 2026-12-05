@@ -34,7 +34,7 @@
               "kind": "review",
               "level": "none",
               "message": {
-                "text": "Bad\u200btext"
+                "text": "Bad​text"
               },
               "locations": [
                 {
@@ -64,7 +64,5 @@
     "fields": {
       "field": "/runs/0/results/0/message/text"
     }
-  },
-  "exchanges": [],
-  "source": "Hand-shaped unsafe text; a refusal must precede every forge request."
+  }
 }

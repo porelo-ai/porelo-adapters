@@ -64,7 +64,5 @@
     "fields": {
       "field": "runs[0].properties.porelo/pullRequest"
     }
-  },
-  "exchanges": [],
-  "source": "A profile-valid submission names a different pull request on the same repository."
+  }
 }

@@ -1,16 +1,16 @@
 package org.fuin.porelo.build.github;
 
-import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,19 +30,22 @@ import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
 import org.fuin.porelo.build.http.BuildFields;
 import org.fuin.porelo.build.http.FailedTests;
-import org.fuin.porelo.build.http.Http;
-import org.fuin.porelo.wire.Json;
-import org.fuin.porelo.wire.JsonException;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.JobLog;
+import org.fuin.porelo.forge.github.Listing;
+import org.fuin.porelo.forge.github.model.GitRef;
+import org.fuin.porelo.forge.github.model.Job;
+import org.fuin.porelo.forge.github.model.WorkflowRun;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Reads what GitHub Actions did with a commit: the verdict across every workflow run of it, and for
- * a failure the failing job's name and the end of its log.
- *
- * <p>A job's log is behind a redirect to a host of GitHub's blob storage; the request there carries
- * no header at all, so the token stays with GitHub's API.
+ * a failure the failing job's name and the end of its log. Every question goes to GitHub through
+ * the forge client of {@code porelo-forge-clients}, which keeps the token from a log's blob host.
  */
 public final class GitHubReader implements BuildReader, ReviewReader {
 
@@ -64,17 +67,26 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                     AdapterDescription.Service.of(
                             ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
 
-    /** GitHub's own address for its API. */
-    public static final String API = "https://api.github.com";
+    /** github.com's web address, the forge a build call that names no API address reads. */
+    static final String GITHUB_COM = "https://github.com/";
+
+    /**
+     * How long one call of Porelo's, all of its requests together, may take, before {@code
+     * limits.services}; Porelo's own bound on a call lies above it, so this answer arrives first.
+     */
+    static final Duration CALL = Duration.ofSeconds(300);
+
+    /** The most runs of a commit, and jobs of a run, read: GitHub lists at most 1000 runs. */
+    static final int MOST_LISTED = 1000;
+
+    // A status outside these is unknown, never running: running would keep a caller waiting.
+    private static final List<String> OUTSTANDING =
+            List.of("in_progress", "queued", "requested", "waiting", "pending");
 
     /**
      * {@code git@host:owner/name(.git)}, {@code ssh://git@host/owner/name(.git)}, {@code
      * https://host/owner/name(.git)}.
      */
-    // A status outside these is unknown, never running: running would keep a caller waiting.
-    private static final List<String> OUTSTANDING =
-            List.of("in_progress", "queued", "requested", "waiting", "pending");
-
     private static final Pattern UPSTREAM =
             Pattern.compile(
                     "^(?:[a-z+]+://)?(?:[^@/]+@)?[^:/]+[:/](?:\\d+/)?([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\\.git)?/?$");
@@ -88,105 +100,42 @@ public final class GitHubReader implements BuildReader, ReviewReader {
     /** What GitHub calls a job that failed. */
     private static final List<String> FAILED_JOB = List.of("failure", "timed_out");
 
-    /** The most entries GitHub hands out in one page of a list. */
-    private static final int PER_PAGE = 100;
+    private final Function<LimitFactors, GitHubClients> clientsFor;
 
-    /** The most pages of a list read: GitHub lists at most 1000 runs of one commit. */
-    private static final int MOST_PAGES = 10;
-
-    private final Function<LimitFactors, Http> transport;
-
-    private final Http http;
+    private final GitHubClients clients;
 
     private final Clock clock;
 
-    /** How long one call may take, {@link Http#CALL} times {@code limits.services}. */
+    /** How long one call may take, {@link #CALL} times {@code limits.services}. */
     private final Duration call;
-
-    private final Function<LimitFactors, ReviewReader> reviews;
 
     private final ReviewReader review;
 
     /**
      * Constructor.
      *
-     * @param transport Makes how a GET is sent, its deadlines scaled by the factors given.
-     * @param clock What time it is, for how long a rate limit lasts and what a call has left.
+     * @param clients Makes the forge clients, their connect bound scaled by the factors given.
+     * @param clock What time it is, for what a call has left.
      * @param limits The time factors, whose {@code services} scales each deadline.
      */
     public GitHubReader(
-            final Function<LimitFactors, Http> transport,
+            final Function<LimitFactors, GitHubClients> clients,
             final Clock clock,
             final LimitFactors limits) {
-        this(transport, clock, limits, l -> reviewOverNetwork(l, clock));
-    }
-
-    private static ReviewReader reviewOverNetwork(final LimitFactors limits, final Clock clock) {
-        // One client per limits: each holds a selector thread and has read the certificates.
-        final java.net.http.HttpClient client = Http.trusting(limits);
-        return new GitHubReviewReader(
-                new GitHubReview(
-                        () -> client,
-                        limits.services(Http.REQUEST),
-                        limits.services(Http.CALL),
-                        clock));
-    }
-
-    /**
-     * Constructor for a reader whose review calls go through the given reader.
-     *
-     * @param transport Makes how a GET is sent, its deadlines scaled by the factors given.
-     * @param clock What time it is, for how long a rate limit lasts and what a call has left.
-     * @param limits The time factors, whose {@code services} scales each deadline.
-     * @param reviews Makes what answers the review contract, its deadlines scaled by the factors.
-     */
-    public GitHubReader(
-            final Function<LimitFactors, Http> transport,
-            final Clock clock,
-            final LimitFactors limits,
-            final Function<LimitFactors, ReviewReader> reviews) {
-        this(
-                transport,
-                clock,
-                limits.services(Http.CALL),
-                transport.apply(limits),
-                reviews,
-                reviews.apply(limits));
-    }
-
-    private GitHubReader(
-            final Function<LimitFactors, Http> transport,
-            final Clock clock,
-            final Duration call,
-            final Http http,
-            final Function<LimitFactors, ReviewReader> reviews,
-            final ReviewReader review) {
-        this.transport = transport;
-        this.reviews = reviews;
+        this.clientsFor = clients;
+        this.clients = clients.apply(limits);
         this.clock = clock;
-        this.call = call;
-        this.http = http;
-        this.review = review;
-    }
-
-    /**
-     * Returns a reader for one call, each of whose requests waits no longer than the call has left.
-     */
-    private GitHubReader oneCall() {
-        final Instant end = clock.instant().plus(call);
-        return new GitHubReader(
-                transport,
-                clock,
-                call,
-                http.within(() -> Duration.between(clock.instant(), end)),
-                reviews,
-                review);
+        this.call = limits.services(CALL);
+        final GitHubClients made = this.clients;
+        this.review =
+                new GitHubReviewReader(
+                        new GitHubReview(made::forWeb, made::threadsForWeb, call, clock));
     }
 
     /** Returns this reader with the deadlines Porelo's limits line scales. */
     @Override
     public GitHubReader withLimits(final LimitFactors limits) {
-        return new GitHubReader(transport, clock, limits, reviews);
+        return new GitHubReader(clientsFor, clock, limits);
     }
 
     /**
@@ -196,7 +145,8 @@ public final class GitHubReader implements BuildReader, ReviewReader {
      */
     public static void main(final String[] arguments) {
         BuildMain.run(
-                new GitHubReader(Http::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
+                new GitHubReader(
+                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
                 arguments);
     }
 
@@ -267,53 +217,60 @@ public final class GitHubReader implements BuildReader, ReviewReader {
     /** Returns the head commit of the named branch, or an empty string when absent. */
     @Override
     public String head(final Target target, final String branch) {
-        return oneCall().headWithin(target, branch);
-    }
-
-    private String headWithin(final Target target, final String branch) {
         final Repository repository = repository(target);
         if (!BRANCH.matcher(branch).matches() || branch.contains("..")) {
             throw new IllegalArgumentException("'" + branch + "' is not a branch Porelo names");
         }
+        final GitHub github = oneCall(target);
         // Asked of the git refs, which a credential reads with Contents: Read beside Actions: Read.
         // Not of the Actions runs: a push GitHub starts no run for would never be seen, and its "no
         // build" never said.
-        final String asked = repository.path() + "/git/ref/heads/" + branch;
-        final Http.Response ref = api(target, asked, 0);
-        if (ref.status() == 404) {
-            // The same 404 for a branch it lacks and for a repository it does not show; asking for
-            // the repository tells them apart.
-            refuse(api(target, repository.path(), 0), repository, repository.path());
+        final GitRef ref;
+        try {
+            ref =
+                    github.ref(
+                            target.token(),
+                            repository.owner(),
+                            repository.name(),
+                            "heads/" + branch);
+        } catch (GitHubException ex) {
+            if (ex.kind() != FailureKind.NOT_FOUND) {
+                throw refused(ex, repository);
+            }
+            // The same answer for a branch it lacks and for a repository it does not show; asking
+            // for the repository tells them apart.
+            try {
+                github.repository(target.token(), repository.owner(), repository.name());
+            } catch (GitHubException missing) {
+                throw refused(missing, repository);
+            }
             return "";
         }
-        refuse(ref, repository, asked);
-        if (json(ref, asked) instanceof Map<?, ?> found
-                && found.get("object") instanceof Map<?, ?> object
-                && object.get("sha") instanceof String sha) {
-            return sha;
-        }
-        return "";
+        final var object = ref._object();
+        return object == null || object.sha() == null ? "" : object.sha();
     }
 
     /** Reads the commit's aggregate verdict, bounded run and job lists, and requested log tails. */
     @Override
     public Build build(final Target target, final String commit, final Build.Logs logs) {
-        return oneCall().buildWithin(target, commit, logs);
-    }
-
-    private Build buildWithin(final Target target, final String commit, final Build.Logs logs) {
         final Repository repository = repository(target);
         if (!commit.matches("[0-9a-f]{40}")) {
             return Build.unknown("'" + commit + "' is not a full commit sha");
         }
-        final Listed runs =
-                listed(
-                        target,
-                        repository,
-                        repository.path() + "/actions/runs?head_sha=" + commit,
-                        "workflow_runs");
-        final List<Map<?, ?>> found = BuildFields.distinct(runs.entries());
-        if (!runs.whole()) {
+        final GitHub github = oneCall(target);
+        final Listing<WorkflowRun> listed;
+        try {
+            listed =
+                    github.runsUpTo(
+                            target.token(),
+                            repository.owner(),
+                            repository.name(),
+                            commit,
+                            MOST_LISTED);
+        } catch (GitHubException ex) {
+            throw refused(ex, repository);
+        }
+        if (!listed.whole()) {
             // A run left unread can be the one that failed.
             return Build.unknown(
                     "more runs of "
@@ -322,6 +279,7 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                             + repository
                             + " than GitHub lists");
         }
+        final List<ListedRun> found = distinct(listed.items());
         if (found.isEmpty()) {
             return Build.unknown(
                     "no build of " + commit.substring(0, 12) + " at " + repository + " yet");
@@ -331,9 +289,9 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         boolean cancelled = false;
         boolean failed = false;
         String unknown = "";
-        for (final Map<?, ?> run : found) {
-            final String status = lower(run.get("status"));
-            final String conclusion = lower(run.get("conclusion"));
+        for (final ListedRun run : found) {
+            final String status = run.status();
+            final String conclusion = run.conclusion();
             if (!"completed".equals(status) && !OUTSTANDING.contains(status)) {
                 unknown = "unknown GitHub status: " + (status.isEmpty() ? "<none>" : status);
             } else if (!"completed".equals(status)) {
@@ -349,13 +307,12 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                                 + (conclusion.isEmpty() ? "<none>" : conclusion);
             }
         }
+        final Read read = new Read(github, target, repository);
         if (failed) {
             // A failed run is the verdict even while another still runs: the task can start on it
             // now.
             final List<Build.Job> jobs =
-                    jobs(
-                            target,
-                            repository,
+                    read.jobs(
                             found,
                             logs == Build.Logs.NONE
                                     ? Build.Logs.NONE
@@ -375,94 +332,195 @@ public final class GitHubReader implements BuildReader, ReviewReader {
             return new Build(queued ? Build.QUEUED : Build.RUNNING, List.of(), "", runs(found));
         }
         final String verdict = cancelled ? Build.CANCELLED : Build.SUCCESS;
-        return new Build(verdict, jobs(target, repository, found, logs), "", runs(found));
+        return new Build(verdict, read.jobs(found, logs), "", runs(found));
+    }
+
+    /**
+     * The REST client for the call's API, which asks nothing once the call's time has passed: one
+     * deadline for every request of the call, its runs, jobs and logs together.
+     */
+    private GitHub oneCall(final Target target) {
+        final Instant end = clock.instant().plus(call);
+        final GitHub github =
+                target.api().isEmpty() ? clients.forWeb(GITHUB_COM) : clients.forApi(target.api());
+        return github.within(end);
     }
 
     /** Each run in GitHub's order with its conclusion, or its state while it has none. */
-    private static List<Build.Run> runs(final List<Map<?, ?>> found) {
+    private static List<Build.Run> runs(final List<ListedRun> found) {
         return found.stream()
                 .limit(Build.MOST_RUNS)
                 .map(
                         run ->
                                 new Build.Run(
-                                        name(run.get("name")),
-                                        run.get("conclusion") == null
-                                                ? lower(run.get("status"))
-                                                : lower(run.get("conclusion")),
-                                        BuildFields.event(run.get("event")),
-                                        BuildFields.id(run.get("id"))))
+                                        run.name(),
+                                        run.conclusion().isEmpty()
+                                                ? run.status()
+                                                : run.conclusion(),
+                                        run.event(),
+                                        run.id()))
                 .toList();
     }
 
+    /** Keeps the first appearance of each id, and every run without one, in GitHub's order. */
+    static List<ListedRun> distinct(final List<WorkflowRun> runs) {
+        final Set<String> seen = new HashSet<>();
+        final List<ListedRun> distinct = new ArrayList<>();
+        for (final WorkflowRun run : runs) {
+            final ListedRun listed = ListedRun.of(run);
+            final String id = listed.id();
+            if (id == null || seen.add(id)) distinct.add(listed);
+        }
+        return List.copyOf(distinct);
+    }
+
     /**
-     * Returns the jobs of every run, in GitHub's order, each with the end of its log when it is
-     * wanted: every job's when all are, otherwise each failed one's. Beyond {@link Build#MOST_JOBS}
-     * a failed job is kept before one that did not fail.
+     * Selects at most {@link Build#MOST_RUNS} runs whose jobs are read: those with an id, the
+     * failed ones before the others, each in GitHub's order.
      */
-    private List<Build.Job> jobs(
-            final Target target,
-            final Repository repository,
-            final List<Map<?, ?>> runs,
-            final Build.Logs logs) {
-        final List<ListedJob> all = new ArrayList<>();
-        final Map<String, List<Map<?, ?>>> byRun = new LinkedHashMap<>();
-        for (final Map<?, ?> run :
-                BuildFields.forJobs(
-                        runs, each -> FAILED_RUN.contains(lower(each.get("conclusion"))))) {
-            final String id = BuildFields.id(run.get("id"));
-            if (id == null) continue;
-            // A run holds at most 256 jobs, so the list is whole.
-            final Listed listed =
-                    listed(
-                            target,
-                            repository,
-                            repository.path() + "/actions/runs/" + id + "/jobs",
-                            "jobs");
-            byRun.put(id, listed.entries());
+    static List<ListedRun> forJobs(final List<ListedRun> runs) {
+        final List<ListedRun> selected = new ArrayList<>();
+        for (final boolean failures : List.of(true, false)) {
+            for (final ListedRun run : runs) {
+                if (selected.size() == Build.MOST_RUNS) return List.copyOf(selected);
+                if (run.id() != null && run.failed() == failures) selected.add(run);
+            }
         }
-        final java.util.Set<String> named = new java.util.HashSet<>();
-        for (final Build.Run run : runs(runs)) {
-            if (run.id() != null) named.add(run.id());
+        return List.copyOf(selected);
+    }
+
+    /**
+     * A workflow run as GitHub lists it.
+     *
+     * @param id Its number at GitHub, or {@code null} when it names none that is positive.
+     * @param name Its workflow's name.
+     * @param status How far it is, in lower case.
+     * @param conclusion What became of it, in lower case, or "" while it has none.
+     * @param event What started it, or {@code null} when GitHub names nothing printable.
+     */
+    record ListedRun(
+            @Nullable String id,
+            String name,
+            String status,
+            String conclusion,
+            @Nullable String event) {
+
+        static ListedRun of(final WorkflowRun run) {
+            final String name = run.name();
+            return new ListedRun(
+                    positive(run.id()),
+                    name == null ? "" : name,
+                    lower(run.status()),
+                    lower(run.conclusion()),
+                    BuildFields.event(run.event()));
         }
-        for (final Map<?, ?> run : runs) {
-            final String id = BuildFields.id(run.get("id"));
-            if (id == null) continue;
-            for (final Map<?, ?> job : byRun.getOrDefault(id, List.of())) {
-                if (job.containsKey("run_id") && !id.equals(BuildFields.id(job.get("run_id"))))
+
+        /** Whether it failed. */
+        boolean failed() {
+            return FAILED_RUN.contains(conclusion);
+        }
+    }
+
+    /**
+     * One call's reading of jobs and their logs.
+     *
+     * @param github The client, within the call's deadline.
+     * @param target What Porelo asked about.
+     * @param repository The repository its upstream names.
+     */
+    private record Read(GitHub github, Target target, Repository repository) {
+
+        /**
+         * Returns the jobs of every run, in GitHub's order, each with the end of its log when it is
+         * wanted: every job's when all are, otherwise each failed one's. Beyond {@link
+         * Build#MOST_JOBS} a failed job is kept before one that did not fail.
+         */
+        List<Build.Job> jobs(final List<ListedRun> runs, final Build.Logs logs) {
+            final Map<String, List<Job>> byRun = new LinkedHashMap<>();
+            for (final ListedRun run : forJobs(runs)) {
+                final String id = run.id();
+                if (id == null) continue;
+                try {
+                    // A run holds at most 256 jobs, so the list is whole.
+                    byRun.put(
+                            id,
+                            github.jobsUpTo(
+                                            target.token(),
+                                            repository.owner(),
+                                            repository.name(),
+                                            Long.parseLong(id),
+                                            MOST_LISTED)
+                                    .items());
+                } catch (GitHubException ex) {
+                    throw refused(ex, repository);
+                }
+            }
+            final Set<String> named = new HashSet<>();
+            for (final Build.Run run : runs(runs)) {
+                final String id = run.id();
+                if (id != null) named.add(id);
+            }
+            final List<ListedJob> all = new ArrayList<>();
+            for (final ListedRun run : runs) {
+                final String id = run.id();
+                if (id == null) continue;
+                for (final Job job : byRun.getOrDefault(id, List.of())) {
+                    // A job naming another run is never attributed to this one, nor its log read.
+                    if (!id.equals(positive(job.runId()))) continue;
+                    final String status = lower(job.status().getValue());
+                    final Job.ConclusionEnum ended = job.conclusion();
+                    final String conclusion = ended == null ? "" : lower(ended.getValue());
+                    // Finished, what became of it; not yet, how far it is.
+                    all.add(
+                            new ListedJob(
+                                    run.name() + " / " + job.name(),
+                                    conclusion.isEmpty() ? status : conclusion,
+                                    "completed".equals(status),
+                                    positive(job.id()),
+                                    named.contains(id) ? id : null,
+                                    BuildFields.page(job.htmlUrl(), target.upstream())));
+                }
+            }
+            final List<Build.Job> jobs = new ArrayList<>();
+            for (final ListedJob job : kept(all)) {
+                final String id = job.id();
+                if (id == null
+                        || !job.finished()
+                        || logs == Build.Logs.NONE
+                        || logs != Build.Logs.ALL && !job.failed()) {
+                    jobs.add(job.answer(null));
                     continue;
-                // Finished, what became of it; not yet, how far it is.
-                final String result =
-                        job.get("conclusion") == null
-                                ? lower(job.get("status"))
-                                : lower(job.get("conclusion"));
-                all.add(
-                        new ListedJob(
-                                name(run.get("name")) + " / " + name(job.get("name")),
-                                result,
-                                "completed".equals(lower(job.get("status"))),
-                                BuildFields.id(job.get("id")),
-                                named.contains(id) ? id : null,
-                                BuildFields.page(job.get("html_url"), target.upstream())));
+                }
+                jobs.add(job.answer(log(Long.parseLong(id))));
             }
+            return jobs;
         }
-        final List<Build.Job> jobs = new ArrayList<>();
-        for (final ListedJob job : kept(all)) {
-            if (job.id() == null
-                    || !job.finished()
-                    || logs == Build.Logs.NONE
-                    || logs != Build.Logs.ALL && !job.failed()) {
-                jobs.add(job.answer(null));
-                continue;
+
+        /**
+         * The last {@link Build#TAIL} bytes of a job's log, or {@code null} when GitHub gave none;
+         * GitHub not answering ends the call.
+         */
+        private byte @Nullable [] log(final long job) {
+            final JobLog log;
+            try {
+                log =
+                        github.jobLogs(
+                                target.token(),
+                                repository.owner(),
+                                repository.name(),
+                                job,
+                                Build.TAIL);
+            } catch (GitHubException ex) {
+                if (ex.kind() == FailureKind.UNAVAILABLE
+                        || ex.kind() == FailureKind.CREDENTIAL_REFUSED
+                        || ex.kind() == FailureKind.RATE_LIMITED) {
+                    throw refused(ex, repository);
+                }
+                // A log GitHub keeps no longer, or will not hand out, leaves the job without one.
+                return null;
             }
-            final Http.Response log =
-                    follow(
-                            api(
-                                    target,
-                                    repository.path() + "/actions/jobs/" + job.id() + "/logs",
-                                    Build.TAIL));
-            jobs.add(job.answer(log.status() == 200 ? log.body() : null));
+            return log.text().getBytes(StandardCharsets.UTF_8);
         }
-        return jobs;
     }
 
     /**
@@ -497,6 +555,8 @@ public final class GitHubReader implements BuildReader, ReviewReader {
      * @param result What became of it, or how far it is.
      * @param finished Whether it completed.
      * @param id Its number at GitHub.
+     * @param run Its run's number, when the run is among those answered.
+     * @param url Its page on the forge's web host.
      */
     record ListedJob(
             String name,
@@ -523,153 +583,51 @@ public final class GitHubReader implements BuildReader, ReviewReader {
     }
 
     /**
-     * What a list GitHub hands out in pages held.
-     *
-     * @param entries Its entries, in GitHub's order.
-     * @param whole Whether they are all of them: false when there are more than {@link #MOST_PAGES}
-     *     pages hold.
-     */
-    record Listed(List<Map<?, ?>> entries, boolean whole) {}
-
-    /** Returns every entry of a list GitHub hands out in pages, as far as {@link #MOST_PAGES}. */
-    private Listed listed(
-            final Target target, final Repository repository, final String path, final String key) {
-        final List<Map<?, ?>> found = new ArrayList<>();
-        for (int page = 1; page <= MOST_PAGES; page++) {
-            final Http.Response answer =
-                    api(
-                            target,
-                            path
-                                    + (path.contains("?") ? "&" : "?")
-                                    + "per_page="
-                                    + PER_PAGE
-                                    + "&page="
-                                    + page,
-                            0);
-            refuse(answer, repository, path);
-            final @Nullable Object json = json(answer, path);
-            final List<Map<?, ?>> entries = entries(json, key);
-            found.addAll(entries);
-            final long total = json instanceof Map<?, ?> map ? number(map.get("total_count")) : -1;
-            if (entries.size() < PER_PAGE || total >= 0 && found.size() >= total) {
-                return new Listed(found, true);
-            }
-        }
-        return new Listed(found, false);
-    }
-
-    /** Follows a redirect to its target without a single header, so the token stays with GitHub. */
-    private Http.Response follow(final Http.Response answer) {
-        Http.Response current = answer;
-        for (int hop = 0; hop < 5 && current.status() >= 300 && current.status() < 400; hop++) {
-            final String location = current.header("location");
-            if (location.isEmpty()) {
-                return current;
-            }
-            current = send(URI.create(location), Map.of(), Build.TAIL);
-        }
-        return current;
-    }
-
-    private Http.Response api(final Target target, final String path, final int tail) {
-        final Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("Authorization", "Bearer " + target.token());
-        headers.put("Accept", "application/vnd.github+json");
-        headers.put("X-GitHub-Api-Version", "2022-11-28");
-        final String api = target.api().isEmpty() ? API : target.api();
-        return send(
-                URI.create((api.endsWith("/") ? api.substring(0, api.length() - 1) : api) + path),
-                headers,
-                tail);
-    }
-
-    private Http.Response send(final URI uri, final Map<String, String> headers, final int tail) {
-        try {
-            return http.get(uri, headers, tail);
-        } catch (IOException ex) {
-            throw new BuildRefused(
-                    BuildRefused.Reason.UNREACHABLE,
-                    "GitHub did not answer: "
-                            + (ex.getMessage() == null
-                                    ? ex.getClass().getSimpleName()
-                                    : ex.getMessage()));
-        }
-    }
-
-    /**
      * Refuses as GitHub refused - a rate limit, a credential it does not take, a repository it does
-     * not show - and returns when it answered.
+     * not show, no answer - judged by the kind of failure the client names alone. The detail names
+     * the repository, never what the client said, which could carry what was sent.
+     *
+     * @param failure What the client threw.
+     * @param repository The repository asked about.
+     * @return The refusal.
      */
-    void refuse(final Http.Response answer, final Repository repository, final String asked) {
-        final int status = answer.status();
-        if (status >= 200 && status < 300) {
-            return;
+    static BuildRefused refused(final GitHubException failure, final Repository repository) {
+        return switch (failure.kind()) {
+            case CREDENTIAL_REFUSED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.CREDENTIAL_REFUSED,
+                            "GitHub does not take this credential for "
+                                    + repository
+                                    + ": it is expired, revoked or wrong, or lacks Actions: Read"
+                                    + " and Contents: Read");
+            case NOT_FOUND ->
+                    new BuildRefused(
+                            BuildRefused.Reason.NO_SUCH_REPOSITORY,
+                            "GitHub shows no repository " + repository + " to this credential");
+            case RATE_LIMITED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.RATE_LIMITED,
+                            "GitHub's rate limit for this credential is used up",
+                            seconds(failure.delay()));
+            case MALFORMED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.UNREACHABLE,
+                            "GitHub answered " + repository + " with something that is no answer");
+            case REFUSED ->
+                    new BuildRefused(
+                            BuildRefused.Reason.UNREACHABLE,
+                            "GitHub refused what was asked of " + repository);
+            case UNAVAILABLE, WRITE_OUTCOME_UNKNOWN ->
+                    new BuildRefused(BuildRefused.Reason.UNREACHABLE, "GitHub did not answer");
+        };
+    }
+
+    /** How long to wait, in whole seconds rounded up; a minute when GitHub said nothing. */
+    private static long seconds(final @Nullable Duration delay) {
+        if (delay == null) {
+            return 60;
         }
-        if (status >= 300 && status < 400) {
-            // The token never follows a redirect, and its body is no answer to what was asked.
-            throw new BuildRefused(
-                    BuildRefused.Reason.NO_SUCH_REPOSITORY,
-                    "GitHub answered "
-                            + asked
-                            + " with a redirect ("
-                            + status
-                            + "): "
-                            + repository
-                            + " has moved or was renamed; the project file names its old address");
-        }
-        if ((status == 403 || status == 429)
-                && "0".equals(answer.header("x-ratelimit-remaining"))) {
-            final String reset = answer.header("x-ratelimit-reset");
-            final long seconds =
-                    reset.matches("\\d+")
-                            ? Math.max(1, Long.parseLong(reset) - clock.instant().getEpochSecond())
-                            : 60;
-            throw new BuildRefused(
-                    BuildRefused.Reason.RATE_LIMITED,
-                    "GitHub's rate limit for this credential is used"
-                            + " up"
-                            + (reset.matches("\\d+")
-                                    ? "; it resets at "
-                                            + Instant.ofEpochSecond(Long.parseLong(reset))
-                                    : ""),
-                    seconds);
-        }
-        final String said = said(answer);
-        // A secondary rate limit comes as a 403 too, and a credential that is right must not be
-        // reported as refused.
-        final String after = answer.header("retry-after");
-        if (status == 429
-                || status == 403
-                        && (after.matches("\\d+")
-                                || said.toLowerCase(Locale.ROOT).contains("rate limit"))) {
-            throw new BuildRefused(
-                    BuildRefused.Reason.RATE_LIMITED,
-                    "GitHub asks to slow down (" + status + "): " + said,
-                    after.matches("\\d+") ? Long.parseLong(after) : 60);
-        }
-        if (status == 401) {
-            throw new BuildRefused(
-                    BuildRefused.Reason.CREDENTIAL_REFUSED,
-                    "GitHub does not take this credential (401): it is expired, revoked or wrong");
-        }
-        if (status == 403) {
-            // GitHub's own words: a guess at the missing permission was wrong once and sent a
-            // person to change a token that was right.
-            throw new BuildRefused(
-                    BuildRefused.Reason.CREDENTIAL_REFUSED,
-                    "GitHub refused this credential "
-                            + asked
-                            + " (403): "
-                            + said
-                            + ". A build reader needs Actions: Read and Contents: Read on "
-                            + repository);
-        }
-        if (status == 404) {
-            throw new BuildRefused(
-                    BuildRefused.Reason.NO_SUCH_REPOSITORY,
-                    "GitHub shows no repository " + repository + " to this credential (404)");
-        }
-        throw new BuildRefused(BuildRefused.Reason.UNREACHABLE, "GitHub answered HTTP " + status);
+        return Math.max(1, (delay.toMillis() + 999) / 1000);
     }
 
     /**
@@ -684,8 +642,9 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         if (!matcher.matches()
                 || List.of(".", "..").contains(matcher.group(1))
                 || List.of(".", "..").contains(matcher.group(2))) {
+            // The upstream is not repeated: an address may carry credentials.
             throw new IllegalArgumentException(
-                    "'" + target.upstream() + "' names no GitHub repository as owner/name");
+                    "The upstream names no GitHub repository as owner/name");
         }
         return new Repository(matcher.group(1), matcher.group(2));
     }
@@ -698,11 +657,6 @@ public final class GitHubReader implements BuildReader, ReviewReader {
      */
     record Repository(String owner, String name) {
 
-        /** Its path in the API. */
-        String path() {
-            return "/repos/" + owner + "/" + name;
-        }
-
         /** Returns the repository's owner and name as the forge spells them. */
         @Override
         public String toString() {
@@ -710,53 +664,13 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         }
     }
 
-    /** An answer that is not JSON - a proxy's page, a cut connection - is no answer from GitHub. */
-    private static @Nullable Object json(final Http.Response answer, final String asked) {
-        try {
-            return Json.parseExact(new String(answer.body(), StandardCharsets.UTF_8));
-        } catch (JsonException ex) {
-            throw new BuildRefused(
-                    BuildRefused.Reason.UNREACHABLE,
-                    "GitHub answered " + asked + " with something that is not JSON");
-        }
-    }
-
-    /** GitHub's own words for a refusal, or that it gave none. */
-    private static String said(final Http.Response answer) {
-        try {
-            return Json.parse(new String(answer.body(), StandardCharsets.UTF_8))
-                                    instanceof Map<?, ?> map
-                            && map.get("message") instanceof String message
-                    ? message
-                    : "no reason given";
-        } catch (JsonException ex) {
-            return "no reason given";
-        }
-    }
-
-    private static List<Map<?, ?>> entries(final @Nullable Object json, final String key) {
-        final List<Map<?, ?>> found = new ArrayList<>();
-        if (json instanceof Map<?, ?> map && map.get(key) instanceof List<?> entries) {
-            for (final Object entry : entries) {
-                if (entry instanceof Map<?, ?> each) {
-                    found.add(each);
-                }
-            }
-        }
-        return found;
+    /** A positive id in decimal, or {@code null} for anything else. */
+    private static @Nullable String positive(final @Nullable Long value) {
+        return value != null && value > 0 ? Long.toString(value) : null;
     }
 
     /** A status or a conclusion, compared in lower case. */
-    private static String lower(final @Nullable Object value) {
-        return value == null ? "" : String.valueOf(value).toLowerCase(Locale.ROOT);
-    }
-
-    /** A name as GitHub spells it: a job's or a workflow's, shown to a person and the agent. */
-    private static String name(final @Nullable Object value) {
-        return value == null ? "" : String.valueOf(value);
-    }
-
-    private static long number(final @Nullable Object value) {
-        return value instanceof Number each ? each.longValue() : -1;
+    private static String lower(final @Nullable String value) {
+        return value == null ? "" : value.toLowerCase(Locale.ROOT);
     }
 }

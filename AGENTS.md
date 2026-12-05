@@ -10,14 +10,15 @@ log. It holds no secret: Porelo reads the forge token from the vault on the host
 - **It is built against `porelo-build-api` and `porelo-wire`, and nothing else of `porelo`'s.** That API comes
   only from `porelo`'s `main` as published, never from a branch; a change of it arrives as a hand-over from `porelo`.
 - **Nothing here runs in a task**, and no answer reaches one except through Porelo.
-- **The token never follows a redirect**: GitHub sends a job's log to a blob host, and the request there carries no
-  Authorization header.
+- **The token never follows a redirect**: the adapters hand their forge clients a transport that follows none, and
+  the clients send no credential to GitHub's log host.
 - **A changelog entry is one YAML file under `changelog/unreleased/`** with a one-sentence `title` and a `type`.
 - **The tests tagged `documents` run alone with `./mvnw -B -s settings.xml -Pdocuments test`.**
 - **Issues are in the repository's GitHub Issues**, each named by its reference there
   (`porelo-ai/porelo-adapters#<number>`); one carried over from the Markdown files keeps its old id (`GH`) as a fixed
   alias.
-- **`adapters/forgejo/src/test/record/record-forgejo.sh` is shell because it drives podman to capture Forgejo responses.**
+- **No forge's wire format lives here**: the adapters call only the interfaces of `porelo-forge-clients`, and their
+  tests use fakes of them; recordings and recorders live in `porelo-forge-clients`.
 - **Skills used:** `graal`, `java-code-review`, `test-quality`, `security-audit`, `clean-code`.
 
 ## Shared across the Porelo repositories

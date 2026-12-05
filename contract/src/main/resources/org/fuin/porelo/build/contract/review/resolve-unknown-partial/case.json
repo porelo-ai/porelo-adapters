@@ -10,9 +10,5 @@
     "fields": {
       "message": "{{message}}"
     }
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Hand-shaped thread whose root id is unavailable; a missing thread cannot be disproved by this incomplete read."
+  }
 }

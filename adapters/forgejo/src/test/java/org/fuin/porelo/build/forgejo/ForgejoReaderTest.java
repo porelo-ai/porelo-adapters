@@ -2,108 +2,51 @@ package org.fuin.porelo.build.forgejo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.fuin.porelo.build.forgejo.FakeForgejo.branch;
+import static org.fuin.porelo.build.forgejo.FakeForgejo.job;
+import static org.fuin.porelo.build.forgejo.FakeForgejo.repository;
+import static org.fuin.porelo.build.forgejo.FakeForgejo.run;
 
-import java.io.IOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.Target;
-import org.fuin.porelo.build.http.Http;
-import org.fuin.porelo.wire.Json;
+import org.fuin.porelo.forge.forgejo.FailureKind;
+import org.fuin.porelo.forge.forgejo.model.ActionRun;
+import org.fuin.porelo.forge.forgejo.model.ActionRunJob;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+/** The build service on a fake Forgejo client: what it asks and what it makes of the answers. */
 class ForgejoReaderTest {
     private static final String API = "https://forge.example/api/v1";
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
-    private static final String REPO = "/repos/core/probe";
-    private static final String RUNS = REPO + "/actions/runs?head_sha=" + SHA + "&limit=50&page=1";
-    private static final String JOBS = REPO + "/actions/runs/1/jobs";
-    private static final String LOG = REPO + "/actions/jobs/1/logs";
-    private static final Target TARGET =
-            new Target("git@forge.example:core/probe.git", API, "test-token");
-    private final Map<String, Http.Response> answers = new LinkedHashMap<>();
-    private final List<URI> requests = new ArrayList<>();
-    private final StepClock clock = new StepClock();
+    private static final String TOKEN = "lent-token-0123456789";
+    private static final Target TARGET = new Target("git@forge.example:core/probe.git", API, TOKEN);
+    private static final Instant NOW = Instant.parse("2026-11-23T08:00:00Z");
+
+    private final FakeForgejo forge = new FakeForgejo("https://forge.example/").token(TOKEN);
     private ForgejoReader reader = reader(LimitFactors.DEFAULT);
-
-    /** A clock each request moves on by its step, so a reading's time is the pages it took. */
-    private static final class StepClock extends Clock {
-        private Instant now = Instant.parse("2026-11-23T08:00:00Z");
-        private Duration step = Duration.ZERO;
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(final ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-    }
 
     private ForgejoReader reader(final LimitFactors limits) {
         return new ForgejoReader(
-                        given ->
-                                (uri, headers, tail) -> {
-                                    clock.now = clock.now.plus(clock.step);
-                                    requests.add(uri);
-                                    assertThat(headers.get("Authorization"))
-                                            .as(
-                                                    "every API request uses Forgejo token authorization")
-                                            .isEqualTo("token " + TARGET.token());
-                                    assertThat(uri.getScheme() + "://" + uri.getAuthority())
-                                            .as("the token stays at the API origin")
-                                            .isEqualTo("https://forge.example");
-                                    final Http.Response response = answers.get(uri.toString());
-                                    if (response == null)
-                                        throw new IOException("No fixture for " + uri.getPath());
-                                    return response;
-                                },
-                        clock,
-                        LimitFactors.DEFAULT)
-                .withLimits(limits);
-    }
-
-    private void answer(final String path, final int status, final Object body) {
-        answers.put(
-                API + path,
-                new Http.Response(
-                        status, Map.of(), Json.write(body).getBytes(StandardCharsets.UTF_8)));
-    }
-
-    private static Map<String, Object> run(final int id, final String status) {
-        return Map.of("id", id, "workflow_id", "check.yml", "status", status);
+                given -> forge.clients(API), Clock.fixed(NOW, ZoneOffset.UTC), limits);
     }
 
     private void runs(final String... statuses) {
-        final List<Map<String, Object>> runs = new ArrayList<>();
-        for (int i = 0; i < statuses.length; i++) runs.add(run(i + 1, statuses[i]));
-        answer(RUNS, 200, Map.of("total_count", runs.size(), "workflow_runs", runs));
-    }
-
-    private void jobs(final String status) {
-        answer(JOBS, 200, List.of(Map.of("id", 1, "name", "test", "status", status)));
+        final List<ActionRun> runs = new ArrayList<>();
+        for (int i = 0; i < statuses.length; i++) runs.add(run(i + 1, "check.yml", statuses[i]));
+        forge.runs(SHA, runs);
     }
 
     private Build build(final Build.Logs logs) {
@@ -111,32 +54,62 @@ class ForgejoReaderTest {
     }
 
     @Test
-    void aJobThatNeverExecutedHasNoLog() {
-        // A missing log must not stop polling a visible repository as if it were absent.
-        runs("cancelled");
-        jobs("cancelled");
-        answer(LOG, 404, Map.of("message", "job has not been executed yet"));
-        assertThat(build(Build.Logs.ALL))
-                .as("unexecuted jobs retain their result without a log")
-                .isEqualTo(
-                        new Build(
-                                Build.CANCELLED,
-                                List.of(
-                                        new Build.Job(
-                                                "check.yml / test",
-                                                "cancelled",
-                                                null,
-                                                "1",
-                                                null,
-                                                null)),
-                                "",
-                                List.of(new Build.Run("check.yml", "cancelled", null, "1"))));
+    void theHeadComesFromTheBranchCommitIdAndTheBranchIsAskedAsNamed() {
+        // Using Actions to find a head would miss a push without a workflow.
+        forge.branch("topic/fix", branch(SHA, "Fix"));
+        assertThat(reader.head(TARGET, "topic/fix"))
+                .as("the branch's current commit")
+                .isEqualTo(SHA);
+        assertThat(forge.calls())
+                .as("one call, for the upstream's repository, with the lent token")
+                .containsExactly(
+                        new FakeForgejo.Call(
+                                "branch",
+                                TOKEN,
+                                "core",
+                                "probe",
+                                "topic/fix",
+                                NOW.plus(ForgejoReader.CALL)));
     }
 
     @Test
-    void anEmptyApiIsAWrongCallBeforeAnyRequest() {
+    void aBranchWithoutACommitIdIsNoAnswer() {
+        forge.branch("main", branch("not-a-sha", "Fix"));
+        assertThatThrownBy(() -> reader.head(TARGET, "main"))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        e -> assertThat(e.reason()).isEqualTo(BuildRefused.Reason.UNREACHABLE));
+    }
+
+    @Test
+    void anAbsentBranchIsConfirmedAgainstTheRepository() {
+        // A branch and an invisible repository are both not found but need different answers.
+        forge.branch("absent", new FakeForgejo.Failure(FailureKind.NOT_FOUND))
+                .repository(repository("core/probe", "main"));
+        assertThat(reader.head(TARGET, "absent"))
+                .as("the repository exists but its branch does not")
+                .isEmpty();
+        assertThat(forge.asked())
+                .as("the ambiguity was resolved")
+                .containsExactly("branch absent", "repository");
+    }
+
+    @Test
+    void aMissingRepositoryIsNoSuchRepository() {
+        forge.branch("main", new FakeForgejo.Failure(FailureKind.NOT_FOUND))
+                .repository(new FakeForgejo.Failure(FailureKind.NOT_FOUND));
+        assertThatThrownBy(() -> reader.head(TARGET, "main"))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(BuildRefused.Reason.NO_SUCH_REPOSITORY));
+    }
+
+    @Test
+    void anEmptyApiIsAWrongCallBeforeAnyClientIsMade() {
         // Choosing an implicit forge would send a credential to the wrong server.
-        final Target empty = new Target(TARGET.upstream(), "", TARGET.token());
+        final Target empty = new Target(TARGET.upstream(), "", TOKEN);
         assertThatThrownBy(() -> reader.head(empty, "main"))
                 .as("Forgejo has no public default API")
                 .isInstanceOf(IllegalArgumentException.class)
@@ -145,56 +118,40 @@ class ForgejoReaderTest {
                 .as("build calls require the API too")
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Forgejo has no public default");
-        assertThat(requests).as("no credential was sent").isEmpty();
+        assertThat(forge.addresses()).as("no client was made").isEmpty();
+        assertThat(forge.calls()).as("no credential was sent").isEmpty();
+    }
+
+    @Test
+    void anApiTheClientRefusesIsAWrongCallWithoutAnyCall() {
+        final Target elsewhere = new Target(TARGET.upstream(), "https://elsewhere.example/", TOKEN);
+        assertThatThrownBy(() -> reader.head(elsewhere, "main"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Target.api");
+        assertThat(forge.calls()).as("nothing was asked of any instance").isEmpty();
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {301, 302, 307, 308})
-    void aRedirectNeverTakesTheTokenOutsideTheApiOrigin(final int status) {
-        // The destination is controlled by the HTTP response and must never receive the token.
-        runs("failure");
-        jobs("failure");
-        answers.put(
-                API + LOG,
-                new Http.Response(
-                        status,
-                        Map.of("location", List.of("https://elsewhere.example/stolen")),
-                        new byte[0]));
-        assertThatThrownBy(() -> build(Build.Logs.FAILURE))
-                .as("redirects are repository refusals")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("the project points at a moved API")
-                                        .isEqualTo(BuildRefused.Reason.NO_SUCH_REPOSITORY));
-        assertThat(requests)
-                .as("only the three API URLs were requested")
-                .containsExactly(
-                        URI.create(API + RUNS), URI.create(API + JOBS), URI.create(API + LOG));
+    @ValueSource(strings = {"..", "a..b", "with space", "semi;colon"})
+    void aBranchPoreloWouldNotNameIsRefusedBeforeAnyCall(final String name) {
+        assertThatThrownBy(() -> reader.head(TARGET, name))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(forge.calls()).isEmpty();
     }
 
     @Test
-    void theHeadComesFromTheBranchCommitId() {
-        // Using Actions to find a head would miss a push without a workflow.
-        answer(REPO + "/branches/topic/fix", 200, Map.of("commit", Map.of("id", SHA)));
-        assertThat(reader.head(TARGET, "topic/fix"))
-                .as("the branch's current commit")
-                .isEqualTo(SHA);
+    void anUpstreamWithoutOwnerAndNameIsRefusedBeforeAnyCall() {
+        final Target none = new Target("https://forge.example/", API, TOKEN);
+        assertThatThrownBy(() -> reader.build(none, SHA, Build.Logs.NONE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(forge.calls()).isEmpty();
     }
 
     @Test
-    void anAbsentBranchIsConfirmedAgainstTheRepository() {
-        // A branch and an invisible repository both return 404 but need different answers.
-        answer(REPO + "/branches/absent", 404, Map.of("message", "The target couldn't be found."));
-        answer(REPO, 200, Map.of());
-        assertThat(reader.head(TARGET, "absent"))
-                .as("the repository exists but its branch does not")
-                .isEmpty();
-        assertThat(requests)
-                .as("the ambiguity was resolved")
-                .containsExactly(
-                        URI.create(API + REPO + "/branches/absent"), URI.create(API + REPO));
+    void aShortCommitHasNoBuildAndAsksNothing() {
+        assertThat(reader.build(TARGET, "0123456", Build.Logs.NONE).verdict())
+                .isEqualTo(Build.UNKNOWN);
+        assertThat(forge.calls()).isEmpty();
     }
 
     @ParameterizedTest
@@ -210,7 +167,7 @@ class ForgejoReaderTest {
     void eachSupportedStatusHasItsVerdict(final String status, final String verdict) {
         // Misclassified states can release or strand a task.
         runs(status);
-        jobs(status);
+        forge.jobs(1, List.of(job(1L, "test", status)));
         assertThat(build(Build.Logs.NONE).verdict())
                 .as("Forgejo's single status %s", status)
                 .isEqualTo(verdict);
@@ -222,17 +179,15 @@ class ForgejoReaderTest {
         "cancelled,waiting,queued",
         "cancelled,running,running",
         "failure,waiting,failure",
-        "failure,cancelled,failure"
+        "failure,cancelled,failure",
+        "failure,future_state,failure",
+        "future_state,failure,failure"
     })
-    void failurePrecedesOutstandingAndOutstandingPrecedesCancellation(
+    void failurePrecedesOutstandingAndUnknownAndOutstandingPrecedesCancellation(
             final String first, final String second, final String verdict) {
-        // A pending sibling cannot conceal an already failed workflow.
+        // A pending or unfamiliar sibling cannot conceal an already failed workflow.
         runs(first, second);
-        jobs(first);
-        answer(
-                REPO + "/actions/runs/2/jobs",
-                200,
-                List.of(Map.of("id", 2, "name", "other", "status", second)));
+        forge.jobs(1, List.of(job(1L, "test", first))).jobs(2, List.of(job(2L, "other", second)));
         assertThat(build(Build.Logs.NONE).verdict()).as("aggregate precedence").isEqualTo(verdict);
     }
 
@@ -265,40 +220,33 @@ class ForgejoReaderTest {
     void logsNoneRequestsNoLogAndFailureRequestsOnlyFailedLogs() {
         // Unrequested logs expose output and waste bandwidth.
         runs("failure");
-        answer(
-                JOBS,
-                200,
-                List.of(
-                        Map.of("id", 2, "name", "green", "status", "success"),
-                        Map.of("id", 1, "name", "red", "status", "failure")));
-        answer(LOG, 200, "unused");
-        final Build without = build(Build.Logs.NONE);
-        assertThat(without.jobs())
+        forge.jobs(1, List.of(job(2L, "green", "success"), job(1L, "red", "failure")))
+                .log(1, "failure end\n")
+                .log(2, "unused");
+        assertThat(build(Build.Logs.NONE).jobs())
                 .as("both jobs, neither log")
                 .containsExactly(
                         new Build.Job("check.yml / green", "success", null, "1", null, null),
                         new Build.Job("check.yml / red", "failure", null, "1", null, null));
-        assertThat(requests).as("NONE listed runs and jobs only").hasSize(2);
-        answers.put(
-                API + LOG,
-                new Http.Response(200, Map.of(), "failure end\n".getBytes(StandardCharsets.UTF_8)));
+        assertThat(forge.asked()).as("NONE listed runs and jobs only").hasSize(2);
         final Build failure = build(Build.Logs.FAILURE);
         assertThat(failure.jobs().get(1).logText())
                 .as("only the failed log")
                 .isEqualTo("failure end\n");
-        assertThat(requests).as("one extra log download").hasSize(5);
+        assertThat(forge.asked())
+                .as("one log asked, at most its tail")
+                .endsWith("jobLogs 1 last " + Build.TAIL)
+                .hasSize(5);
     }
 
     @Test
     void allLogsWaitsForTheFinalVerdict() {
         // Pending runs cannot expose successful logs before the policy permits them.
         runs("failure", "running");
-        jobs("failure");
-        answer(
-                REPO + "/actions/runs/2/jobs",
-                200,
-                List.of(Map.of("id", 2, "name", "green", "status", "success")));
-        answers.put(API + LOG, new Http.Response(200, Map.of(), new byte[] {42}));
+        forge.jobs(1, List.of(job(1L, "test", "failure")))
+                .jobs(2, List.of(job(2L, "green", "success")))
+                .log(1, "*")
+                .log(2, "not yet");
         assertThat(build(Build.Logs.ALL).jobs())
                 .as("only failure logs while another run is outstanding")
                 .containsExactly(
@@ -308,60 +256,57 @@ class ForgejoReaderTest {
     }
 
     @Test
-    void runPaginationUsesTotalCountEvenForAShortPage() {
-        // Ignoring later pages can hide the failed workflow.
-        answer(RUNS, 200, Map.of("total_count", 2, "workflow_runs", List.of(run(1, "success"))));
-        answer(
-                RUNS.replace("page=1", "page=2"),
-                200,
-                Map.of("total_count", 2, "workflow_runs", List.of(run(2, "failure"))));
-        jobs("success");
-        answer(
-                REPO + "/actions/runs/2/jobs",
-                200,
-                List.of(Map.of("id", 2, "name", "last", "status", "failure")));
-        assertThat(build(Build.Logs.NONE).verdict())
-                .as("the failure is on page two")
-                .isEqualTo(Build.FAILURE);
-        assertThat(requests)
-                .as("both run pages were read")
-                .contains(URI.create(API + RUNS.replace("page=1", "page=2")));
+    void aJobThatNeverRanHasNoLog() {
+        // A missing log must not stop polling a visible repository as if it were absent.
+        runs("cancelled");
+        forge.jobs(1, List.of(job(1L, "test", "cancelled")))
+                .log(1, new FakeForgejo.Failure(FailureKind.NOT_FOUND));
+        assertThat(build(Build.Logs.ALL))
+                .as("unexecuted jobs retain their result without a log")
+                .isEqualTo(
+                        new Build(
+                                Build.CANCELLED,
+                                List.of(
+                                        new Build.Job(
+                                                "check.yml / test",
+                                                "cancelled",
+                                                null,
+                                                "1",
+                                                null,
+                                                null)),
+                                "",
+                                List.of(new Build.Run("check.yml", "cancelled", null, "1"))));
     }
 
     @Test
-    void incompleteRunPaginationFailsClosed() {
-        // An omitted page cannot authorize a successful verdict.
-        answer(RUNS, 200, Map.of("total_count", 2, "workflow_runs", List.of(run(1, "success"))));
-        answer(
-                RUNS.replace("page=1", "page=2"),
-                200,
-                Map.of("total_count", 2, "workflow_runs", List.of()));
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("missing run entries are no answer")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("incomplete response")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
+    void aFailedLogNamesItsFailedTests() {
+        runs("failure");
+        forge.jobs(1, List.of(job(1L, "test", "failure"))).log(1, ForgejoScenes.MAVEN_LOG);
+        assertThat(build(Build.Logs.FAILURE).jobs().getFirst().failedTests())
+                .as("the tests the Maven summary names")
+                .isEqualTo(ForgejoScenes.TESTS);
+    }
+
+    @Test
+    void aLogLongerThanTheTailKeepsItsEnd() {
+        runs("failure");
+        forge.jobs(1, List.of(job(1L, "test", "failure")))
+                .log(1, "x".repeat(3 * Build.TAIL) + "the end\n");
+        final byte[] log = build(Build.Logs.FAILURE).jobs().getFirst().log();
+        assertThat(log).as("the tail").hasSize(Build.TAIL);
+        assertThat(new String(log, java.nio.charset.StandardCharsets.UTF_8)).endsWith("the end\n");
     }
 
     @Test
     void aFailureBeyondFiftyJobsIsKeptAndLogsShareTheirBudget() {
         // Truncation cannot discard the only failure or overflow the socket message.
         runs("failure");
-        final List<Map<String, Object>> many = new ArrayList<>();
-        for (int i = 1; i <= 60; i++)
-            many.add(
-                    Map.of("id", i, "name", "leg " + i, "status", i == 60 ? "failure" : "success"));
-        answer(JOBS, 200, many);
-        final byte[] large = new byte[3 * 1024 * 1024];
-        Arrays.fill(large, (byte) 'x');
-        large[large.length - 1] = '!';
-        for (int i = 1; i <= 60; i++)
-            answers.put(
-                    API + REPO + "/actions/jobs/" + i + "/logs",
-                    new Http.Response(200, Map.of(), large));
+        final List<ActionRunJob> many = new ArrayList<>();
+        for (long i = 1; i <= 60; i++) {
+            many.add(job(i, "leg " + i, i == 60 ? "failure" : "success"));
+            forge.log(i, "x".repeat(3 * 1024 * 1024) + "!");
+        }
+        forge.jobs(1, many);
         final Build result = build(Build.Logs.ALL);
         assertThat(result.jobs()).as("fifty jobs retain the last failure in order").hasSize(50);
         assertThat(result.jobs().getLast().name())
@@ -373,170 +318,258 @@ class ForgejoReaderTest {
                     .hasSize(Build.MOST_LOG_BYTES / 50)
                     .endsWith((byte) '!');
         }
-    }
-
-    @ParameterizedTest
-    @CsvSource({
-        "401,CREDENTIAL_REFUSED",
-        "403,CREDENTIAL_REFUSED",
-        "404,NO_SUCH_REPOSITORY",
-        "302,NO_SUCH_REPOSITORY",
-        "500,UNREACHABLE"
-    })
-    void refusalsKeepTheirMeaning(final int status, final BuildRefused.Reason reason) {
-        // Wrong refusal types make Porelo retry or replace credentials incorrectly.
-        answer(RUNS, status, Map.of("message", "refused"));
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("HTTP %s refusal", status)
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e -> assertThat(e.reason()).as("the refusal type").isEqualTo(reason));
+        assertThat(forge.asked().stream().filter(asked -> asked.startsWith("jobLogs")))
+                .as("no log of a job left out is asked")
+                .hasSize(50);
     }
 
     @Test
-    void retryAfterIsPreserved() {
-        // A rate limit must delay the next poll rather than revoke the credential.
-        answers.put(
-                API + RUNS,
-                new Http.Response(429, Map.of("retry-after", List.of("30")), new byte[0]));
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("the server's retry delay")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e -> {
-                            assertThat(e.reason())
-                                    .as("rate limit")
-                                    .isEqualTo(BuildRefused.Reason.RATE_LIMITED);
-                            assertThat(e.retryAfterSeconds())
-                                    .as("seconds before retry")
-                                    .isEqualTo(30);
-                        });
-    }
-
-    @Test
-    void nonJsonAndTransportFailuresAreUnreachable() {
-        // A proxy page or a lost connection must never become a build verdict.
-        answers.put(
-                API + RUNS,
-                new Http.Response(
-                        200, Map.of(), "<html>proxy</html>".getBytes(StandardCharsets.UTF_8)));
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("non JSON is unreachable")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("proxy page")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
-        answers.clear();
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("I/O is unreachable")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("no response")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
-    }
-
-    @Test
-    void aNonJsonRepositoryProbeIsUnreachable() {
-        // A proxy page cannot confirm branch absence and stop watching a valid branch.
-        answer(REPO + "/branches/absent", 404, Map.of("message", "The target couldn't be found."));
-        answers.put(
-                API + REPO,
-                new Http.Response(
-                        200, Map.of(), "<html>proxy</html>".getBytes(StandardCharsets.UTF_8)));
-        assertThatThrownBy(() -> reader.head(TARGET, "absent"))
-                .as("a repository probe still needs a JSON response")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("the probe did not answer")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
-    }
-
-    @Test
-    void aRunListWhoseCountChangesWhileReadIsUnreachable() {
-        // A count that grows with every page would keep the reading going forever.
-        answer(RUNS, 200, Map.of("total_count", 2, "workflow_runs", List.of(run(1, "success"))));
-        answer(
-                RUNS.replace("page=1", "page=2"),
-                200,
-                Map.of("total_count", 3, "workflow_runs", List.of(run(2, "success"))));
-        assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("a list that moved has no verdict")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e ->
-                                assertThat(e.reason())
-                                        .as("incomplete response")
-                                        .isEqualTo(BuildRefused.Reason.UNREACHABLE));
-        assertThat(requests)
-                .as("the reading stopped at the page whose count moved")
-                .doesNotContain(URI.create(API + RUNS.replace("page=1", "page=3")));
-    }
-
-    @Test
-    void aCommitWithMoreThanAThousandRunsIsReadToItsLastRun() {
-        // A failed run past the thousandth must still decide the verdict.
-        final int pages = 21;
-        final int total = pages * 50;
-        for (int page = 1; page <= pages; page++) {
-            final List<Map<String, Object>> runs = new ArrayList<>();
-            for (int i = 0; i < 50; i++) {
-                final int id = (page - 1) * 50 + i + 1;
-                runs.add(run(id, id == total ? "failure" : "success"));
-            }
-            answer(
-                    RUNS.replace("page=1", "page=" + page),
-                    200,
-                    Map.of("total_count", total, "workflow_runs", runs));
+    void theRunsAreReadUpToTheirMostAndTheLastReadDecides() {
+        // A failed run at the end of the list must still decide the verdict.
+        final List<ActionRun> runs = new ArrayList<>();
+        for (long id = 1; id <= ForgejoReader.MOST_RUNS_READ; id++) {
+            runs.add(
+                    run(
+                            id,
+                            "check.yml",
+                            id == ForgejoReader.MOST_RUNS_READ ? "failure" : "success"));
         }
-        for (int id = 1; id <= total; id++) {
-            answer(
-                    REPO + "/actions/runs/" + id + "/jobs",
-                    200,
-                    List.of(
-                            Map.of(
-                                    "id",
-                                    id,
-                                    "name",
-                                    "test",
-                                    "status",
-                                    id == total ? "failure" : "success")));
+        forge.runs(SHA, runs)
+                .jobs(ForgejoReader.MOST_RUNS_READ, List.of(job(1L, "test", "failure")));
+        for (long id = 1; id < ForgejoReader.MOST_RUNS_READ; id++) {
+            forge.jobs(id, List.of(job(id + 1, "test", "success")));
         }
         assertThat(build(Build.Logs.NONE).verdict())
-                .as("the failed run is the last of %s", total)
+                .as("the failed run is the last of %s", ForgejoReader.MOST_RUNS_READ)
                 .isEqualTo(Build.FAILURE);
     }
 
     @Test
-    void aRunListThatNeverEndsIsGivenUpAtTheCallDeadline() {
-        // A forge that counts more runs than it hands out would hold the call, and grow it,
-        // forever.
-        clock.step = Duration.ofMinutes(1);
-        for (int page = 1; page <= 30; page++) {
-            final List<Map<String, Object>> runs = new ArrayList<>();
-            for (int i = 1; i <= 50; i++) runs.add(run(page * 100 + i, "success"));
-            answer(
-                    RUNS.replace("page=1", "page=" + page),
-                    200,
-                    Map.of("total_count", 999_999_999_999L, "workflow_runs", runs));
+    void moreRunsThanAreReadHaveNoVerdict() {
+        // A run left unread can be the one that failed.
+        final List<ActionRun> runs = new ArrayList<>();
+        for (long id = 1; id <= ForgejoReader.MOST_RUNS_READ + 1; id++) {
+            runs.add(run(id, "check.yml", "success"));
         }
+        forge.runs(SHA, runs);
+        final Build build = build(Build.Logs.NONE);
+        assertThat(build.verdict()).isEqualTo(Build.UNKNOWN);
+        assertThat(build.detail())
+                .isEqualTo("more runs of 0123456789ab at core/probe than the forge lists");
+        assertThat(forge.asked())
+                .as("no job of a run is asked")
+                .allMatch(asked -> asked.startsWith("runs"));
+    }
 
+    @Test
+    void everyQueuedRunIsNamedBeforeAnyJobIsAsked() {
+        forge.runs(
+                SHA,
+                List.of(
+                        run(10, "wait.yml", "waiting", "push", null),
+                        run(3, "wait.yml", "waiting", "pull_request", null)));
+        assertThat(build(Build.Logs.ALL))
+                .isEqualTo(
+                        new Build(
+                                Build.QUEUED,
+                                List.of(),
+                                "",
+                                List.of(
+                                        new Build.Run("wait.yml", "waiting", "push", "10"),
+                                        new Build.Run(
+                                                "wait.yml", "waiting", "pull_request", "3"))));
+        assertThat(forge.asked()).as("only the runs").hasSize(1);
+    }
+
+    @Test
+    void aRunListedTwiceIsNamedAndAskedForItsJobsOnce() {
+        forge.runs(SHA, List.of(run(1, "check.yml", "success"), run(1, "check.yml", "success")))
+                .jobs(1, List.of(job(1L, "test", "success")));
+        final Build build = build(Build.Logs.NONE);
+        assertThat(build.runs()).hasSize(1);
+        assertThat(build.jobs()).hasSize(1);
+        assertThat(forge.asked()).containsExactly("runs " + SHA + " page 1", "jobs 1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void aRunWithoutAValidIdIsNeitherAskedForJobsNorNamedByAnId(final long id) {
+        forge.runs(SHA, List.of(run(id, "check.yml", "success")));
+        final Build build = build(Build.Logs.NONE);
+        assertThat(build.verdict()).isEqualTo(Build.SUCCESS);
+        assertThat(build.runs()).containsExactly(new Build.Run("check.yml", "success", null, null));
+        assertThat(forge.asked()).as("no jobs of an unnamed run").hasSize(1);
+    }
+
+    @Test
+    void failedRunsBeyondTheReplyLimitStillHaveTheirJobsReadWithinTheLimit() {
+        // Failed runs first: a run past the fiftieth may hold the failure.
+        final List<ActionRun> runs = new ArrayList<>();
+        for (long id = 1; id <= 60; id++) {
+            runs.add(run(id, "check.yml", id > 55 ? "failure" : "success"));
+            forge.jobs(id, List.of(job(id, "test", id > 55 ? "failure" : "success")));
+        }
+        forge.runs(SHA, runs);
+        build(Build.Logs.NONE);
+        final List<String> jobs =
+                forge.asked().stream().filter(asked -> asked.startsWith("jobs")).toList();
+        assertThat(jobs).as("at most one run's jobs per run named").hasSize(Build.MOST_RUNS);
+        assertThat(jobs.subList(0, 5))
+                .as("the failed ones first")
+                .containsExactly("jobs 56", "jobs 57", "jobs 58", "jobs 59", "jobs 60");
+    }
+
+    @Test
+    void everyJobKeepsItsRunAndItsOwnPage() {
+        forge.runs(
+                        SHA,
+                        List.of(
+                                run(
+                                        2,
+                                        "check.yml",
+                                        "success",
+                                        "push",
+                                        "https://forge.example/core/probe/actions/runs/7")))
+                .jobs(2, List.of(job(3L, "build", "success"), job(4L, "lint", "success")));
+        assertThat(build(Build.Logs.NONE).jobs())
+                .extracting(Build.Job::run, Build.Job::url)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(
+                                "2", "https://forge.example/core/probe/actions/runs/7/jobs/0"),
+                        org.assertj.core.groups.Tuple.tuple(
+                                "2", "https://forge.example/core/probe/actions/runs/7/jobs/1"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "http://forge.example/core/probe/actions/runs/7",
+                "https://elsewhere.example/core/probe/actions/runs/7",
+                "https://forge.example/core/probe/actions/runs/7?x=1",
+                "https://user@forge.example/core/probe/actions/runs/7",
+                "not a page"
+            })
+    void aMalformedOrForeignPageNeverBecomesAJobLink(final String page) {
+        forge.runs(SHA, List.of(run(2, "check.yml", "success", "push", page)))
+                .jobs(2, List.of(job(3L, "build", "success")));
+        assertThat(build(Build.Logs.NONE).jobs().getFirst().url()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "",
+                " ",
+                "pu\u0000sh",
+                "push‮",
+                "a-trigger-name-far-longer-than-any-forge-would-give-for-an-event-of-its-own"
+            })
+    void onlyOnePrintableShortTextNamesATrigger(final String event) {
+        forge.runs(SHA, List.of(run(2, "check.yml", "waiting", event, null)));
+        assertThat(build(Build.Logs.NONE).runs().getFirst().event()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void aJobWithoutAValidIdHasNoLogAsked(final long id) {
+        runs("failure");
+        forge.jobs(1, List.of(job(id, "test", "failure")));
+        assertThat(build(Build.Logs.FAILURE).jobs().getFirst().log()).isNull();
+        assertThat(forge.asked()).noneMatch(asked -> asked.startsWith("jobLogs"));
+    }
+
+    @Test
+    void aRunWithoutAStatusIsNoAnswer() {
+        forge.runs(
+                SHA, List.of(FakeForgejo.make(ActionRun.class, "id", 1L, "workflowId", "x.yml")));
         assertThatThrownBy(() -> build(Build.Logs.NONE))
-                .as("the run list did not end in time")
                 .isInstanceOfSatisfying(
                         BuildRefused.class,
-                        e ->
-                                assertThat(e)
-                                        .as("no answer, as the call's time ran out")
-                                        .returns(
-                                                BuildRefused.Reason.UNREACHABLE,
-                                                BuildRefused::reason)
-                                        .hasMessageContaining("the call's time ran out"));
-        assertThat(requests).as("five requests in five minutes").hasSize(5);
+                        e -> assertThat(e.reason()).isEqualTo(BuildRefused.Reason.UNREACHABLE));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "CREDENTIAL_REFUSED,CREDENTIAL_REFUSED",
+        "NOT_FOUND,NO_SUCH_REPOSITORY",
+        "UNAVAILABLE,UNREACHABLE",
+        "MALFORMED,UNREACHABLE",
+        "REFUSED,UNREACHABLE",
+        "WRITE_OUTCOME_UNKNOWN,UNREACHABLE"
+    })
+    void eachFailureKindKeepsItsMeaningAndNoWordOfTheForgesTakesTheToken(
+            final FailureKind kind, final BuildRefused.Reason reason) {
+        // Wrong refusal types make Porelo retry or replace credentials incorrectly.
+        forge.runs(SHA, new FakeForgejo.Failure(kind));
+        assertThatThrownBy(() -> build(Build.Logs.NONE))
+                .as("a failure of kind %s", kind)
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        e -> {
+                            assertThat(e.reason()).as("the refusal type").isEqualTo(reason);
+                            assertThat(e.getMessage().contains(TOKEN))
+                                    .as("the fake's message carried the token; the answer does not")
+                                    .isFalse();
+                        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = FailureKind.class,
+            names = {"CREDENTIAL_REFUSED", "UNAVAILABLE"})
+    void aFailedLogFailsTheBuildLikeAnyCall(final FailureKind kind) {
+        runs("failure");
+        forge.jobs(1, List.of(job(1L, "test", "failure"))).log(1, new FakeForgejo.Failure(kind));
+        assertThatThrownBy(() -> build(Build.Logs.FAILURE)).isInstanceOf(BuildRefused.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"30000,30", "1500,2", "0,0"})
+    void aRateLimitWaitsWhatTheClientSaysRoundedUp(final long millis, final long seconds) {
+        // A rate limit must delay the next poll rather than revoke the credential.
+        forge.runs(
+                SHA, new FakeForgejo.Failure(FailureKind.RATE_LIMITED, Duration.ofMillis(millis)));
+        assertThatThrownBy(() -> build(Build.Logs.NONE))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        e -> {
+                            assertThat(e.reason()).isEqualTo(BuildRefused.Reason.RATE_LIMITED);
+                            assertThat(e.retryAfterSeconds()).isEqualTo(seconds);
+                        });
+    }
+
+    @Test
+    void aRateLimitNamingNoWaitWaitsTheClientsMinute() {
+        forge.runs(SHA, new FakeForgejo.Failure(FailureKind.RATE_LIMITED));
+        assertThatThrownBy(() -> build(Build.Logs.NONE))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(60));
+    }
+
+    @Test
+    void everyCallOfOneReadingEndsByOneDeadlineTheLimitsScale() {
+        // One budget for the whole call: runs, jobs and logs together.
+        reader =
+                reader(LimitFactors.DEFAULT)
+                        .withLimits(
+                                new LimitFactors(
+                                        new BigDecimal("2"),
+                                        BigDecimal.ONE,
+                                        BigDecimal.ONE,
+                                        BigDecimal.ONE));
+        runs("failure");
+        forge.jobs(1, List.of(job(1L, "test", "failure"))).log(1, "end\n");
+        build(Build.Logs.FAILURE);
+        assertThat(forge.calls())
+                .hasSize(3)
+                .allSatisfy(
+                        call -> {
+                            assertThat(call.deadline())
+                                    .as("the call's length, scaled by the services factor")
+                                    .isEqualTo(NOW.plus(ForgejoReader.CALL.multipliedBy(2)));
+                            assertThat(call.token()).as("the lent token").isEqualTo(TOKEN);
+                            assertThat(call.owner() + "/" + call.repo()).isEqualTo("core/probe");
+                        });
+        assertThat(forge.addresses()).as("only the target's API").containsOnly(API);
     }
 }

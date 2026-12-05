@@ -92,4 +92,4 @@ write a review comment.
   follows a redirect.
 
 [How the adapters answer](adapters.md) describes each forge in detail, and the
-[contract documentation](contract.md) the recordings and tests every adapter is held to.
+[contract documentation](contract.md) the cases every adapter is held to.

@@ -4,7 +4,7 @@ strict: true
 nav:
     - Overview: index.md
     - How the adapters answer: adapters.md
-    - Contract recordings: contract.md
+    - Contract cases: contract.md
     - Decisions: decisions.md
 validation:
     links:

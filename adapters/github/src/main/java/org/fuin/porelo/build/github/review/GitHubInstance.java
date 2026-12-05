@@ -6,8 +6,8 @@ import java.util.Locale;
 
 /**
  * A GitHub instance as Porelo names it in each review call: its web address, such as {@code
- * https://github.com/}, from which its REST base is derived. An address that is none is refused
- * before any request, so a token never reaches a host other than its instance's.
+ * https://github.com/}, which the forge client is made for. An address that is none is refused
+ * before any client is made, so a token never reaches a host other than its instance's.
  */
 final class GitHubInstance {
 
@@ -15,19 +15,6 @@ final class GitHubInstance {
     private static final String GITHUB_COM = "https://github.com/";
 
     private GitHubInstance() {}
-
-    /**
-     * The REST base of an instance: {@code https://api.github.com} for github.com, {@code
-     * https://<host>[:port]/api/v3} for an Enterprise Server.
-     *
-     * @param instance The instance's web address.
-     * @return Its REST base.
-     * @throws GitHubReview.InvalidArgument When the address is no instance's web address.
-     */
-    static String restBase(String instance) {
-        final String root = webRoot(instance);
-        return isGitHubCom(root) ? "https://api.github.com" : root + "api/v3";
-    }
 
     /**
      * Whether a web root is github.com's.

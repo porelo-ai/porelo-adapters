@@ -5,8 +5,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntFunction;
-import org.fuin.porelo.forge.github.GitHubClient;
+import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.PullRequestReviewComment;
 import org.jspecify.annotations.Nullable;
@@ -23,9 +24,9 @@ public final class ConversationSource {
     /** Pages read of one list at most; a list longer than this is read partial. */
     static final int PAGE_LIMIT = 30;
 
-    private final GitHubClient client;
+    private final GitHub client;
 
-    private final GitHubGraphQl graphQl;
+    private final GitHubThreads graphQl;
 
     /**
      * Constructor.
@@ -33,7 +34,7 @@ public final class ConversationSource {
      * @param client The REST client.
      * @param graphQl The GraphQL client.
      */
-    public ConversationSource(GitHubClient client, GitHubGraphQl graphQl) {
+    public ConversationSource(GitHub client, GitHubThreads graphQl) {
         this.client = client;
         this.graphQl = graphQl;
     }

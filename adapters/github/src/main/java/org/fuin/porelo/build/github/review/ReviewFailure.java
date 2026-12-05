@@ -1,11 +1,13 @@
 package org.fuin.porelo.build.github.review;
 
-import org.fuin.porelo.forge.github.Delivery;
+import java.time.Duration;
 import org.fuin.porelo.forge.github.GitHubException;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A review call that failed, named by the error the review contract answers it with. Its message
- * carries what GitHub said, never a token or a body.
+ * names what failed in the adapter's own words, never what the client said, which could carry a
+ * token or a body.
  */
 public final class ReviewFailure extends RuntimeException {
 
@@ -48,15 +50,17 @@ public final class ReviewFailure extends RuntimeException {
 
     private final String field;
 
+    private final long retryAfter;
+
     /**
      * Constructor.
      *
      * @param kind The error.
      * @param message What failed, in words.
-     * @param cause What failed below, or {@code null}.
+     * @param cause What failed below, or {@code null}; never a client's failure, whose words could
+     *     carry what was sent.
      */
-    public ReviewFailure(
-            Kind kind, String message, @org.jspecify.annotations.Nullable Throwable cause) {
+    public ReviewFailure(Kind kind, String message, @Nullable Throwable cause) {
         this(kind, message, cause, "");
     }
 
@@ -65,17 +69,20 @@ public final class ReviewFailure extends RuntimeException {
      *
      * @param kind The error.
      * @param message What failed, in words.
-     * @param cause What failed below, or {@code null}.
+     * @param cause What failed below, or {@code null}; never a client's failure, whose words could
+     *     carry what was sent.
      * @param field For {@link Kind#NOT_IN_PROFILE}, the first point of the document refused.
      */
-    public ReviewFailure(
-            Kind kind,
-            String message,
-            @org.jspecify.annotations.Nullable Throwable cause,
-            String field) {
+    public ReviewFailure(Kind kind, String message, @Nullable Throwable cause, String field) {
+        this(kind, message, cause, field, 0);
+    }
+
+    private ReviewFailure(
+            Kind kind, String message, @Nullable Throwable cause, String field, long retryAfter) {
         super(message, cause);
         this.kind = kind;
         this.field = field;
+        this.retryAfter = retryAfter;
     }
 
     /**
@@ -97,102 +104,95 @@ public final class ReviewFailure extends RuntimeException {
     }
 
     /**
-     * Names a failed GitHub call by the contract's error, or gives it back when none fits.
+     * Returns how long GitHub asked to wait, for {@link Kind#RATE_LIMITED}.
+     *
+     * @return Whole seconds, rounded up; 0 when GitHub said nothing.
+     */
+    public long retryAfter() {
+        return retryAfter;
+    }
+
+    /**
+     * Names a failed GitHub call by the contract's error, judged by the kind of failure the client
+     * names alone, or gives back {@code null} when none fits: a request GitHub refused for another
+     * reason, or answered with nothing readable.
      *
      * @param failure What the client threw.
      * @param write Whether the call was a write, which is never repeated.
-     * @param missing The error a 404 means for this call.
-     * @return The failure to answer.
+     * @param missing The error that GitHub not finding what was asked means for this call.
+     * @return The failure to answer, or {@code null}.
      */
-    public static RuntimeException of(GitHubException failure, boolean write, Kind missing) {
-        final String said = "GitHub: " + failure.getMessage();
-        if (write && unknownWhetherTaken(failure)) {
-            return new ReviewFailure(Kind.WRITE_OUTCOME_UNKNOWN, said, failure);
-        }
-        if (failure.rateLimited()) {
-            return new ReviewFailure(Kind.RATE_LIMITED, said, failure);
-        }
-        if (failure.status() == 401 || (failure.status() == 403 && permissionMissing(failure))) {
-            return new ReviewFailure(Kind.CREDENTIAL_REFUSED, said, failure);
-        }
-        if (failure.status() == 404) {
-            return new ReviewFailure(missing, said, failure);
-        }
-        if (failure.status() == 0) {
-            return new ReviewFailure(Kind.UNREACHABLE, said, failure);
-        }
-        return failure;
+    public static @Nullable ReviewFailure of(GitHubException failure, boolean write, Kind missing) {
+        return switch (failure.kind()) {
+            case WRITE_OUTCOME_UNKNOWN ->
+                    write
+                            ? new ReviewFailure(
+                                    Kind.WRITE_OUTCOME_UNKNOWN,
+                                    "GitHub may have taken the write; its answer was lost",
+                                    null)
+                            : new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", null);
+            case RATE_LIMITED ->
+                    new ReviewFailure(
+                            Kind.RATE_LIMITED,
+                            "GitHub's rate limit is spent",
+                            null,
+                            "",
+                            seconds(failure.delay()));
+            case CREDENTIAL_REFUSED ->
+                    new ReviewFailure(
+                            Kind.CREDENTIAL_REFUSED, "GitHub refused the lent token", null);
+            case NOT_FOUND ->
+                    new ReviewFailure(missing, "GitHub names no such " + noun(missing), null);
+            case UNAVAILABLE -> new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", null);
+            // A write GitHub answered with nothing readable may have been taken.
+            case MALFORMED ->
+                    write
+                            ? new ReviewFailure(
+                                    Kind.WRITE_OUTCOME_UNKNOWN,
+                                    "GitHub answered the write with nothing readable",
+                                    null)
+                            : null;
+            case REFUSED -> null;
+        };
     }
 
     /**
-     * Names a failed GraphQL call by the contract's error, or gives it back when none fits. GitHub
-     * answers a query or mutation it refuses with a 2xx and an error of its own, so such an answer
-     * says a write was not taken; every other failure is judged as {@link #of} judges it.
+     * Names a failed GitHub call as {@link #of} does, and one no contract error fits as a failure
+     * of the call that names the kind of failure alone.
      *
      * @param failure What the client threw.
      * @param write Whether the call was a write, which is never repeated.
-     * @param missing The error for what GitHub does not know or the token may not see.
-     * @return The failure to answer.
+     * @param missing The error that GitHub not finding what was asked means for this call.
+     * @return The failure to throw.
      */
-    public static RuntimeException ofGraphQl(GitHubException failure, boolean write, Kind missing) {
-        if (!refusedInWords(failure)) {
-            return of(failure, write, missing);
+    public static RuntimeException named(GitHubException failure, boolean write, Kind missing) {
+        final ReviewFailure named = of(failure, write, missing);
+        if (named != null) {
+            return named;
         }
-        final String said = "GitHub: " + failure.getMessage();
-        if (failure.rateLimited()) {
-            return new ReviewFailure(Kind.RATE_LIMITED, said, failure);
-        }
-        if (permissionMissing(failure) || typed(failure, "FORBIDDEN")) {
-            return new ReviewFailure(Kind.CREDENTIAL_REFUSED, said, failure);
-        }
-        if (typed(failure, "NOT_FOUND")) {
-            return new ReviewFailure(missing, said, failure);
-        }
-        return failure;
-    }
-
-    /** Whether GitHub answered a GraphQL request with an error it named itself. */
-    private static boolean refusedInWords(GitHubException failure) {
-        return failure.delivery() == Delivery.ANSWERED
-                && failure.status() / 100 == 2
-                && failure.forgeMessage() != null;
-    }
-
-    /** Whether any GraphQL error of the answer is of that type, as the client words its details. */
-    private static boolean typed(GitHubException failure, String type) {
-        for (final String detail : failure.forgeDetails()) {
-            final int at = detail.lastIndexOf(" (type ");
-            if (at >= 0 && detail.endsWith(")")) {
-                final String where = detail.substring(at + " (type ".length(), detail.length() - 1);
-                if (where.equals(type) || where.startsWith(type + ", path ")) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return new IllegalStateException(unanswered(failure));
     }
 
     /**
-     * Whether a 403 says the token cannot reach the resource: it lacks a permission, or the
-     * organization wants it authorized for SAML. GitHub's {@code X-Accepted-GitHub-Permissions}
-     * names the endpoint's permissions on every answer, so only its words tell; a 403 for a locked
-     * conversation or a blocked account says neither.
+     * The words for a failure no contract error fits, which name its kind and nothing GitHub said.
+     *
+     * @param failure What the client threw.
+     * @return The words.
      */
-    private static boolean permissionMissing(GitHubException failure) {
-        final String message = failure.getMessage();
-        return message != null
-                && (message.startsWith("Resource not accessible by")
-                        || message.startsWith(
-                                "Resource protected by organization SAML enforcement"));
+    static String unanswered(GitHubException failure) {
+        return switch (failure.kind()) {
+            case MALFORMED -> "GitHub answered with something that is no answer";
+            case REFUSED -> "GitHub refused the request";
+            default -> "GitHub failed the request (" + failure.kind() + ")";
+        };
     }
 
-    /**
-     * Whether a write may have been taken: no answer came, GitHub took it and its answer could not
-     * be read, or a server error leaves open what happened before it.
-     */
-    private static boolean unknownWhetherTaken(GitHubException failure) {
-        return failure.delivery() == Delivery.SENT_UNANSWERED
-                || (failure.delivery() == Delivery.ANSWERED
-                        && (failure.status() / 100 == 2 || failure.status() >= 500));
+    private static String noun(Kind missing) {
+        return missing == Kind.NO_SUCH_THREAD ? "thread" : "pull request";
+    }
+
+    /** Whole seconds, rounded up; 0 when GitHub said nothing. */
+    private static long seconds(@Nullable Duration delay) {
+        return delay == null ? 0 : Math.max(0, (delay.toMillis() + 999) / 1000);
     }
 }

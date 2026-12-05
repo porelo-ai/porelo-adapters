@@ -5,13 +5,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
+import java.util.List;
+import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.forgejo.FakeForgejo;
 import org.fuin.porelo.build.review.ReviewRefusal;
-import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewComment;
+import org.fuin.porelo.forge.forgejo.model.PullReview;
+import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,6 +24,28 @@ class ForgejoReviewWriteTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final String COMMIT = "bb33e12342d6f5235c9c5acddfdb1fc6f86dedfd";
+
+    private static final String WEB = "https://forgejo.example.org/";
+
+    @Test
+    void aWriteAnsweredUnreadablyIsOfUnknownOutcomeAndAReadSoIsAFailure() {
+        // A review already written but answered unreadably must not be posted again.
+        final ForgejoException unreadable =
+                ForgejoException.of(FailureKind.MALFORMED, "unreadable", null);
+        assertThat(
+                        ForgejoReviewReader.refused(
+                                unreadable, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST))
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        refused ->
+                                assertThat(refused.reason())
+                                        .isEqualTo(
+                                                ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN));
+        assertThat(
+                        ForgejoReviewReader.refused(
+                                unreadable, false, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST))
+                .isInstanceOf(IllegalStateException.class);
+    }
 
     @Test
     void aNewSideCommentUsesOnePositionOnThePinnedCommit() {
@@ -75,8 +99,7 @@ class ForgejoReviewWriteTest {
         final ObjectNode result = comment();
         result.remove("locations");
         ((ObjectNode) result.path("properties")).put("porelo/replyTo", "101");
-        final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
-        final ForgejoClient client = client(http);
+        final FakeForgejo client = new FakeForgejo(WEB);
 
         assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(result, COMMIT)))
                 .as("Forgejo must not turn a reply into a new thread")
@@ -86,15 +109,14 @@ class ForgejoReviewWriteTest {
                                 assertThat(refusal.function())
                                         .as("a reply is the function comment, not served")
                                         .isEqualTo("comment"));
-        assertThat(http.requests).as("refusal precedes every request").isEmpty();
+        assertThat(client.calls()).as("refusal precedes every request").isEmpty();
     }
 
     @Test
     void aMultiLineRegionIsRefusedBeforeAnyClientCall() {
         final ObjectNode result = comment();
         ((ObjectNode) result.at("/locations/0/physicalLocation/region")).put("endLine", 12);
-        final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
-        final ForgejoClient client = client(http);
+        final FakeForgejo client = new FakeForgejo(WEB);
 
         assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(result, COMMIT)))
                 .as("a span must not silently become a single-line comment")
@@ -108,7 +130,7 @@ class ForgejoReviewWriteTest {
                                     .as("the region needs correction")
                                     .isEqualTo("region");
                         });
-        assertThat(http.requests).as("an unsupported span is never written").isEmpty();
+        assertThat(client.calls()).as("an unsupported span is never written").isEmpty();
     }
 
     @Test
@@ -120,8 +142,7 @@ class ForgejoReviewWriteTest {
         final ObjectNode replacement = change.putArray("replacements").addObject();
         replacement.putObject("deletedRegion").put("startLine", 10).put("endLine", 10);
         replacement.putObject("insertedContent").put("text", "replacement\n");
-        final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
-        final ForgejoClient client = client(http);
+        final FakeForgejo client = new FakeForgejo(WEB);
 
         assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(result, COMMIT)))
                 .as("a fix must not appear as inert text instead of a suggested change")
@@ -135,7 +156,7 @@ class ForgejoReviewWriteTest {
                                     .as("the fix cannot be carried")
                                     .isEqualTo("fixes");
                         });
-        assertThat(http.requests).as("a fix is never sent").isEmpty();
+        assertThat(client.calls()).as("a fix is never sent").isEmpty();
     }
 
     @Test
@@ -155,118 +176,110 @@ class ForgejoReviewWriteTest {
 
     @Test
     void oneCreateAndOneReadReturnTheCommentIdRatherThanTheReviewId() {
-        final ReplayedForgejo.RecordingHttpClient http =
-                new ReplayedForgejo.RecordingHttpClient(
-                        new ReplayedForgejo.Reply(200, "{\"id\":900}"),
-                        new ReplayedForgejo.Reply(200, "[{\"id\":101}]"));
+        final FakeForgejo client =
+                new FakeForgejo(WEB)
+                        .createdReview(review(900L))
+                        .reviewComments(900, List.of(comment(101L)));
 
-        final String thread = send(client(http), ForgejoReviewWrite.render(comment(), COMMIT));
+        final String thread = send(client, ForgejoReviewWrite.render(comment(), COMMIT));
 
         assertThat(thread)
                 .as("a later read names the thread by its root comment, not the review")
                 .isEqualTo("101");
-        assertThat(http.requests)
-                .as("one write followed by one read")
-                .extracting(HttpRequest::method)
-                .containsExactly("POST", "GET");
-        assertThat(http.requests)
-                .as("the read addresses the review just created")
-                .extracting(r -> r.uri().getPath())
-                .containsExactly(
-                        "/api/v1/repos/example-org/example-repo/pulls/17/reviews",
-                        "/api/v1/repos/example-org/example-repo/pulls/17/reviews/900/comments");
+        assertThat(client.asked())
+                .as("one write followed by one read of the review just created")
+                .containsExactly("createReview 17 on " + COMMIT, "reviewComments 17 review 900");
+        assertThat(client.calls())
+                .allSatisfy(
+                        call -> {
+                            assertThat(call.token()).isEqualTo("test-token");
+                            assertThat(call.owner() + "/" + call.repo())
+                                    .isEqualTo("example-org/example-repo");
+                        });
     }
 
     @Test
     void aFailedCommentReadReportsTheCompletedWriteAndPreservesTheCause() {
-        final ReplayedForgejo.RecordingHttpClient http =
-                new ReplayedForgejo.RecordingHttpClient(
-                        new ReplayedForgejo.Reply(200, "{\"id\":900}"),
-                        new ReplayedForgejo.Reply(500, "{\"message\":\"comments unavailable\"}"));
+        final FakeForgejo client =
+                new FakeForgejo(WEB)
+                        .createdReview(review(900L))
+                        .reviewComments(900, new FakeForgejo.Failure(FailureKind.UNAVAILABLE));
 
-        assertThatThrownBy(() -> send(client(http), ForgejoReviewWrite.render(comment(), COMMIT)))
+        assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(comment(), COMMIT)))
                 .as("the caller must know the write happened despite the failed read")
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("comment was written but its id could not be read")
-                .hasCauseInstanceOf(ForgejoException.class)
-                .satisfies(
-                        ex ->
-                                assertThat(ex.getCause())
-                                        .as("the forge's failure remains available")
-                                        .hasMessageContaining("comments unavailable"));
-        assertThat(http.requests)
+                .hasCauseInstanceOf(ForgejoException.class);
+        assertThat(client.asked())
                 .as("a failed id lookup never repeats the create")
-                .extracting(HttpRequest::method)
-                .containsExactly("POST", "GET");
+                .containsExactly("createReview 17 on " + COMMIT, "reviewComments 17 review 900");
     }
 
-    @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "[]",
-                "[{\"id\":101},{\"id\":102}]",
-                "[{}]",
-                "[{\"id\":0}]",
-                "[{\"id\":-1}]",
-                "null",
-                "[null]",
-                "{"
-            })
-    void anUnreadableCommentIdDoesNotRepeatTheCreate(String comments) {
-        final ReplayedForgejo.RecordingHttpClient http =
-                new ReplayedForgejo.RecordingHttpClient(
-                        new ReplayedForgejo.Reply(200, "{\"id\":900}"),
-                        new ReplayedForgejo.Reply(200, comments));
+    @Test
+    void anUnreadableCommentIdDoesNotRepeatTheCreate() {
+        for (final List<PullReviewComment> comments :
+                List.of(
+                        List.<PullReviewComment>of(),
+                        List.of(comment(101L), comment(102L)),
+                        List.of(comment(null)),
+                        List.of(comment(0L)),
+                        List.of(comment(-1L)))) {
+            final FakeForgejo client =
+                    new FakeForgejo(WEB).createdReview(review(900L)).reviewComments(900, comments);
 
-        assertThatThrownBy(() -> send(client(http), ForgejoReviewWrite.render(comment(), COMMIT)))
-                .as("a missing or ambiguous comment id cannot identify the written thread")
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("comment was written but its id could not be read");
-        assertThat(http.requests)
-                .as("even an ambiguous read performs no further write")
-                .extracting(HttpRequest::method)
-                .containsExactly("POST", "GET");
+            assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(comment(), COMMIT)))
+                    .as("a missing or ambiguous comment id cannot identify the written thread")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("comment was written but its id could not be read");
+            assertThat(client.asked())
+                    .as("even an ambiguous read performs no further write")
+                    .hasSize(2);
+        }
     }
 
     @Test
     void aCreateFailurePropagatesWithoutReadingOrRepeatingTheWrite() {
-        final ReplayedForgejo.RecordingHttpClient http =
-                new ReplayedForgejo.RecordingHttpClient(
-                        new ReplayedForgejo.Reply(500, "{\"message\":\"review unavailable\"}"));
+        final FakeForgejo client =
+                new FakeForgejo(WEB)
+                        .createdReview(new FakeForgejo.Failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
 
-        assertThatThrownBy(() -> send(client(http), ForgejoReviewWrite.render(comment(), COMMIT)))
-                .as("a failed create retains the client's delivery information")
-                .isInstanceOf(ForgejoException.class)
-                .hasMessageContaining("review unavailable");
-        assertThat(http.requests)
+        assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(comment(), COMMIT)))
+                .as("a failed create keeps the client's kind")
+                .isInstanceOfSatisfying(
+                        ForgejoException.class,
+                        ex -> assertThat(ex.kind()).isEqualTo(FailureKind.WRITE_OUTCOME_UNKNOWN));
+        assertThat(client.asked())
                 .as("no read or retry follows a failed create")
-                .extracting(HttpRequest::method)
-                .containsExactly("POST");
+                .containsExactly("createReview 17 on " + COMMIT);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{}", "{\"id\":0}", "{\"id\":-1}"})
-    void aCreatedReviewWithoutAnIdReportsTheWriteWithoutRepeatingIt(String review) {
-        final ReplayedForgejo.RecordingHttpClient http =
-                new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(200, review));
+    @ValueSource(longs = {0, -1})
+    void aCreatedReviewWithoutAnIdReportsTheWriteWithoutRepeatingIt(final long id) {
+        for (final PullReview review : List.of(review(null), review(id))) {
+            final FakeForgejo client = new FakeForgejo(WEB).createdReview(review);
 
-        assertThatThrownBy(() -> send(client(http), ForgejoReviewWrite.render(comment(), COMMIT)))
-                .as("a created review without an id cannot be addressed for the comment read")
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("comment was written but its id could not be read");
-        assertThat(http.requests)
-                .as("a missing review id never authorizes another write")
-                .extracting(HttpRequest::method)
-                .containsExactly("POST");
+            assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(comment(), COMMIT)))
+                    .as("a created review without an id cannot be addressed for the comment read")
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("comment was written but its id could not be read");
+            assertThat(client.asked())
+                    .as("a missing review id never authorizes another write")
+                    .hasSize(1);
+        }
     }
 
-    private static String send(ForgejoClient client, ForgejoReviewWrite.Call call) {
+    private static String send(FakeForgejo client, ForgejoReviewWrite.Call call) {
         return ForgejoReviewWrite.send(
                 client, "test-token", "example-org", "example-repo", 17, call);
     }
 
-    private static ForgejoClient client(HttpClient http) {
-        return new ForgejoClient(URI.create("https://forgejo.example.org/api/v1/"), http);
+    private static PullReview review(Long id) {
+        return FakeForgejo.make(PullReview.class, "id", id);
+    }
+
+    private static PullReviewComment comment(Long id) {
+        return FakeForgejo.make(PullReviewComment.class, "id", id);
     }
 
     private static ObjectNode comment() {

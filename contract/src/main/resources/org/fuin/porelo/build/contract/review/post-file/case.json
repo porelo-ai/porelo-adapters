@@ -60,7 +60,5 @@
     "fields": {
       "field": "/runs/0/results/0/locations/0/physicalLocation"
     }
-  },
-  "exchanges": [],
-  "source": "Hand-shaped file comment with an artifact URI and no line region; profile 2 cannot carry it."
+  }
 }

@@ -7,9 +7,5 @@
       "id": "3",
       "login": "fixture-reviewer"
     }
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Recorded on github.com with a user token from a device-flow sign-in with Porelo's App: GET /user names the account the token stands for, its id and login."
+  }
 }

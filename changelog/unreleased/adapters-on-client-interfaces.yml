@@ -1,0 +1,2 @@
+title: The adapters call only the interfaces of porelo-forge-clients, and the contract suite answers its cases from fakes of them, with no recording of a forge.
+type: changed

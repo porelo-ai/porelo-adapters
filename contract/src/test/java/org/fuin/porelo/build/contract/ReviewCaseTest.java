@@ -2,17 +2,13 @@ package org.fuin.porelo.build.contract;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 class ReviewCaseTest {
 
-    @TempDir Path scratch;
-
     @Test
-    void everyPublishedReviewGuardIsRegisteredAndItsRecordingsCanBeInstalled() throws Exception {
+    void everyPublishedReviewGuardIsRegistered() throws Exception {
         final List<ReviewCase> cases = ReviewCase.all();
         assertThat(cases)
                 .as("publishing a case must also register the guard for consuming adapters")
@@ -40,7 +36,6 @@ class ReviewCaseTest {
                         "resolve-lost-answer",
                         "token-refused",
                         "token-error",
-                        "token-redirect",
                         "pull-request-opened",
                         "pull-request-open",
                         "pull-request-refused",
@@ -57,13 +52,8 @@ class ReviewCaseTest {
                         "sign-in-refused-forgejo",
                         "account-forgejo",
                         "account-refused-forgejo");
-        for (final ReviewCase test : cases) {
-            final Path directory = scratch.resolve(test.name());
-            test.install(directory);
-            assertThat(RecordedForge.read(directory))
-                    .as("%s installs every recorded exchange", test.name())
-                    .extracting(RecordedForge.Exchange::file)
-                    .containsExactlyElementsOf(test.exchanges());
-        }
+        assertThat(cases)
+                .as("a case holds no forge exchange: a faked client answers it")
+                .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));
     }
 }

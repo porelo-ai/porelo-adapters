@@ -7,26 +7,21 @@ import java.util.Locale;
 
 /**
  * A Forgejo instance as Porelo names it in each review call: its web root, {@code
- * https://<host>[:port][/<prefix>]/}, or the same over http on the loopback interface, from which
- * its REST base is derived. An address that is none is refused before any request, so a token never
- * reaches a host other than its instance's.
+ * https://<host>[:port][/<prefix>]/}, or the same over http on the loopback interface. An address
+ * that is none is refused before any client is made, so a token never reaches a host other than its
+ * instance's, nor one in the clear.
  */
 final class ForgejoInstance {
 
     private ForgejoInstance() {}
 
     /**
-     * The REST base of an instance, its web root followed by {@code api/v1/}.
+     * The instance's web root, built from its parsed parts, never from the text given.
      *
-     * @param instance The instance's web root.
-     * @return Its REST base.
+     * @param instance The address Porelo names.
+     * @return The web root.
      * @throws ForgejoReviewReader.InvalidArgument When the address is no instance's web root.
      */
-    static String restBase(String instance) {
-        return webRoot(instance) + "api/v1/";
-    }
-
-    /** The instance's web root, built from its parsed parts, never from the text given. */
     static String webRoot(String instance) {
         final URI given;
         try {

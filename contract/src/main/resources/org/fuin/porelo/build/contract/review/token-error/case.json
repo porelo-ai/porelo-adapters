@@ -9,9 +9,5 @@
     "fields": {
       "message": "{{message}}"
     }
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Hand-shaped forge error echoes the per-call token; raw error fields and process output must not contain it."
+  }
 }

@@ -196,13 +196,5 @@
         ]
       }
     }
-  },
-  "exchanges": [
-    "01.json",
-    "02.json",
-    "03.json",
-    "04.json",
-    "05.json"
-  ],
-  "source": "Recorded general review text plus a hand-shaped file thread; neither is a profile result."
+  }
 }

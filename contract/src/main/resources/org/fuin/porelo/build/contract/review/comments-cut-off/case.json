@@ -196,14 +196,5 @@
         ]
       }
     }
-  },
-  "exchanges": [
-    "01.json",
-    "02.json",
-    "03.json",
-    "04.json",
-    "05.json",
-    "06.json"
-  ],
-  "source": "Hand-shaped disappearance while continuing a thread; the last returned page must stay partial."
+  }
 }

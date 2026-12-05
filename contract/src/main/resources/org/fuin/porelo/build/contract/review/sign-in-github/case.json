@@ -13,7 +13,5 @@
       "clientId": "fixture-client-id",
       "scopes": ""
     }
-  },
-  "exchanges": [],
-  "source": "GitHub's device grant at the instance's own web host; no request reaches the forge."
+  }
 }

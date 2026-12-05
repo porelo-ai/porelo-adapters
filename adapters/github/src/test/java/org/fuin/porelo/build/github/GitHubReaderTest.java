@@ -3,484 +3,554 @@ package org.fuin.porelo.build.github;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.IOException;
-import java.net.URI;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.Target;
-import org.fuin.porelo.build.http.Http;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.model.Job;
+import org.fuin.porelo.forge.github.model.WorkflowRun;
+import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
 
+/** The build side of GitHub's adapter, on a fake of the forge client. */
 class GitHubReaderTest {
+
+    private static final String TOKEN = "ghp_lentForThisCallOnly0123456789";
+
+    private static final String API = "https://api.github.com/";
+
+    private static final String WEB = "https://github.com/";
+
+    private static final Target TARGET =
+            new Target("https://github.com/example-org/example-repo.git", API, TOKEN);
 
     private static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
-    private static final String API = "https://forge.example";
+    private static final Instant NOW = Instant.parse("2026-11-20T10:00:00Z");
 
-    private static final Target TARGET =
-            new Target("git@github.com:porelo-ai/porelo.git", API, "secret-token");
+    private final FakeClients clients = new FakeClients(WEB, API);
 
-    private static final Instant NOW = Instant.parse("2026-10-06T12:00:00Z");
+    private final FakeGitHub github = clients.rest;
 
-    /**
-     * What the fake GitHub answers, by the address asked; and what was asked, with which headers.
-     */
-    private final Map<String, Http.Response> answers = new LinkedHashMap<>();
-
-    private final List<Map.Entry<URI, Map<String, String>>> asked = new ArrayList<>();
+    {
+        github.guard.token = TOKEN;
+        github.guard.repository = "example-org/example-repo";
+    }
 
     private GitHubReader reader() {
-        return new GitHubReader(
-                given ->
-                        (uri, headers, tail) -> {
-                            asked.add(Map.entry(uri, headers));
-                            final Http.Response answer = answers.get(uri.toString());
-                            if (answer == null) {
-                                throw new IOException("nothing at " + uri);
-                            }
-                            return answer;
-                        },
-                Clock.fixed(NOW, ZoneOffset.UTC),
-                org.fuin.porelo.wire.LimitFactors.DEFAULT);
+        return reader(LimitFactors.DEFAULT);
     }
 
-    private void answer(final String path, final int status, final String body) {
-        answers.put(
-                path.startsWith("http") ? path : API + path,
-                new Http.Response(status, Map.of(), body.getBytes(StandardCharsets.UTF_8)));
+    private GitHubReader reader(final LimitFactors limits) {
+        return new GitHubReader(any -> clients, Clock.fixed(NOW, ZoneOffset.UTC), limits);
     }
 
     @Test
-    void openingAPullRequestGoesThroughTheReviewReader() throws IOException {
-        final org.fuin.porelo.forge.github.replay.ReplayHttpClient http =
-                new org.fuin.porelo.forge.github.replay.ReplayHttpClient();
-        http.recording("repository");
-        http.recording("pullsOfHead");
-        final GitHubReader opening =
-                new GitHubReader(
-                        given -> (uri, headers, tail) -> null,
-                        Clock.systemUTC(),
-                        org.fuin.porelo.wire.LimitFactors.DEFAULT,
-                        given ->
-                                new org.fuin.porelo.build.github.review.GitHubReviewReader(
-                                        () -> http));
+    void aBranchsHeadIsTheCommitItsRefNames() {
+        github.refs.put("example-org/example-repo/heads/porelo/t", COMMIT);
 
-        assertThat(
-                        opening.open(
-                                new org.fuin.porelo.build.api.ForgeAccess(
-                                        "https://host-1.example.org/", "secret-token"),
-                                "git@host-1.example.org:fixture-org/fixture-repo.git",
-                                "porelo/t",
-                                null))
-                .as("the open one is answered, and the GitHub adapter serves open")
-                .isEqualTo(
-                        new org.fuin.porelo.build.api.PullRequest(
-                                "https://host-1.example.org/fixture-org/fixture-repo/pull/235",
-                                false));
+        assertThat(reader().head(TARGET, "porelo/t")).isEqualTo(COMMIT);
+        assertThat(github.calls("ref"))
+                .singleElement()
+                .satisfies(call -> assertThat(call.arguments()).containsExactly("heads/porelo/t"));
     }
 
     @Test
-    void aPrimaryRateLimitUsesItsResetAndAForbiddenCredentialKeepsGitHubsWords() {
-        answers.put(
-                API
-                        + "/repos/porelo-ai/porelo/actions/runs?head_sha="
-                        + COMMIT
-                        + "&per_page=100&page=1",
-                new Http.Response(
-                        403,
-                        Map.of(
-                                "x-ratelimit-remaining",
-                                List.of("0"),
-                                "x-ratelimit-reset",
-                                List.of(String.valueOf(NOW.getEpochSecond() + 90))),
-                        new byte[0]));
+    void aBranchTheRepositoryLacksIsAbsentAndAMissingRepositoryIsRefused() {
+        github.repositories.put("example-org/example-repo", "main");
+
+        assertThat(reader().head(TARGET, "gone")).as("absent, not refused").isEmpty();
+
+        github.repositories.clear();
+        assertThatThrownBy(() -> reader().head(TARGET, "gone"))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        refused ->
+                                assertThat(refused.reason())
+                                        .isEqualTo(BuildRefused.Reason.NO_SUCH_REPOSITORY));
+    }
+
+    @Test
+    void aRefusedCredentialIsRefusedAsSuch() {
+        github.failing.put("ref", failure(FailureKind.CREDENTIAL_REFUSED, null));
+
+        assertThatThrownBy(() -> reader().head(TARGET, "main"))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        refused ->
+                                assertThat(refused.reason())
+                                        .isEqualTo(BuildRefused.Reason.CREDENTIAL_REFUSED));
+    }
+
+    @Test
+    void aRateLimitSaysWhenToAskAgainAndAMinuteWhenGitHubSaysNothing() {
+        github.failing.put(
+                "runsUpTo", failure(FailureKind.RATE_LIMITED, Duration.ofMillis(29_001)));
         assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
-                .as("the primary limit keeps GitHub's reset time")
                 .isInstanceOfSatisfying(
                         BuildRefused.class,
                         refused -> {
                             assertThat(refused.reason())
-                                    .as("the limit is waited out")
                                     .isEqualTo(BuildRefused.Reason.RATE_LIMITED);
-                            assertThat(refused.retryAfterSeconds())
-                                    .as("until the reset GitHub named")
-                                    .isEqualTo(90);
-                            assertThat(refused.detail()).as("says when").contains("resets at");
+                            assertThat(refused.retryAfterSeconds()).as("rounded up").isEqualTo(30);
                         });
 
-        // A guessed scope can send a valid credential for replacement; preserve GitHub's words.
-        answer(
-                "/repos/porelo-ai/porelo/git/ref/heads/fix-login",
-                403,
-                "{\"message\":\"Resource not accessible by personal access token\"}");
-        assertThatThrownBy(() -> reader().head(TARGET, "fix-login"))
-                .as("GitHub's own words and what was asked")
+        github.failing.put("runsUpTo", failure(FailureKind.RATE_LIMITED, null));
+        assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
                 .isInstanceOfSatisfying(
                         BuildRefused.class,
-                        refused -> {
-                            assertThat(refused.reason())
-                                    .as("a 403 that is no rate limit")
-                                    .isEqualTo(BuildRefused.Reason.CREDENTIAL_REFUSED);
-                            assertThat(refused.detail())
-                                    .as("GitHub's words, what was asked, what a reader needs")
-                                    .contains("Resource not accessible by personal access token")
-                                    .contains("/git/ref/heads/fix-login")
-                                    .contains("Actions: Read and Contents: Read")
-                                    .doesNotContain("lacks the scope");
-                        });
+                        refused -> assertThat(refused.retryAfterSeconds()).isEqualTo(60));
     }
 
     @Test
-    void anythingButAFullShaIsNoQuestionToGitHub() {
-        assertThat(reader().build(TARGET, "main", Build.Logs.FAILURE).verdict())
-                .as("a branch name is not a commit")
-                .isEqualTo(Build.UNKNOWN);
-        assertThat(asked).as("nothing was asked of GitHub").isEmpty();
-    }
-
-    @Test
-    void readsTheRepositoryFromEveryWayAProjectFileWritesAnUpstream() {
-        for (final String upstream :
-                List.of(
-                        "git@github.com:porelo-ai/porelo.git",
-                        "git@github.com:porelo-ai/porelo",
-                        "https://github.com/porelo-ai/porelo.git",
-                        "https://github.com/porelo-ai/porelo/",
-                        "ssh://git@github.com/porelo-ai/porelo.git",
-                        "ssh://git@github.com:22/porelo-ai/porelo.git")) {
-            assertThat(GitHubReader.repository(new Target(upstream, "", "t")))
-                    .as(upstream)
-                    .isEqualTo(new GitHubReader.Repository("porelo-ai", "porelo"));
+    void aForgeNotAnsweringOrAnsweringNothingReadableIsUnreachable() {
+        for (final FailureKind kind :
+                List.of(FailureKind.UNAVAILABLE, FailureKind.MALFORMED, FailureKind.REFUSED)) {
+            github.failing.put("runsUpTo", failure(kind, null));
+            assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
+                    .as(kind.name())
+                    .isInstanceOfSatisfying(
+                            BuildRefused.class,
+                            refused ->
+                                    assertThat(refused.reason())
+                                            .isEqualTo(BuildRefused.Reason.UNREACHABLE));
         }
-        assertThatThrownBy(() -> GitHubReader.repository(new Target("github.com", "", "t")))
-                .as("a host alone names no repository")
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void anUpstreamWhoseOwnerOrNameIsADotSegmentIsNoRepositoryAndNothingIsAsked() {
-        // "/repos/../user" is another API path than a repository's, asked with the token.
+    void theTokenIsInNoAnswerEvenWhenTheClientsWordsCarryIt() {
+        for (final FailureKind kind : FailureKind.values()) {
+            github.failing.put(
+                    "runsUpTo", GitHubException.of(kind, "sent with " + TOKEN, Duration.ZERO));
+            assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
+                    .as(kind.name())
+                    .satisfies(
+                            thrown -> {
+                                assertThat(String.valueOf(thrown.getMessage()))
+                                        .doesNotContain(TOKEN);
+                                assertThat(thrown.getCause())
+                                        .as("no client failure chained")
+                                        .isNull();
+                            });
+        }
+    }
+
+    @Test
+    void everyCallCarriesTheLentTokenAndGoesToTheTargetsApiWithinOneDeadline() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "failure", null)));
+        github.logs.put(10L, "failed\n");
+        final LimitFactors doubled =
+                new LimitFactors(new BigDecimal(2), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE);
+
+        reader(doubled).build(TARGET, COMMIT, Build.Logs.FAILURE);
+
+        assertThat(github.calls).extracting(FakeGitHub.Call::token).containsOnly(TOKEN);
+        assertThat(clients.made).containsExactly("forApi " + API);
+        assertThat(github.deadlines)
+                .as("one deadline for the runs, jobs and logs together, scaled by services")
+                .containsExactly(NOW.plus(doubled.services(GitHubReader.CALL)));
+    }
+
+    @Test
+    void aTargetNamingNoApiReadsGithubCom() {
+        github.runs.put(COMMIT, List.of());
+
+        reader().build(
+                        new Target("git@github.com:example-org/example-repo.git", "", TOKEN),
+                        COMMIT,
+                        Build.Logs.FAILURE);
+
+        assertThat(clients.made).containsExactly("forWeb " + WEB);
+    }
+
+    @Test
+    void anUpstreamNamingNoRepositoryOrADotSegmentIsRefusedBeforeAnyCall() {
         for (final String upstream :
-                List.of(
-                        "git@github.com:../user",
-                        "https://github.com/porelo-ai/..",
-                        "https://github.com/porelo-ai/...git",
-                        "git@github.com:./porelo")) {
-            assertThatThrownBy(() -> reader().head(new Target(upstream, API, "t"), "main"))
+                List.of("https://github.com/example-org", "https://github.com/example-org/..")) {
+            assertThatThrownBy(
+                            () ->
+                                    reader().build(
+                                                    new Target(upstream, API, TOKEN),
+                                                    COMMIT,
+                                                    Build.Logs.FAILURE))
                     .as(upstream)
                     .isInstanceOf(IllegalArgumentException.class);
         }
-        assertThat(asked).as("nothing was sent with the token").isEmpty();
+        assertThat(github.calls).isEmpty();
     }
 
     @Test
-    void everyPageOfACommitsRunsIsReadSoAFailedRunOnTheSecondIsTheVerdict() {
-        final String path = "/repos/porelo-ai/porelo/actions/runs?head_sha=" + COMMIT;
-        final StringBuilder first = new StringBuilder();
-        for (int id = 1; id <= 100; id++) {
-            first.append(id == 1 ? "" : ",")
-                    .append("{\"id\":")
-                    .append(id)
-                    .append(",\"name\":\"W")
-                    .append(id)
-                    .append("\",\"status\":\"completed\",\"conclusion\":\"success\"}");
-            answer(
-                    "/repos/porelo-ai/porelo/actions/runs/" + id + "/jobs?per_page=100&page=1",
-                    200,
-                    "{\"total_count\":0,\"jobs\":[]}");
-        }
-        answer(
-                path + "&per_page=100&page=1",
-                200,
-                "{\"total_count\":101,\"workflow_runs\":[" + first + "]}");
-        answer(
-                path + "&per_page=100&page=2",
-                200,
-                "{\"total_count\":101,\"workflow_runs\":[{\"id\":101,\"name\":\"Late\","
-                        + "\"status\":\"completed\",\"conclusion\":\"failure\"}]}");
-        answer(
-                "/repos/porelo-ai/porelo/actions/runs/101/jobs?per_page=100&page=1",
-                200,
-                "{\"total_count\":1,\"jobs\":[{\"id\":1010,\"name\":\"unit\","
-                        + "\"status\":\"completed\",\"conclusion\":\"failure\"}]}");
-        answer("/repos/porelo-ai/porelo/actions/jobs/1010/logs", 200, "it failed\n");
+    void aFailedJobsLogIsItsTailAndItsFailedTestsAreRead() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "failure", null)));
+        final String log =
+                "x".repeat(2 * Build.TAIL)
+                        + "\n[INFO] Results:\n[ERROR] Failures: \n"
+                        + "[ERROR]   GateTest.opens:12 expected\n"
+                        + "[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0\n";
+        github.logs.put(10L, log);
 
         final Build build = reader().build(TARGET, COMMIT, Build.Logs.FAILURE);
 
-        assertThat(build.verdict())
-                .as("the 101st run failed; a success read from the first page alone is wrong")
-                .isEqualTo(Build.FAILURE);
-        assertThat(build.jobs())
-                .extracting(Build.Job::name, Build.Job::logText)
-                .as("the failed job, with its log")
-                .contains(org.assertj.core.groups.Tuple.tuple("Late / unit", "it failed\n"));
+        final Build.Job job = build.jobs().get(0);
+        assertThat(job.log()).hasSize(Build.TAIL);
+        assertThat(new String(job.log(), StandardCharsets.UTF_8)).endsWith("Skipped: 0\n");
+        assertThat(job.failedTests()).containsExactly("GateTest.opens");
+        assertThat(github.calls("jobLogs"))
+                .singleElement()
+                .satisfies(call -> assertThat(call.arguments()).containsExactly(10L, Build.TAIL));
     }
 
     @Test
-    void eachRunIsNamedWithItsConclusionOrItsStateWhileItHasNone() {
-        // A run shown with another run's result tells Porelo a workflow passed that failed.
-        final String path = "/repos/porelo-ai/porelo/actions/runs?head_sha=" + COMMIT;
-        answer(
-                path + "&per_page=100&page=1",
-                200,
-                "{\"total_count\":2,\"workflow_runs\":["
-                        + "{\"id\":2,\"name\":\"Lint\",\"status\":\"in_progress\",\"conclusion\":null},"
-                        + "{\"id\":1,\"name\":\"Build\",\"status\":\"completed\","
-                        + "\"conclusion\":\"failure\"}]}");
-        for (final int id : List.of(1, 2)) {
-            answer(
-                    "/repos/porelo-ai/porelo/actions/runs/" + id + "/jobs?per_page=100&page=1",
-                    200,
-                    "{\"total_count\":0,\"jobs\":[]}");
+    void manyJobsKeepEveryFailedOneBeforeThoseThatPassed() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Matrix", "completed", "failure", "push")));
+        final List<Job> jobs = new ArrayList<>();
+        for (int leg = 1; leg <= Build.MOST_JOBS + 5; leg++) {
+            jobs.add(
+                    FakeGitHub.job(
+                            leg,
+                            1,
+                            "leg " + leg,
+                            "completed",
+                            leg == Build.MOST_JOBS + 5 ? "failure" : "success",
+                            null));
         }
+        github.jobs.put(1L, jobs);
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+
+        assertThat(build.jobs()).hasSize(Build.MOST_JOBS);
+        assertThat(build.jobs().get(Build.MOST_JOBS - 1).name())
+                .isEqualTo("Matrix / leg " + (Build.MOST_JOBS + 5));
+    }
+
+    @Test
+    void runsGitHubDoesNotListWhollyLeaveTheVerdictUnknown() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "success", "push")));
+        github.runsWhole = false;
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.FAILURE);
+
+        assertThat(build.verdict()).isEqualTo(Build.UNKNOWN);
+        assertThat(build.detail()).contains("than GitHub lists");
+        assertThat(github.calls("runsUpTo"))
+                .singleElement()
+                .satisfies(
+                        call ->
+                                assertThat(call.arguments())
+                                        .containsExactly(COMMIT, GitHubReader.MOST_LISTED));
+    }
+
+    @Test
+    void moreRunsThanABuildNamesAreCutAndTheirVerdictKept() {
+        final List<WorkflowRun> runs = new ArrayList<>();
+        for (int run = 1; run <= Build.MOST_RUNS + 3; run++) {
+            runs.add(FakeGitHub.run(run, "workflow " + run, "completed", "success", "push"));
+        }
+        runs.add(FakeGitHub.run(999, "late", "in_progress", null, "push"));
+        github.runs.put(COMMIT, runs);
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.FAILURE);
+
+        assertThat(build.verdict()).as("the run past the cut still runs").isEqualTo(Build.RUNNING);
+        assertThat(build.runs()).hasSize(Build.MOST_RUNS);
+    }
+
+    @Test
+    void logsOfManyJobsShareOneBudget() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Matrix", "completed", "success", "push")));
+        final List<Job> jobs = new ArrayList<>();
+        final int legs = Math.min(40, Build.MOST_JOBS);
+        for (int leg = 1; leg <= legs; leg++) {
+            jobs.add(FakeGitHub.job(leg, 1, "leg " + leg, "completed", "success", null));
+            github.logs.put((long) leg, "y".repeat(Build.TAIL + 10));
+        }
+        github.jobs.put(1L, jobs);
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.ALL);
+
+        assertThat(build.jobs().stream().mapToLong(job -> job.log().length).sum())
+                .isLessThanOrEqualTo(Build.MOST_LOG_BYTES);
+        assertThat(github.calls("jobLogs")).hasSize(legs);
+    }
+
+    @Test
+    void eachRunNamesWhatStartedIt() {
+        github.runs.put(
+                COMMIT,
+                List.of(
+                        FakeGitHub.run(1, "Nightly", "completed", "success", "schedule"),
+                        FakeGitHub.run(2, "Build", "completed", "success", "push")));
 
         final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
 
         assertThat(build.runs())
-                .as("every run in GitHub's order, each with its own result")
                 .containsExactly(
-                        new Build.Run("Lint", "in_progress", null, "2"),
-                        new Build.Run("Build", "failure", null, "1"));
-    }
-
-    // Harm: a call that outlasts Porelo's own bound loses GitHub's words to a bare timeout.
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"services=1.0, 5", "services=2.0, 10"})
-    void aCallIsGivenUpAtItsDeadlineTimesTheServicesFactor(final String line, final int most) {
-        thousandRuns();
-        final Instant[] now = {NOW};
-        final Clock stepping =
-                new Clock() {
-                    @Override
-                    public ZoneOffset getZone() {
-                        return ZoneOffset.UTC;
-                    }
-
-                    @Override
-                    public Clock withZone(final java.time.ZoneId zone) {
-                        return this;
-                    }
-
-                    @Override
-                    public Instant instant() {
-                        return now[0];
-                    }
-                };
-        final GitHubReader slow =
-                new GitHubReader(
-                                given ->
-                                        (uri, headers, tail) -> {
-                                            // Each answer takes a minute.
-                                            now[0] = now[0].plus(java.time.Duration.ofMinutes(1));
-                                            asked.add(Map.entry(uri, headers));
-                                            return answers.get(uri.toString());
-                                        },
-                                stepping,
-                                org.fuin.porelo.wire.LimitFactors.DEFAULT)
-                        .withLimits(org.fuin.porelo.wire.LimitFactors.parse(line));
-
-        assertThatThrownBy(() -> slow.build(TARGET, COMMIT, Build.Logs.FAILURE))
-                .as("the call did not end in time")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        e -> {
-                            assertThat(e.reason())
-                                    .as("no answer")
-                                    .isEqualTo(BuildRefused.Reason.UNREACHABLE);
-                            assertThat(e.getMessage())
-                                    .as("says the call's time ran out")
-                                    .contains("the call's time ran out");
-                        });
-        assertThat(asked)
-                .as("one request a minute for five minutes times the factor")
-                .hasSize(most);
-
-        asked.clear();
-        assertThat(slow.head(TARGET, "main")).as("the next call has its own time").isEmpty();
-    }
-
-    /** Ten full pages of a commit's runs, all it has, each run with an empty job list. */
-    private void thousandRuns() {
-        final String path = "/repos/porelo-ai/porelo/actions/runs?head_sha=" + COMMIT;
-        for (int page = 1; page <= 10; page++) {
-            final StringBuilder runs = new StringBuilder();
-            for (int each = 0; each < 100; each++) {
-                runs.append(each == 0 ? "" : ",")
-                        .append("{\"id\":")
-                        .append(page * 1000 + each)
-                        .append(",\"name\":\"W")
-                        .append(page * 1000 + each)
-                        .append("\",\"status\":\"completed\",\"conclusion\":\"success\"}");
-                answer(
-                        "/repos/porelo-ai/porelo/actions/runs/"
-                                + (page * 1000 + each)
-                                + "/jobs?per_page=100&page=1",
-                        200,
-                        "{\"total_count\":0,\"jobs\":[]}");
-            }
-            answer(
-                    path + "&per_page=100&page=" + page,
-                    200,
-                    "{\"total_count\":1000,\"workflow_runs\":[" + runs + "]}");
-        }
-        answer("/repos/porelo-ai/porelo/git/ref/heads/main", 200, "{\"object\":{\"sha\":\"\"}}");
+                        new Build.Run("Nightly", "success", "schedule", "1"),
+                        new Build.Run("Build", "success", "push", "2"));
     }
 
     @Test
-    void moreRunsThanGitHubListsAreNoVerdict() {
-        final String path = "/repos/porelo-ai/porelo/actions/runs?head_sha=" + COMMIT;
-        for (int page = 1; page <= 10; page++) {
-            final StringBuilder runs = new StringBuilder();
-            for (int each = 0; each < 100; each++) {
-                runs.append(each == 0 ? "" : ",")
-                        .append("{\"id\":")
-                        .append(page * 1000 + each)
-                        .append(",\"name\":\"W")
-                        .append(page * 1000 + each)
-                        .append("\",\"status\":\"completed\",\"conclusion\":\"success\"}");
-                answer(
-                        "/repos/porelo-ai/porelo/actions/runs/"
-                                + (page * 1000 + each)
-                                + "/jobs?per_page=100&page=1",
-                        200,
-                        "{\"total_count\":0,\"jobs\":[]}");
-            }
-            answer(
-                    path + "&per_page=100&page=" + page,
-                    200,
-                    "{\"total_count\":1001,\"workflow_runs\":[" + runs + "]}");
-        }
+    void aRunWaitingForApprovalIsNoVerdict() {
+        github.runs.put(
+                COMMIT,
+                List.of(
+                        FakeGitHub.run(
+                                1, "Build", "completed", "action_required", "pull_request")));
+
+        assertThat(reader().build(TARGET, COMMIT, Build.Logs.FAILURE).verdict())
+                .isEqualTo(Build.UNKNOWN);
+    }
+
+    @Test
+    void aJobNamingAnotherRunIsNotAttributedNorItsLogRead() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(
+                1L,
+                List.of(
+                        FakeGitHub.job(10, 1, "unit", "completed", "failure", null),
+                        FakeGitHub.job(20, 2, "stray", "completed", "failure", null)));
+        github.logs.put(10L, "failed\n");
 
         final Build build = reader().build(TARGET, COMMIT, Build.Logs.FAILURE);
 
-        assertThat(build.verdict())
-                .as("a run left unread can be the one that failed")
-                .isEqualTo(Build.UNKNOWN);
-        assertThat(build.detail())
-                .as("says why")
-                .contains("more runs of 0123456789ab at porelo-ai/porelo than GitHub lists");
-        assertThat(build.runs())
-                .as("no run is named beside a verdict GitHub's list could not give")
-                .isEmpty();
+        assertThat(build.jobs()).extracting(Build.Job::name).containsExactly("Build / unit");
+        assertThat(github.calls("jobLogs")).hasSize(1);
     }
 
     @Test
-    void aRedirectFromTheApiIsRefusedNeverReadAsNoBuildOrNoBranch() {
-        // GitHub answers 301 for a repository that was renamed or moved.
-        final String moved =
-                "{\"message\":\"Moved"
-                        + " Permanently\",\"url\":\"https://forge.example/repositories/1\"}";
-        answers.put(
-                API
-                        + "/repos/porelo-ai/porelo/actions/runs?head_sha="
-                        + COMMIT
-                        + "&per_page=100&page=1",
-                new Http.Response(
-                        301,
-                        Map.of("location", List.of(API + "/repositories/1/actions/runs")),
-                        moved.getBytes(StandardCharsets.UTF_8)));
-        answers.put(
-                API + "/repos/porelo-ai/porelo/git/ref/heads/fix-login",
-                new Http.Response(
-                        301,
-                        Map.of(
-                                "location",
-                                List.of(API + "/repositories/1/git/ref/heads/fix-login")),
-                        moved.getBytes(StandardCharsets.UTF_8)));
+    void aLogGitHubKeepsNoLongerLeavesTheJobWithoutOneButNoAnswerEndsTheCall() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "failure", null)));
 
+        assertThat(reader().build(TARGET, COMMIT, Build.Logs.FAILURE).jobs().get(0).log())
+                .as("GitHub found no log")
+                .isNull();
+
+        github.failing.put("jobLogs", failure(FailureKind.UNAVAILABLE, null));
         assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
-                .as("a moved repository's build")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        refused -> {
-                            assertThat(refused.reason())
-                                    .as("the project file names an old address")
-                                    .isEqualTo(BuildRefused.Reason.NO_SUCH_REPOSITORY);
-                            assertThat(refused.detail()).as("says so").contains("(301)");
-                        });
-        assertThatThrownBy(() -> reader().head(TARGET, "fix-login"))
-                .as("a moved repository's branch")
                 .isInstanceOfSatisfying(
                         BuildRefused.class,
                         refused ->
                                 assertThat(refused.reason())
-                                        .as("the project file names an old address")
-                                        .isEqualTo(BuildRefused.Reason.NO_SUCH_REPOSITORY));
-        assertThat(asked)
-                .as("the redirect is not followed with the token")
-                .extracting(each -> each.getKey().getPath())
-                .noneMatch(path -> path.startsWith("/repositories/"));
-    }
-
-    @Test
-    void anAnswerThatIsNotJsonIsAForgeThatDidNotAnswerNeverAFailedReader() {
-        answer(
-                "/repos/porelo-ai/porelo/actions/runs?head_sha=" + COMMIT + "&per_page=100&page=1",
-                200,
-                "<html><body>Bad gateway</body></html>");
-        assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
-                .as("a 200 that is a proxy's page")
-                .isInstanceOfSatisfying(
-                        BuildRefused.class,
-                        refused ->
-                                assertThat(refused.reason())
-                                        .as("the forge, not the installation")
                                         .isEqualTo(BuildRefused.Reason.UNREACHABLE));
+    }
 
-        answer("/repos/porelo-ai/porelo/git/ref/heads/fix-login", 403, "<html>Forbidden</html>");
-        assertThatThrownBy(() -> reader().head(TARGET, "fix-login"))
-                .as("a 403 that is a page")
+    @Test
+    void aRefusedCredentialOrRateLimitOnALogEndsTheCallLoudly() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "failure", null)));
+
+        // A failed job's log left out without a word hides why the build failed.
+        github.failing.put("jobLogs", failure(FailureKind.CREDENTIAL_REFUSED, null));
+        assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
+                .isInstanceOfSatisfying(
+                        BuildRefused.class,
+                        refused ->
+                                assertThat(refused.reason())
+                                        .isEqualTo(BuildRefused.Reason.CREDENTIAL_REFUSED));
+        github.failing.put("jobLogs", failure(FailureKind.RATE_LIMITED, Duration.ofSeconds(30)));
+        assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
                 .isInstanceOfSatisfying(
                         BuildRefused.class,
                         refused -> {
                             assertThat(refused.reason())
-                                    .as("still a refused credential")
-                                    .isEqualTo(BuildRefused.Reason.CREDENTIAL_REFUSED);
-                            assertThat(refused.detail())
-                                    .as("without words of GitHub's")
-                                    .contains("no reason given");
+                                    .isEqualTo(BuildRefused.Reason.RATE_LIMITED);
+                            assertThat(refused.retryAfterSeconds()).isEqualTo(30);
                         });
     }
 
     @Test
-    void asksGitHubsOwnApiWhenTheProjectNamesNone() {
-        answer(
-                "https://api.github.com/repos/porelo-ai/porelo/git/ref/heads/main",
-                200,
-                "{\"object\":{\"sha\":\"" + COMMIT + "\"}}");
+    void aJobsPageIsKeptOnlyOnTheUpstreamsHost() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "success", "push")));
+        github.jobs.put(
+                1L,
+                List.of(
+                        FakeGitHub.job(
+                                10,
+                                1,
+                                "on",
+                                "completed",
+                                "success",
+                                "https://github.com/example-org/example-repo/job/10"),
+                        FakeGitHub.job(
+                                11,
+                                1,
+                                "off",
+                                "completed",
+                                "success",
+                                "https://elsewhere.example/job/11")));
 
-        assertThat(reader().head(new Target(TARGET.upstream(), "", "t"), "main"))
-                .as("asked of api.github.com")
-                .isEqualTo(COMMIT);
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+
+        assertThat(build.jobs())
+                .extracting(Build.Job::url)
+                .containsExactly("https://github.com/example-org/example-repo/job/10", null);
     }
 
     @Test
-    void theFactorsPoreloHandsInMakeTheTransport() {
-        // Without them every deadline stays its default, and a slow forge is refused whatever is
-        // set.
-        final List<org.fuin.porelo.wire.LimitFactors> made = new ArrayList<>();
-        final org.fuin.porelo.wire.LimitFactors slow =
-                org.fuin.porelo.wire.LimitFactors.parse("services=3.0");
+    void aRunListedTwiceIsNamedAndAskedForItsJobsOnlyOnce() {
+        github.runs.put(
+                COMMIT,
+                List.of(
+                        FakeGitHub.run(1, "Build", "completed", "success", "push"),
+                        FakeGitHub.run(1, "Build", "completed", "success", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "success", null)));
 
-        new GitHubReader(
-                        given -> {
-                            made.add(given);
-                            return (uri, headers, tail) -> {
-                                throw new IOException("not asked");
-                            };
-                        },
-                        Clock.fixed(NOW, ZoneOffset.UTC),
-                        org.fuin.porelo.wire.LimitFactors.DEFAULT)
-                .withLimits(slow);
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
 
-        assertThat(made).as("the served reader's transport has the factors").last().isEqualTo(slow);
+        assertThat(build.runs()).as("the same run is named once").hasSize(1);
+        assertThat(build.jobs()).as("the same run's jobs are listed once").hasSize(1);
+        assertThat(github.calls("jobsUpTo")).as("one jobs read").hasSize(1);
+    }
+
+    @Test
+    void aRunWithoutAPositiveIdIsNamedWithoutOneAndNoJobsAreAskedForIt() {
+        for (final long id : List.of(0L, -1L)) {
+            github.runs.put(
+                    COMMIT, List.of(FakeGitHub.run(id, "Build", "completed", "success", "push")));
+            final int before = github.calls("jobsUpTo").size();
+
+            final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+
+            assertThat(build.runs().getFirst().id()).as("id %s names no run", id).isNull();
+            assertThat(github.calls("jobsUpTo")).hasSize(before);
+        }
+    }
+
+    @Test
+    void aLargeIdKeepsAllItsDigitsAndItsJobsItsRun() {
+        for (final long id : List.of(9007199254740993L, Long.MAX_VALUE)) {
+            github.runs.put(
+                    COMMIT, List.of(FakeGitHub.run(id, "Build", "completed", "success", "push")));
+            github.jobs.put(
+                    id, List.of(FakeGitHub.job(10, id, "unit", "completed", "success", null)));
+
+            final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+
+            assertThat(build.runs().getFirst().id()).isEqualTo(Long.toString(id));
+            assertThat(build.jobs().getFirst().run()).isEqualTo(Long.toString(id));
+        }
+    }
+
+    @Test
+    void onlyOnePrintableShortWordNamesATrigger() {
+        for (final String event :
+                List.of(
+                        "",
+                        "  ",
+                        "push\nschedule",
+                        "x".repeat(65),
+                        "push\u2028schedule",
+                        "push\u200bschedule")) {
+            github.runs.put(COMMIT, List.of(FakeGitHub.run(1, "Build", "queued", null, event)));
+            assertThat(reader().build(TARGET, COMMIT, Build.Logs.NONE).runs().getFirst().event())
+                    .as("invalid event %s is absent", event)
+                    .isNull();
+        }
+        github.runs.put(COMMIT, List.of(FakeGitHub.run(1, "Build", "queued", null, "PUSH")));
+        assertThat(reader().build(TARGET, COMMIT, Build.Logs.NONE).runs().getFirst().event())
+                .as("GitHub's trigger in lower case")
+                .isEqualTo("push");
+    }
+
+    @Test
+    void failedRunsPastTheNamedOnesHaveTheirJobsReadFirstWithinTheLimit() {
+        final List<WorkflowRun> runs = new ArrayList<>();
+        final int count = Build.MOST_RUNS + 10;
+        for (int id = 1; id <= count; id++) {
+            final String result = id == count ? "failure" : "success";
+            runs.add(FakeGitHub.run(id, "Build", "completed", result, "push"));
+            github.jobs.put(
+                    (long) id,
+                    List.of(FakeGitHub.job(id, id, "leg " + id, "completed", result, null)));
+        }
+        github.runs.put(COMMIT, runs);
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+
+        assertThat(github.calls("jobsUpTo"))
+                .as("only so many runs fan out to job lists")
+                .hasSize(Build.MOST_RUNS);
+        assertThat(github.calls("jobsUpTo").getFirst().arguments().getFirst())
+                .as("the failed run is asked first")
+                .isEqualTo((long) count);
+        assertThat(build.verdict()).isEqualTo(Build.FAILURE);
+        final Build.Job failed =
+                build.jobs().stream()
+                        .filter(job -> job.result().equals("failure"))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(failed.run()).as("its run is not among those named").isNull();
+        assertThat(build.runs()).hasSize(Build.MOST_RUNS);
+    }
+
+    @Test
+    void anUnfamiliarConclusionOrStatusIsUnknownAndHidesNoFailure() {
+        for (final String conclusion : List.of("stale", "action_required")) {
+            github.runs.put(
+                    COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", conclusion, "push")));
+            final Build build = reader().build(TARGET, COMMIT, Build.Logs.NONE);
+            assertThat(build.verdict()).isEqualTo(Build.UNKNOWN);
+            assertThat(build.detail()).contains(conclusion);
+        }
+        github.runs.put(COMMIT, List.of(FakeGitHub.run(1, "Build", "stale", null, "push")));
+        assertThat(reader().build(TARGET, COMMIT, Build.Logs.NONE).verdict())
+                .as("an unknown status is never running")
+                .isEqualTo(Build.UNKNOWN);
+        github.runs.put(
+                COMMIT,
+                List.of(
+                        FakeGitHub.run(1, "Build", "stale", null, "push"),
+                        FakeGitHub.run(2, "Build", "completed", "failure", "push")));
+        assertThat(reader().build(TARGET, COMMIT, Build.Logs.NONE).verdict())
+                .as("an unknown sibling cannot conceal a failed run")
+                .isEqualTo(Build.FAILURE);
+    }
+
+    @Test
+    void onlyTheKnownConclusionsReceiveTheirVerdicts() {
+        for (final String result :
+                List.of(
+                        "success",
+                        "skipped",
+                        "neutral",
+                        "cancelled",
+                        "failure",
+                        "timed_out",
+                        "startup_failure")) {
+            github.runs.put(
+                    COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", result, "push")));
+            final String expected =
+                    List.of("success", "skipped", "neutral").contains(result)
+                            ? Build.SUCCESS
+                            : result.equals("cancelled") ? Build.CANCELLED : Build.FAILURE;
+            assertThat(reader().build(TARGET, COMMIT, Build.Logs.NONE).verdict())
+                    .as(result)
+                    .isEqualTo(expected);
+        }
+    }
+
+    private static GitHubException failure(final FailureKind kind, final Duration delay) {
+        return GitHubException.of(kind, "the fake fails with " + kind, delay);
     }
 }

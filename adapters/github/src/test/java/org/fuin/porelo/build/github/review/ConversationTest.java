@@ -2,31 +2,16 @@ package org.fuin.porelo.build.github.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.function.Consumer;
+import org.fuin.porelo.build.github.Conversations;
 import org.fuin.porelo.build.review.ProfileResult;
-import org.fuin.porelo.forge.github.GitHubGraphQl;
-import org.fuin.porelo.forge.github.model.PullRequestReviewComment;
 import org.junit.jupiter.api.Test;
 
 class ConversationTest {
 
     static final String HOST = "github.com";
-
-    static final ObjectMapper JSON =
-            new ObjectMapper()
-                    .registerModule(new JavaTimeModule())
-                    .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     @Test
     void anOutdatedThreadAndAFileCommentAreLeftOutWithoutMakingTheReadPartial() {
@@ -35,13 +20,14 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() >= 201) {
-                                        c.put("subject_type", "file").putNull("line");
+                                    if (c.id >= 201) {
+                                        c.file = true;
+                                        c.line = null;
                                     }
                                 },
                                 t -> {
-                                    if (t.get("id").asText().equals("PRRT_1")) {
-                                        t.put("isOutdated", true);
+                                    if (t.id.equals("PRRT_1")) {
+                                        t.outdated = true;
                                     }
                                 }));
 
@@ -57,9 +43,8 @@ class ConversationTest {
                         answers(
                                 c -> {},
                                 t -> {
-                                    if ("PRRT_1".equals(t.get("id").asText())) {
-                                        ((ObjectNode) t.at("/comments/nodes/1"))
-                                                .put("state", "PENDING");
+                                    if ("PRRT_1".equals(t.id)) {
+                                        t.notes.get(1).pending = true;
                                     }
                                 }));
 
@@ -76,8 +61,8 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() == 201) {
-                                        c.put("body", "x".repeat(ProfileResult.TEXT_LIMIT + 1));
+                                    if (c.id == 201) {
+                                        c.body = "x".repeat(ProfileResult.TEXT_LIMIT + 1);
                                     }
                                 },
                                 t -> {}));
@@ -93,11 +78,8 @@ class ConversationTest {
                                 HOST,
                                 answers(
                                         c -> {
-                                            if (c.get("id").asLong() == 102) {
-                                                c.put(
-                                                        "created_at",
-                                                        "2026-10-30T11:14:02.789+02:00");
-                                                c.put("updated_at", "2026-11-02T08:00:00Z");
+                                            if (c.id == 102) {
+                                                c.createdAt = "2026-10-30T11:14:02.789+02:00";
                                             }
                                         },
                                         t -> {}))
@@ -115,8 +97,8 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() == 102) {
-                                        c.putNull("user");
+                                    if (c.id == 102) {
+                                        c.login = null;
                                     }
                                 },
                                 t -> {}));
@@ -132,8 +114,8 @@ class ConversationTest {
                         answers(
                                 c -> {},
                                 t -> {
-                                    if (t.get("id").asText().equals("PRRT_1")) {
-                                        ((ArrayNode) t.at("/comments/nodes")).remove(1);
+                                    if (t.id.equals("PRRT_1")) {
+                                        t.notes.remove(1);
                                     }
                                 }));
 
@@ -148,8 +130,9 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() <= 102) {
-                                        c.put("start_line", 1).put("line", 101);
+                                    if (c.id <= 102) {
+                                        c.startLine = 1;
+                                        c.line = 101;
                                     }
                                 },
                                 t -> {}));
@@ -164,8 +147,8 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() == 203) {
-                                        c.put("body", "a\u2028b");
+                                    if (c.id == 203) {
+                                        c.body = "a\u2028b";
                                     }
                                 },
                                 t -> {}));
@@ -180,8 +163,8 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() <= 102) {
-                                        c.putNull("line");
+                                    if (c.id <= 102) {
+                                        c.line = null;
                                     }
                                 },
                                 t -> {}));
@@ -197,8 +180,8 @@ class ConversationTest {
                         HOST,
                         answers(
                                 c -> {
-                                    if (c.get("id").asLong() <= 102) {
-                                        c.put("start_side", "LEFT");
+                                    if (c.id <= 102) {
+                                        c.startSide = "LEFT";
                                     }
                                 },
                                 t -> {}));
@@ -214,9 +197,8 @@ class ConversationTest {
                         answers(
                                 c -> {},
                                 t -> {
-                                    if (t.get("id").asText().equals("PRRT_1")) {
-                                        final ArrayNode nodes = (ArrayNode) t.at("/comments/nodes");
-                                        nodes.add(nodes.get(1).deepCopy());
+                                    if (t.id.equals("PRRT_1")) {
+                                        t.notes.add(t.notes.get(1));
                                     }
                                 }));
 
@@ -241,40 +223,17 @@ class ConversationTest {
                 .isNotEqualTo(guid);
     }
 
-    static Conversation.Native answers(Consumer<ObjectNode> comment, Consumer<ObjectNode> thread) {
-        return answers(comment, thread, all -> {});
-    }
-
     static Conversation.Native answers(
-            Consumer<ObjectNode> comment, Consumer<ObjectNode> thread, Consumer<ArrayNode> all) {
-        final ArrayNode comments = (ArrayNode) tree("conversation-comments.json");
-        comments.forEach(c -> comment.accept((ObjectNode) c));
-        final ArrayNode threads = (ArrayNode) tree("conversation-threads.json");
-        threads.forEach(t -> thread.accept((ObjectNode) t));
-        all.accept(threads);
-        try {
-            final List<PullRequestReviewComment> rest =
-                    JSON.readerFor(new TypeReference<List<PullRequestReviewComment>>() {})
-                            .readValue(comments);
-            final List<GitHubGraphQl.ReviewThread> graph =
-                    JSON.readerFor(new TypeReference<List<GitHubGraphQl.ReviewThread>>() {})
-                            .readValue(threads);
-            return new Conversation.Native(
-                    rest,
-                    graph.stream()
-                            .map(t -> new Conversation.Thread(t, t.comments().nodes()))
-                            .toList(),
-                    true);
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
-    }
-
-    static JsonNode tree(String name) {
-        try (InputStream in = ConversationTest.class.getResourceAsStream(name)) {
-            return JSON.readTree(in);
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+            final Consumer<Conversations.Note> comment,
+            final Consumer<Conversations.Strand> thread) {
+        final Conversations conversation = Conversations.sample();
+        conversation.notes.forEach(comment);
+        conversation.strands.forEach(thread);
+        return new Conversation.Native(
+                conversation.rest(),
+                conversation.threads().stream()
+                        .map(t -> new Conversation.Thread(t, t.comments().nodes()))
+                        .toList(),
+                true);
     }
 }

@@ -3,16 +3,11 @@ package org.fuin.porelo.build.forgejo.review;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -20,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,19 +29,18 @@ import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
-import org.fuin.porelo.build.http.CallDeadline;
 import org.fuin.porelo.build.review.ProfileResult;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.build.review.Submission;
-import org.fuin.porelo.forge.forgejo.Delivery;
-import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.forgejo.FailureKind;
+import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.Page;
-import org.fuin.porelo.forge.forgejo.RateLimit;
-import org.fuin.porelo.forge.forgejo.Strictness;
+import org.fuin.porelo.forge.forgejo.model.Branch;
 import org.fuin.porelo.forge.forgejo.model.CreatePullRequestOption;
 import org.fuin.porelo.forge.forgejo.model.PRBranchInfo;
+import org.fuin.porelo.forge.forgejo.model.PayloadCommit;
 import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.User;
@@ -56,9 +51,9 @@ import org.jspecify.annotations.Nullable;
  * Answers Porelo's review contract for Forgejo: a pull request's facts, the open one of a branch,
  * opening one, its conversation as profile 2 pages and one released result written as a single-line
  * comment. Forgejo has no reply to a review comment and no call to resolve a conversation, so
- * neither function is served. Every call takes the instance's API base and the token lent for it,
- * keeps neither, sends nothing before its arguments are checked, ends within its own length, and
- * reaches no verdict.
+ * neither function is served. Every call takes the instance's web address and the token lent for
+ * it, keeps neither, asks the instance's Forgejo client nothing before its arguments are checked,
+ * ends within its own length, judges a failure by the client's kind alone, and reaches no verdict.
  */
 public final class ForgejoReviewReader implements ReviewReader {
 
@@ -74,14 +69,9 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9._/-]{1,255}");
 
-    /** The most bytes of a branch's answer read for its newest commit's subject. */
-    private static final int MOST_BRANCH_BYTES = 1024 * 1024;
-
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
 
-    private final Supplier<HttpClient> http;
-
-    private final Duration requestTimeout;
+    private final Function<String, Forgejo> instances;
 
     private final Duration callLength;
 
@@ -90,24 +80,21 @@ public final class ForgejoReviewReader implements ReviewReader {
     /**
      * Constructor.
      *
-     * @param http Gives the client each call sends with: trusting the account's authorities,
-     *     following no redirect.
-     * @param requestTimeout How long one request to Forgejo may take.
+     * @param instances Gives the Forgejo client of an instance by its web root.
      * @param call How long one call may take, all its requests together.
      * @param clock What time it is, for what a call has left.
      */
-    public ForgejoReviewReader(
-            Supplier<HttpClient> http, Duration requestTimeout, Duration call, Clock clock) {
-        this.http = http;
-        this.requestTimeout = requestTimeout;
+    public ForgejoReviewReader(Function<String, Forgejo> instances, Duration call, Clock clock) {
+        this.instances = instances;
         this.callLength = call;
         this.clock = clock;
     }
 
     @Override
     public ReviewFacts pullRequest(ForgeAccess access, String url) {
-        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
-        final ForgejoClient client = client(at.api());
+        final Forgejo instance = instance(access.api());
+        final Address at = Address.pullRequest(instance.webRoot(), url);
+        final Forgejo client = within(instance);
         return answering(
                 () -> facts(client, access.token(), at),
                 ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
@@ -115,28 +102,29 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     @Override
     public ReviewAccount account(ForgeAccess access) {
-        final ForgejoClient client = client(Address.api(ForgejoInstance.restBase(access.api())));
-        // GET /user has nothing to miss: a 404 there says the token reaches no account.
+        final Forgejo client = within(instance(access.api()));
+        // The account has nothing to miss: not finding it says the token reaches no account.
         final ReviewFacts.@Nullable Account account =
                 answering(
                         () -> account(client.user(access.token())),
                         ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
         if (account == null) {
-            throw new IllegalStateException("Forgejo answered GET /user with no id or login");
+            throw new IllegalStateException("Forgejo answered an account with no id or login");
         }
         return new ReviewAccount(account.id(), account.login());
     }
 
     @Override
     public SignInGrant signIn(String api, @Nullable String clientId) {
-        return ForgejoSignIn.grant(api, clientId);
+        return ForgejoSignIn.grant(instance(api), clientId);
     }
 
     @Override
     public @Nullable String pullRequestOf(ForgeAccess access, String upstream, String branch) {
-        final Address at = Address.upstream(ForgejoInstance.restBase(access.api()), upstream);
+        final Forgejo instance = instance(access.api());
+        final Address at = Address.upstream(instance.webRoot(), upstream);
         requireBranch(branch);
-        final ForgejoClient client = client(at.api());
+        final Forgejo client = within(instance);
         return answering(
                 () -> {
                     for (int page = 1; page <= PAGES; page++) {
@@ -175,10 +163,10 @@ public final class ForgejoReviewReader implements ReviewReader {
     @Override
     public org.fuin.porelo.build.api.PullRequest open(
             ForgeAccess access, String upstream, String branch, @Nullable String title) {
-        final Address at = Address.upstream(ForgejoInstance.restBase(access.api()), upstream);
+        final Forgejo instance = instance(access.api());
+        final Address at = Address.upstream(instance.webRoot(), upstream);
         requireBranch(branch);
-        final HttpClient within = within();
-        final ForgejoClient client = client(at.api(), within);
+        final Forgejo client = within(instance);
         final String token = access.token();
         return answering(
                 () -> {
@@ -188,7 +176,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                     if (open != null) {
                         return new org.fuin.porelo.build.api.PullRequest(at.pull(open), false);
                     }
-                    final String named = title != null ? title : subject(within, token, at, branch);
+                    final String named = title != null ? title : subject(client, token, at, branch);
                     final PullRequest created;
                     try {
                         created =
@@ -218,7 +206,7 @@ public final class ForgejoReviewReader implements ReviewReader {
      * name is somebody else's.
      */
     private static @Nullable Long openFrom(
-            ForgejoClient client, String token, Address at, String branch, String base) {
+            Forgejo client, String token, Address at, String branch, String base) {
         long seen = 0;
         @Nullable Long counted = null;
         for (int page = 1; ; page++) {
@@ -255,12 +243,13 @@ public final class ForgejoReviewReader implements ReviewReader {
      * the reading side names them; anything else may have opened it, so the call is retryable and
      * the retry finds it open.
      */
-    private RuntimeException unopened(ForgejoException ex) {
-        final int status = ex.status();
-        if (status == 401 || status == 403 || status == 404 || status == 429) {
-            return refused(ex, false, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST, clock);
-        }
-        return new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+    private static RuntimeException unopened(ForgejoException ex) {
+        return switch (ex.kind()) {
+            case CREDENTIAL_REFUSED, NOT_FOUND, RATE_LIMITED ->
+                    refused(ex, false, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
+            case WRITE_OUTCOME_UNKNOWN, REFUSED, MALFORMED, UNAVAILABLE ->
+                    new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+        };
     }
 
     /**
@@ -280,65 +269,21 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     /**
      * The first line of the message of the branch's newest commit, or the branch's name when it has
-     * none. Read here rather than through the client, which would send the branch's slash encoded.
+     * none. A branch Forgejo does not know is no branch to open a pull request from.
      */
-    private String subject(HttpClient within, String token, Address at, String branch) {
-        final HttpRequest request =
-                HttpRequest.newBuilder(
-                                at.api()
-                                        .resolve(
-                                                "repos/"
-                                                        + at.owner()
-                                                        + "/"
-                                                        + at.repo()
-                                                        + "/branches/"
-                                                        + branch))
-                        .timeout(requestTimeout)
-                        .header("Accept", "application/json")
-                        .header("Authorization", "token " + token)
-                        .GET()
-                        .build();
-        final HttpResponse<InputStream> response;
-        final byte[] body;
+    private static String subject(Forgejo client, String token, Address at, String branch) {
+        final Branch found;
         try {
-            response = within.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = response.body()) {
-                body = in.readNBytes(MOST_BRANCH_BYTES + 1);
+            found = client.branch(token, at.owner(), at.repo(), branch);
+        } catch (ForgejoException ex) {
+            if (ex.kind() == FailureKind.NOT_FOUND) {
+                throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
             }
-        } catch (IOException ex) {
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+            throw ex;
         }
-        final int status = response.statusCode();
-        final @Nullable JsonNode answer;
-        try {
-            answer = body.length > MOST_BRANCH_BYTES ? null : JSON.readTree(body);
-        } catch (IOException ex) {
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-        }
-        if (status == 401
-                || status == 403
-                        && answer != null
-                        && answer.path("message")
-                                .asText()
-                                .startsWith("token does not have at least one of required scope")) {
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
-        }
-        if (status == 429) {
-            final String after = response.headers().firstValue("retry-after").orElse("");
-            throw ForgeReviewRefused.rateLimited(
-                    after.matches("[0-9]{1,9}") ? Long.parseLong(after) : 0);
-        }
-        if (status == 404) {
-            // No branch to open a pull request from, as the forge says now.
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-        }
-        if (status / 100 != 2 || answer == null) {
-            throw new IllegalStateException("Forgejo answered " + status + " for the branch");
-        }
-        final String message = answer.path("commit").path("message").asText("").strip();
+        final PayloadCommit commit = found.commit();
+        final String said = commit == null ? null : commit.message();
+        final String message = said == null ? "" : said.strip();
         final int end = message.indexOf('\n');
         final String first = (end < 0 ? message : message.substring(0, end)).strip();
         return first.isEmpty() ? branch : first;
@@ -346,8 +291,9 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     @Override
     public ConversationPage comments(ForgeAccess access, String url, @Nullable String cursor) {
-        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
-        final ForgejoClient client = client(at.api());
+        final Forgejo instance = instance(access.api());
+        final Address at = Address.pullRequest(instance.webRoot(), url);
+        final Forgejo client = within(instance);
         final ReviewPage.Page page =
                 answering(
                         () -> {
@@ -390,7 +336,8 @@ public final class ForgejoReviewReader implements ReviewReader {
             // Forgejo has no reply to a review comment: refused before anything is judged or sent.
             throw new FunctionNotSupported("comment");
         }
-        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
+        final Forgejo instance = instance(access.api());
+        final Address at = Address.pullRequest(instance.webRoot(), url);
         final byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
         Submission.requireOpens(bytes, true);
         try {
@@ -427,19 +374,18 @@ public final class ForgejoReviewReader implements ReviewReader {
         } catch (ReviewRefusal ex) {
             throw ForgeReviewRefused.notInProfile("runs[0].results[0]." + ex.path());
         }
-        final ForgejoClient client = client(at.api());
         try {
             return ForgejoReviewWrite.send(
-                    client, access.token(), at.owner(), at.repo(), at.number(), call);
+                    within(instance), access.token(), at.owner(), at.repo(), at.number(), call);
         } catch (ForgejoException ex) {
-            throw refused(ex, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST, clock);
+            throw refused(ex, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         } catch (IllegalStateException ex) {
             // The comment was written; only its id is unknown, so the write must not be repeated.
             throw new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN);
         }
     }
 
-    private static ReviewFacts facts(ForgejoClient client, String token, Address at) {
+    private static ReviewFacts facts(Forgejo client, String token, Address at) {
         final PullRequest pull = client.pull(token, at.owner(), at.repo(), at.number());
         final PRBranchInfo head = pull.head();
         final PRBranchInfo base = pull.base();
@@ -487,7 +433,7 @@ public final class ForgejoReviewReader implements ReviewReader {
      * Whether the latest submitted review of every reviewer at the head approves and at least one
      * does; a read cut off answers {@code false}, never a guess.
      */
-    private static boolean approved(ForgejoClient client, String token, Address at, String head) {
+    private static boolean approved(Forgejo client, String token, Address at, String head) {
         final Map<Long, PullReview> latest = new HashMap<>();
         for (int page = 1; page <= PAGES; page++) {
             final Page<PullReview> reviews =
@@ -525,8 +471,7 @@ public final class ForgejoReviewReader implements ReviewReader {
     }
 
     /** Every submitted review and its comments, cut at {@link #PAGES} pages and then partial. */
-    private static ForgejoReviewRead.Native conversation(
-            ForgejoClient client, String token, Address at) {
+    private static ForgejoReviewRead.Native conversation(Forgejo client, String token, Address at) {
         final List<ForgejoReviewRead.Reviewed> reviewed = new ArrayList<>();
         for (int page = 1; page <= PAGES; page++) {
             final Page<PullReview> reviews =
@@ -590,85 +535,63 @@ public final class ForgejoReviewReader implements ReviewReader {
         return ref;
     }
 
-    private ForgejoClient client(URI api) {
-        return client(api, within());
+    /**
+     * The client of the instance Porelo names, made only for its web root; any other address is
+     * refused before a client exists.
+     */
+    private Forgejo instance(String api) {
+        final String root = ForgejoInstance.webRoot(api);
+        try {
+            return instances.apply(root);
+        } catch (IllegalArgumentException ex) {
+            throw invalid("api");
+        }
     }
 
     /** The client for one call: its requests together end within the call's length. */
-    private HttpClient within() {
-        return new CallDeadline(http.get(), clock, clock.instant().plus(callLength));
-    }
-
-    private ForgejoClient client(URI api, HttpClient within) {
-        return new ForgejoClient(
-                api,
-                within,
-                Strictness.LENIENT,
-                requestTimeout,
-                ForgejoClient.DEFAULT_RATE_LIMIT_DELAY);
+    private Forgejo within(Forgejo instance) {
+        return instance.within(clock.instant().plus(callLength));
     }
 
     private <T> T answering(Supplier<T> call, ForgeReviewRefused.Reason missing) {
         try {
             return call.get();
         } catch (ForgejoException ex) {
-            throw refused(ex, false, missing, clock);
+            throw refused(ex, false, missing);
         }
     }
 
     /**
-     * Forgejo's refusal as the contract names it; a write that may have landed is never retried.
+     * Forgejo's refusal as the contract names it, judged by its kind alone; a write that may have
+     * landed is never retried, and no word of Forgejo's, which may carry the token, is passed on.
      */
     static RuntimeException refused(
-            ForgejoException ex, boolean write, ForgeReviewRefused.Reason missing, Clock clock) {
-        final int status = ex.status();
-        if (status == 401 || status == 403 && missingScope(ex)) {
-            return new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
-        }
-        if (status == 404) {
-            return new ForgeReviewRefused(missing);
-        }
-        if (status == 429) {
-            return ForgeReviewRefused.rateLimited(retryAfter(ex.rateLimit(), clock));
-        }
-        if (ex.delivery() == Delivery.NOT_SENT) {
-            return new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-        }
-        // Answered but undecodable, cut off, or a server error: the comment may stand already.
-        if (write && (ex.delivery() == Delivery.SENT_UNANSWERED || status / 100 != 4)) {
-            return new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN);
-        }
-        if (ex.delivery() == Delivery.SENT_UNANSWERED) {
-            return new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-        }
-        return new IllegalStateException("Forgejo answered " + status + ": " + ex.getMessage(), ex);
+            ForgejoException ex, boolean write, ForgeReviewRefused.Reason missing) {
+        return switch (ex.kind()) {
+            case CREDENTIAL_REFUSED ->
+                    new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
+            case NOT_FOUND -> new ForgeReviewRefused(missing);
+            case RATE_LIMITED -> ForgeReviewRefused.rateLimited(seconds(ex.delay()));
+            case WRITE_OUTCOME_UNKNOWN ->
+                    new ForgeReviewRefused(
+                            write
+                                    ? ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN
+                                    : ForgeReviewRefused.Reason.UNREACHABLE);
+            case UNAVAILABLE -> new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+            case REFUSED -> new IllegalStateException("Forgejo refused the call");
+            // A write answered unreadably may have landed: never posted twice.
+            case MALFORMED ->
+                    write
+                            ? new ForgeReviewRefused(
+                                    ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN)
+                            : new IllegalStateException(
+                                    "Forgejo answered what this adapter cannot read");
+        };
     }
 
-    /**
-     * Whether a 403 refuses the token itself, as Forgejo words a missing scope; a locked pull
-     * request or an archived repository refuses the call, never the credential.
-     */
-    private static boolean missingScope(ForgejoException ex) {
-        final String said = ex.forgeMessage();
-        return said != null
-                && said.startsWith("token does not have at least one of required scope");
-    }
-
-    /**
-     * What Forgejo said to wait, or until the reset it named, rounded up to seconds; 0 when it said
-     * neither, as the contract asks.
-     */
-    static long retryAfter(@Nullable RateLimit limit, Clock clock) {
-        if (limit == null) {
-            return 0;
-        }
-        final Duration said = limit.retryAfter();
-        final Instant reset = limit.reset();
-        final Duration wait =
-                said != null
-                        ? said
-                        : reset != null ? Duration.between(clock.instant(), reset) : Duration.ZERO;
-        return Math.max(0, (wait.toMillis() + 999) / 1000);
+    /** A wait in whole seconds, rounded up; none named is no wait. */
+    static long seconds(@Nullable Duration delay) {
+        return delay == null ? 0 : Math.max(0, (delay.toMillis() + 999) / 1000);
     }
 
     private static InvalidArgument invalid(String parameter) {
@@ -693,10 +616,10 @@ public final class ForgejoReviewReader implements ReviewReader {
     }
 
     /**
-     * Where a call goes: the instance's API base, its web root, and for a pull request its owner,
-     * repository and number, all on one https host and path prefix.
+     * Where a call goes: the instance's web root, as its client names it, and for a pull request
+     * its owner, repository and number, all on one host and path prefix.
      */
-    record Address(URI api, String web, String host, String owner, String repo, long number) {
+    record Address(String web, String host, String owner, String repo, long number) {
 
         private static final Pattern PULL =
                 Pattern.compile("([^/]+)/([^/]+)/pulls/([1-9][0-9]{0,17})");
@@ -709,13 +632,12 @@ public final class ForgejoReviewReader implements ReviewReader {
 
         private static final Pattern SSH_PATH = Pattern.compile("/([^/]+)/([^/]+?)(?:\\.git)?/?");
 
-        static Address pullRequest(String api, String url) {
-            final URI base = api(api);
-            final Matcher m = PULL.matcher(under(base, url, "url"));
+        static Address pullRequest(URI root, String url) {
+            final Matcher m = PULL.matcher(under(root, url, "url"));
             if (!m.matches()) {
                 throw invalid("url");
             }
-            return of(base, m.group(1), m.group(2), Long.parseLong(m.group(3)));
+            return of(root, m.group(1), m.group(2), Long.parseLong(m.group(3)));
         }
 
         /** The address of a pull request of this repository. */
@@ -723,25 +645,24 @@ public final class ForgejoReviewReader implements ReviewReader {
             return web + owner + "/" + repo + "/pulls/" + number;
         }
 
-        static Address repository(String api, String upstream) {
-            final URI base = api(api);
-            final Matcher m = REPOSITORY.matcher(under(base, upstream, "upstream"));
+        static Address repository(URI root, String upstream) {
+            final Matcher m = REPOSITORY.matcher(under(root, upstream, "upstream"));
             if (!m.matches()) {
                 throw invalid("upstream");
             }
-            return of(base, m.group(1), m.group(2), 0);
+            return of(root, m.group(1), m.group(2), 0);
         }
 
         /**
-         * The repository an upstream names: its web address on the API's origin, or an ssh address,
-         * {@code [user@]host:owner/repo[.git]} or {@code
-         * ssh://[user@]host[:port]/owner/repo[.git]}, on the API's own host. The token goes only to
-         * the API.
+         * The repository an upstream names: its web address under the instance's root, or an ssh
+         * address, {@code [user@]host:owner/repo[.git]} or {@code
+         * ssh://[user@]host[:port]/owner/repo[.git]}, on the instance's own host. The token goes
+         * only to the instance.
          */
-        static Address upstream(String api, String upstream) {
+        static Address upstream(URI root, String upstream) {
             final Matcher scp = SCP.matcher(upstream);
             if (scp.matches()) {
-                return onHost(api, scp.group(1), scp.group(2), scp.group(3));
+                return onHost(root, scp.group(1), scp.group(2), scp.group(3));
             }
             if (upstream.regionMatches(true, 0, "ssh://", 0, "ssh://".length())) {
                 final URI given;
@@ -759,81 +680,47 @@ public final class ForgejoReviewReader implements ReviewReader {
                         || !path.matches()) {
                     throw invalid("upstream");
                 }
-                return onHost(api, given.getHost(), path.group(1), path.group(2));
+                return onHost(root, given.getHost(), path.group(1), path.group(2));
             }
-            return repository(api, upstream);
+            return repository(root, upstream);
         }
 
-        private static Address onHost(String api, String host, String owner, String repo) {
-            final URI base = api(api);
-            if (!host.equalsIgnoreCase(base.getHost())) {
+        private static Address onHost(URI root, String host, String owner, String repo) {
+            if (!host.equalsIgnoreCase(root.getHost())) {
                 throw invalid("upstream");
             }
             try {
-                return of(base, owner, repo, 0);
+                return of(root, owner, repo, 0);
             } catch (InvalidArgument ex) {
                 throw invalid("upstream");
             }
         }
 
-        private static Address of(URI base, String owner, String repo, long number) {
+        private static Address of(URI root, String owner, String repo, long number) {
             if (!NAME.matcher(owner).matches()
                     || !NAME.matcher(repo).matches()
                     || owner.startsWith(".")
                     || repo.startsWith(".")) {
                 throw invalid("url");
             }
+            if (root.getHost() == null) {
+                throw invalid("api");
+            }
             final String host =
-                    base.getHost().toLowerCase(Locale.ROOT)
-                            + (base.getPort() < 0 ? "" : ":" + base.getPort());
-            return new Address(base, web(base), host, owner, repo, number);
+                    root.getHost().toLowerCase(Locale.ROOT)
+                            + (root.getPort() < 0 ? "" : ":" + root.getPort());
+            return new Address(web(root), host, owner, repo, number);
         }
 
-        /**
-         * The API base: {@code https://<host>[:port][/<prefix>]/api/v1}, or the same on http at the
-         * loopback interface, where a host's own Forgejo answers; nothing else, since the token
-         * never crosses a network in the clear.
-         */
-        private static URI api(String api) {
-            final URI base;
-            try {
-                base = new URI(api.endsWith("/") ? api : api + "/");
-            } catch (URISyntaxException ex) {
-                throw invalid("api");
-            }
-            final String path = base.getRawPath();
-            if (!("https".equals(base.getScheme())
-                            || "http".equals(base.getScheme()) && loopback(base.getHost()))
-                    || base.getHost() == null
-                    || base.getRawUserInfo() != null
-                    || base.getRawQuery() != null
-                    || base.getRawFragment() != null
-                    || path == null
-                    || !path.endsWith("/api/v1/")
-                    || path.contains("/../")
-                    || path.contains("/./")
-                    || path.contains("//")) {
-                throw invalid("api");
-            }
-            return base;
-        }
-
-        /** Whether a host is the loopback interface. */
-        private static boolean loopback(@Nullable String host) {
-            return host != null
-                    && List.of("127.0.0.1", "[::1]", "localhost")
-                            .contains(host.toLowerCase(Locale.ROOT));
-        }
-
-        /** The instance's web root: the API base without {@code api/v1/}. */
-        private static String web(URI base) {
-            final String text = base.toString();
-            return text.substring(0, text.length() - "api/v1/".length());
+        /** The web root as text, ending in a slash. */
+        private static String web(URI root) {
+            final String text = root.toString();
+            return text.endsWith("/") ? text : text + "/";
         }
 
         /** What follows the web root in an address on the same host and prefix. */
-        private static String under(URI base, String address, String parameter) {
-            final String root = web(base);
+        private static String under(URI root, String address, String parameter) {
+            final String web = web(root);
             final URI given;
             try {
                 given = new URI(address);
@@ -843,10 +730,10 @@ public final class ForgejoReviewReader implements ReviewReader {
             if (given.getRawUserInfo() != null
                     || given.getRawQuery() != null
                     || given.getRawFragment() != null
-                    || !address.regionMatches(true, 0, root, 0, root.length())) {
+                    || !address.regionMatches(true, 0, web, 0, web.length())) {
                 throw invalid(parameter);
             }
-            return address.substring(root.length());
+            return address.substring(web.length());
         }
     }
 }

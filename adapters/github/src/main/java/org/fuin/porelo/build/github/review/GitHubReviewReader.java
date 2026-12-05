@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
@@ -20,7 +18,6 @@ import org.fuin.porelo.build.api.review.SarifRefused;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.Submission;
 import org.fuin.porelo.forge.github.GitHubException;
-import org.fuin.porelo.forge.github.RateLimit;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -41,15 +38,6 @@ public final class GitHubReviewReader implements ReviewReader {
      */
     public GitHubReviewReader(GitHubReview review) {
         this.review = review;
-    }
-
-    /**
-     * Constructor.
-     *
-     * @param http Gives the client each call sends with.
-     */
-    public GitHubReviewReader(Supplier<java.net.http.HttpClient> http) {
-        this(new GitHubReview(http));
     }
 
     @Override
@@ -89,7 +77,7 @@ public final class GitHubReviewReader implements ReviewReader {
 
     @Override
     public SignInGrant signIn(String api, @Nullable String clientId) {
-        return GitHubSignIn.grant(api, clientId);
+        return review.signIn(api, clientId);
     }
 
     @Override
@@ -149,9 +137,9 @@ public final class GitHubReviewReader implements ReviewReader {
                 });
     }
 
-    /** The REST base of the instance the call names; anything else is refused before a request. */
+    /** The instance the call names; anything but its web address is refused before a client. */
     private static String api(ForgeAccess access) {
-        return GitHubInstance.restBase(access.api());
+        return access.api();
     }
 
     private static <T> T answering(Supplier<T> call) {
@@ -160,16 +148,14 @@ public final class GitHubReviewReader implements ReviewReader {
         } catch (ReviewFailure ex) {
             throw refused(ex);
         } catch (GitHubException ex) {
-            // Answered, but with nothing the contract names: a 422, a 5xx on a read, a 403 that
-            // refuses no token.
-            throw new IllegalStateException(
-                    "GitHub answered " + ex.status() + ": " + ex.getMessage(), ex);
+            // Answered, but with nothing the contract names; its words could carry what was sent.
+            throw new IllegalStateException(ReviewFailure.unanswered(ex));
         }
     }
 
     private static ForgeReviewRefused refused(ReviewFailure failure) {
         return switch (failure.kind()) {
-            case RATE_LIMITED -> ForgeReviewRefused.rateLimited(retryAfter(failure));
+            case RATE_LIMITED -> ForgeReviewRefused.rateLimited(failure.retryAfter());
             case NOT_IN_PROFILE -> ForgeReviewRefused.notInProfile(failure.field());
             case CREDENTIAL_REFUSED ->
                     new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
@@ -180,23 +166,5 @@ public final class GitHubReviewReader implements ReviewReader {
             case WRITE_OUTCOME_UNKNOWN ->
                     new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN);
         };
-    }
-
-    /** What GitHub said to wait, rounded up to seconds; 0 when it said nothing. */
-    private static long retryAfter(ReviewFailure failure) {
-        if (!(failure.getCause() instanceof GitHubException github)) {
-            return 0;
-        }
-        final RateLimit limit = github.rateLimit();
-        if (limit == null) {
-            return 0;
-        }
-        final Duration retry = limit.retryAfter();
-        final Instant reset = limit.reset();
-        final Duration wait =
-                retry != null
-                        ? retry
-                        : reset != null ? Duration.between(Instant.now(), reset) : Duration.ZERO;
-        return Math.max(0, (wait.toMillis() + 999) / 1000);
     }
 }

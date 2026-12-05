@@ -29,7 +29,7 @@ class TrustedCertificatesTest {
             throws Exception {
         final Path file = Files.writeString(directory.resolve("ca-certificates.pem"), contents);
 
-        assertThatThrownBy(() -> Http.overNetwork(file, LimitFactors.DEFAULT))
+        assertThatThrownBy(() -> Transport.trusting(file, LimitFactors.DEFAULT))
                 .as("a broken authority configuration must stop the reader and explain the repair")
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(file.toString())

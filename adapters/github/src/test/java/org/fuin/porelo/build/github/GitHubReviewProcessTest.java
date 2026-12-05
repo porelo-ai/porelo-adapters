@@ -5,21 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.Objects;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.InstalledReviewReader;
 import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Speaks the review contract to GitHub's adapter as Porelo does: an executable on a socket. */
+/**
+ * Speaks the review contract to GitHub's adapter as Porelo does: an executable on a socket, wired
+ * to the real forge client, which finds nothing listening on port 9.
+ */
 class GitHubReviewProcessTest {
 
     private static final String TOKEN = "ghp_lentToTheProcessOnly0123456789";
@@ -54,33 +56,23 @@ class GitHubReviewProcessTest {
     }
 
     @Test
-    void aSubmissionProfileTwoRefusesComesBackAsNotInProfile() throws IOException {
+    void theAdapterDescribesWhatItServes() throws IOException {
         try (InstalledReviewReader reader = reader()) {
-            assertThatThrownBy(
-                            () ->
-                                    reader.post(
-                                            ACCESS,
-                                            "https://127.0.0.1:9/example-org/example-repo/pull/1",
-                                            adversarial("replacement-too-many-lines"),
-                                            true))
-                    .isInstanceOf(ForgeReviewRefused.class)
-                    .extracting(e -> ((ForgeReviewRefused) e).reason())
-                    .as("refused before any call, across the socket")
-                    .isEqualTo(ForgeReviewRefused.Reason.NOT_IN_PROFILE);
+            assertThat(reader.description()).isEqualTo(GitHubReader.DESCRIPTION);
         }
     }
 
     @Test
-    void anAdapterFailureNamesNoToken() throws IOException {
+    void aFunctionTheAdapterDoesNotServeIsNotSupportedAndNothingIsSent() throws IOException {
         try (InstalledReviewReader reader = reader()) {
             assertThatThrownBy(
                             () ->
-                                    reader.pullRequest(
+                                    reader.approve(
                                             ACCESS,
-                                            "https://elsewhere.example/" + TOKEN + "/x/pull/1"))
-                    .as("a URL on another forge fails in the adapter")
-                    .satisfies(
-                            e -> assertThat(String.valueOf(e.getMessage())).doesNotContain(TOKEN));
+                                            "https://127.0.0.1:9/example-org/example-repo/pull/1",
+                                            "ddb2cdaa1ee183a0c5a021a6a9145a3b8a53a7cf"))
+                    .as("GitHub's adapter approves nothing")
+                    .isInstanceOf(FunctionNotSupported.class);
         }
     }
 
@@ -121,12 +113,5 @@ class GitHubReviewProcessTest {
         final Path image = Path.of(named).toAbsolutePath();
         assumeTrue(Files.isExecutable(image), "the native image is not built yet");
         return image;
-    }
-
-    private static byte[] adversarial(String name) throws IOException {
-        final String path = "/org/fuin/porelo/build/api/review/adversarial/" + name + ".sarif.json";
-        try (InputStream in = GitHubReviewProcessTest.class.getResourceAsStream(path)) {
-            return Objects.requireNonNull(in, path).readAllBytes();
-        }
     }
 }

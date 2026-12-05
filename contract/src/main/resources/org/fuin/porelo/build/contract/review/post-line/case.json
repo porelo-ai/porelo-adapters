@@ -63,9 +63,5 @@
     "answer": {
       "thread": "4467633645"
     }
-  },
-  "exchanges": [
-    "01.json"
-  ],
-  "source": "Recorded creation response; exact body includes the pinned commit, decoded path and line span."
+  }
 }

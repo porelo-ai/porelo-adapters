@@ -10,13 +10,14 @@ import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
-/** Exercises GitHub's adapter as an installed executable, including its token boundaries. */
+/** Exercises GitHub's adapter as an installed executable on the fakes of each published case. */
 class GitHubContractTest extends AdapterContract {
 
     GitHubContractTest() {
-        super(GitHubReader.class, "github", Path.of("src/test/resources/recordings"), "Bearer");
+        super(GitHubFakedAdapter.class, "github");
     }
 
     /** Reading, opening, a reply, a new thread and resolving; neither approving nor merging. */
@@ -37,6 +38,12 @@ class GitHubContractTest extends AdapterContract {
                         "sign-in"),
                 AdapterDescription.Service.of(
                         ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+    }
+
+    /** The answer the case's scene holds. */
+    @Override
+    protected @Nullable Object expectedBuildAnswer(final String name) {
+        return GitHubScenes.scene(name, null).expected();
     }
 
     /**

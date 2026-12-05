@@ -13,7 +13,5 @@
       "clientId": "fixture-client-id",
       "scopes": "write:repository read:user"
     }
-  },
-  "exchanges": [],
-  "source": "Forgejo's browser grant with PKCE at the instance's own web root, since Forgejo has no device grant; no request reaches the forge."
+  }
 }

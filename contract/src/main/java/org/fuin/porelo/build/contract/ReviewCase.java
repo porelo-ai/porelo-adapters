@@ -3,18 +3,18 @@ package org.fuin.porelo.build.contract;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.fuin.porelo.build.api.ReviewProtocol;
 import org.fuin.porelo.wire.Json;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One published review call: the forge whose exchanges it bundles, and the function of the review
- * contract it exercises, so it runs only for an adapter of that forge whose describe names it.
+ * One published review call: the forge whose adapter answers it on a faked client, and the function
+ * of the review contract it exercises, so it runs only for an adapter of that forge whose describe
+ * names it.
  */
 record ReviewCase(
         String name,
@@ -22,8 +22,7 @@ record ReviewCase(
         String forge,
         String function,
         Map<String, Object> parameters,
-        ReviewExpectation expected,
-        List<String> exchanges) {
+        ReviewExpectation expected) {
 
     private static final String RESOURCES = "/org/fuin/porelo/build/contract/review/";
 
@@ -59,19 +58,15 @@ record ReviewCase(
             }
             if (!(definition.get("forge") instanceof String forge)
                     || !forge.matches("[a-z][a-z0-9-]*")) {
-                throw new IOException("A review case names the forge it was recorded on: " + name);
+                throw new IOException(
+                        "A review case names the forge whose adapter answers it: " + name);
             }
             final Map<String, Object> parameters = object(definition.get("parameters"));
-            final Object listed = definition.get("exchanges");
-            if (!(listed instanceof List<?> files)) {
-                throw new IOException("Expected exchange list in " + name);
-            }
-            final java.util.ArrayList<String> exchanges = new java.util.ArrayList<>();
-            for (final Object file : files) {
-                if (!(file instanceof String text) || !text.matches("[0-9]+\\.json")) {
-                    throw new IOException("Invalid exchange file in " + name);
-                }
-                exchanges.add(text);
+            if (!definition.keySet().equals(Set.of("method", "forge", "parameters", "expected"))) {
+                throw new IOException(
+                        "A review case holds its method, forge, parameters and expected answer"
+                                + " alone: "
+                                + name);
             }
             cases.add(
                     new ReviewCase(
@@ -80,8 +75,7 @@ record ReviewCase(
                             forge,
                             function(method, parameters),
                             parameters,
-                            ReviewExpectation.read(object(definition.get("expected"))),
-                            List.copyOf(exchanges)));
+                            ReviewExpectation.read(object(definition.get("expected")))));
         }
         return List.copyOf(cases);
     }
@@ -103,14 +97,7 @@ record ReviewCase(
         return opens ? "thread-open" : "comment";
     }
 
-    void install(final Path directory) throws IOException {
-        Files.createDirectories(directory);
-        for (final String file : exchanges) {
-            Files.writeString(directory.resolve(file), resource(name + "/" + file));
-        }
-    }
-
-    Map<String, Object> call(final RecordedForge forge) throws IOException {
+    Map<String, Object> call(final FakedInstance forge) throws IOException {
         final Map<String, Object> call =
                 object(Json.parseExact(forge.substitute(Json.write(parameters))));
         final Object document = call.get("document");
@@ -125,7 +112,7 @@ record ReviewCase(
             return call;
         }
         // Every review call names the instance by its address; the adapter derives its API from it.
-        call.put("api", forge.origin() + "/");
+        call.put("api", forge.web());
         call.put("token", forge.token());
         return call;
     }

@@ -3,7 +3,7 @@ package org.fuin.porelo.build.github.review;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.build.review.Submission;
-import org.fuin.porelo.forge.github.GitHubClient;
+import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.model.PullRequestReviewComment;
 import org.fuin.porelo.forge.github.model.PullsCreateReplyForReviewCommentRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateReviewCommentRequest;
@@ -81,12 +81,7 @@ public final class SubmissionWrite {
      *     string.
      */
     public static String send(
-            GitHubClient client,
-            String token,
-            String owner,
-            String repo,
-            long pullRequest,
-            Call call) {
+            GitHub client, String token, String owner, String repo, long pullRequest, Call call) {
         final Long replyTo = call.replyTo();
         if (replyTo != null) {
             client.replyReviewComment(

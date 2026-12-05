@@ -8,10 +8,11 @@ import com.sun.net.httpserver.HttpsServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
 import org.fuin.porelo.wire.LimitFactors;
@@ -54,46 +55,33 @@ class HttpsTest {
     @Test
     void theConfiguredAuthorityLetsTheLocalForgeAnswer() throws Exception {
         // Refusing the account's authority prevents a build verdict from reaching the task.
-        final Http.Response answer =
-                Http.overNetwork(directory.resolve("ca.pem"), LimitFactors.DEFAULT)
-                        .get(verdict(), Map.of(), 0);
+        final HttpResponse<byte[]> answer = get(directory.resolve("ca.pem"));
 
-        assertThat(answer.status()).as("the local forge answers over trusted TLS").isEqualTo(200);
+        assertThat(answer.statusCode())
+                .as("the local forge answers over trusted TLS")
+                .isEqualTo(200);
         assertThat(new String(answer.body(), StandardCharsets.UTF_8))
-                .as("the answer is read through the shared HTTP transport")
+                .as("the answer is read through the shared transport")
                 .isEqualTo("verdict");
     }
 
     @Test
     void aMissingFileDoesNotTrustTheLocalForge() {
-        assertThatThrownBy(
-                        () ->
-                                Http.overNetwork(
-                                                directory.resolve("absent.pem"),
-                                                LimitFactors.DEFAULT)
-                                        .get(verdict(), Map.of(), 0))
+        assertThatThrownBy(() -> get(directory.resolve("absent.pem")))
                 .as("a private forge is refused until its authority is configured")
                 .isInstanceOf(SSLHandshakeException.class);
     }
 
     @Test
     void aDirectoryDoesNotAddAnyAuthority() {
-        assertThatThrownBy(
-                        () ->
-                                Http.overNetwork(directory, LimitFactors.DEFAULT)
-                                        .get(verdict(), Map.of(), 0))
+        assertThatThrownBy(() -> get(directory))
                 .as("only a regular certificate file may add trust")
                 .isInstanceOf(SSLHandshakeException.class);
     }
 
     @Test
     void anUnrelatedAuthorityDoesNotTrustTheLocalForge() throws Exception {
-        assertThatThrownBy(
-                        () ->
-                                Http.overNetwork(
-                                                directory.resolve("other.pem"),
-                                                LimitFactors.DEFAULT)
-                                        .get(verdict(), Map.of(), 0))
+        assertThatThrownBy(() -> get(directory.resolve("other.pem")))
                 .as("adding one authority must not trust certificates signed by another")
                 .isInstanceOf(SSLHandshakeException.class);
     }
@@ -106,12 +94,16 @@ class HttpsTest {
                 Files.readString(directory.resolve("other.pem"))
                         + Files.readString(directory.resolve("ca.pem")));
 
-        assertThat(
-                        Http.overNetwork(bundle, LimitFactors.DEFAULT)
-                                .get(verdict(), Map.of(), 0)
-                                .status())
+        assertThat(get(bundle).statusCode())
                 .as("the CA is trusted even when it is not the bundle's first certificate")
                 .isEqualTo(200);
+    }
+
+    private static HttpResponse<byte[]> get(final Path certificates) throws Exception {
+        return Transport.trusting(certificates, LimitFactors.DEFAULT)
+                .send(
+                        HttpRequest.newBuilder(verdict()).GET().build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private static URI verdict() {

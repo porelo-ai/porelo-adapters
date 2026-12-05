@@ -10,10 +10,5 @@
       "url": "{{web}}/core/probe/pulls/1",
       "opened": false
     }
-  },
-  "exchanges": [
-    "01.json",
-    "02.json"
-  ],
-  "source": "Recorded on Forgejo 17: the one open from porelo/t into the default branch is answered, none is opened."
+  }
 }

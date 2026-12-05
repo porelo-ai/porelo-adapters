@@ -9,8 +9,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.fuin.porelo.build.review.ProfileResult;
 import org.fuin.porelo.build.review.ReviewText;
-import org.fuin.porelo.forge.github.GitHubClient;
-import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullRequestReview;
 import org.fuin.porelo.forge.github.model.PullRequestSimple;
@@ -42,14 +42,14 @@ public final class PullRequestFacts {
 
     private static final Pattern BRANCH = Pattern.compile("[A-Za-z0-9._/-]{1,255}");
 
-    private final GitHubClient client;
+    private final GitHub client;
 
     /**
      * Constructor.
      *
      * @param client The REST client.
      */
-    public PullRequestFacts(GitHubClient client) {
+    public PullRequestFacts(GitHub client) {
         this.client = client;
     }
 
@@ -154,70 +154,63 @@ public final class PullRequestFacts {
             login = other.login();
             id = other.id();
         } else {
-            throw new IllegalStateException("GitHub answered GET /user with no account");
+            throw new IllegalStateException("GitHub answered the account read with no account");
         }
         if (id == null || id <= 0 || login == null || !ProfileResult.isName(login)) {
             throw new IllegalStateException(
-                    "GitHub answered GET /user with no id or login of its form");
+                    "GitHub answered the account read with no id or login of its form");
         }
         return new Account(Long.toString(id), login);
     }
 
     /**
-     * The forge's web host for a REST base URL: {@code github.com} for {@code
-     * https://api.github.com}, the host itself for {@code https://<host>/api/v3}.
+     * The forge's web host for its web root, as the forge client names it: {@code github.com} for
+     * {@code https://github.com/}, the host and its port for an Enterprise Server.
      *
-     * @param api The REST base URL.
+     * @param web The web root.
      * @return The web host.
-     * @throws IllegalArgumentException If the URL is neither form.
+     * @throws IllegalArgumentException If the URL is no https web root.
      */
-    public static String webHost(URI api) {
-        if (!"https".equals(api.getScheme())
-                || api.getRawUserInfo() != null
-                || api.getRawQuery() != null
-                || api.getRawFragment() != null
-                || api.getHost() == null) {
+    public static String webHost(URI web) {
+        final String path = web.getRawPath() == null ? "" : web.getRawPath();
+        if (!"https".equals(web.getScheme())
+                || web.getRawUserInfo() != null
+                || web.getRawQuery() != null
+                || web.getRawFragment() != null
+                || web.getHost() == null
+                || !(path.isEmpty() || "/".equals(path))) {
             throw new IllegalArgumentException(
-                    "api is an https URL without user, query or fragment");
+                    "the web root is an https URL without user, path, query or fragment");
         }
-        final String host = api.getHost().toLowerCase(Locale.ROOT);
-        final String path = api.getRawPath() == null ? "" : api.getRawPath();
-        final String port = api.getPort() == -1 ? "" : ":" + api.getPort();
-        if ("api.github.com".equals(host) && (path.isEmpty() || "/".equals(path))) {
-            return "github.com" + port;
-        }
-        if ("/api/v3".equals(path) || "/api/v3/".equals(path)) {
-            return host + port;
-        }
-        throw new IllegalArgumentException(
-                "api is https://api.github.com or https://<host>/api/v3");
+        return web.getHost().toLowerCase(Locale.ROOT)
+                + (web.getPort() == -1 ? "" : ":" + web.getPort());
     }
 
     /**
-     * Reads a pull request's URL, which must lie on the forge the REST base URL names.
+     * Reads a pull request's URL, which must lie on the forge the web root names.
      *
-     * @param api The REST base URL.
+     * @param web The forge's web root.
      * @param url The pull request's URL, {@code https://<host>/<owner>/<repo>/pull/<number>}.
      * @return Its address.
      * @throws IllegalArgumentException If the URL is no pull request of that forge.
      */
-    public static Address address(URI api, String url) {
-        final Matcher path = matched(api, url, PULL);
+    public static Address address(URI web, String url) {
+        final Matcher path = matched(web, url, PULL);
         return new Address(path.group(1), path.group(2), Long.parseLong(path.group(3)));
     }
 
     /**
-     * Reads a repository's URL, which must lie on the forge the REST base URL names.
+     * Reads a repository's URL, which must lie on the forge the web root names.
      *
-     * @param api The REST base URL.
+     * @param web The forge's web root.
      * @param url The repository's URL, {@code https://<host>/<owner>/<repo>}, its name with or
      *     without one trailing {@code .git} and the path with or without a trailing slash, which
      *     git and the forge treat as one repository.
      * @return Its owner and name, as an address of number 0.
      * @throws IllegalArgumentException If the URL is no repository of that forge.
      */
-    public static Address repository(URI api, String url) {
-        final Matcher path = matched(api, url, REPOSITORY);
+    public static Address repository(URI web, String url) {
+        final Matcher path = matched(web, url, REPOSITORY);
         final String name = path.group(2);
         final String repo = name.endsWith(".git") ? name.substring(0, name.length() - 4) : name;
         if (repo.isEmpty() || dots(repo)) {
@@ -229,17 +222,17 @@ public final class PullRequestFacts {
     /**
      * Reads the repository an upstream names: its https web address, or an ssh address, {@code
      * [user@]host:owner/repo[.git]} or {@code ssh://[user@]host[:port]/owner/repo[.git]}, whose
-     * host is the forge's web host. The token goes only to the API.
+     * host is the forge's web host. The token goes only to the forge.
      *
-     * @param api The REST base URL.
+     * @param web The forge's web root.
      * @param upstream The upstream.
      * @return Its owner and name, as an address of number 0.
      * @throws IllegalArgumentException If the upstream is no repository of that forge.
      */
-    public static Address upstream(URI api, String upstream) {
+    public static Address upstream(URI web, String upstream) {
         final Matcher scp = SCP.matcher(upstream);
         if (scp.matches()) {
-            return onHost(api, scp.group(1), scp.group(2), scp.group(3));
+            return onHost(web, scp.group(1), scp.group(2), scp.group(3));
         }
         if (upstream.regionMatches(true, 0, "ssh://", 0, "ssh://".length())) {
             final URI given;
@@ -257,16 +250,16 @@ public final class PullRequestFacts {
                     || !path.matches()) {
                 throw new IllegalArgumentException("the URL's path is not of the expected form");
             }
-            return onHost(api, given.getHost(), path.group(1), path.group(2));
+            return onHost(web, given.getHost(), path.group(1), path.group(2));
         }
-        return repository(api, upstream);
+        return repository(web, upstream);
     }
 
-    private static Address onHost(URI api, String host, String owner, String repo) {
-        final String web = webHost(api);
-        final int colon = web.indexOf(':');
-        if (!host.equalsIgnoreCase(colon < 0 ? web : web.substring(0, colon))) {
-            throw new IllegalArgumentException("the URL is not on the forge api names");
+    private static Address onHost(URI web, String host, String owner, String repo) {
+        final String root = webHost(web);
+        final int colon = root.indexOf(':');
+        if (!host.equalsIgnoreCase(colon < 0 ? root : root.substring(0, colon))) {
+            throw new IllegalArgumentException("the URL is not on the forge's web host");
         }
         if (!NAME.matcher(owner).matches()
                 || !NAME.matcher(repo).matches()
@@ -314,7 +307,7 @@ public final class PullRequestFacts {
                 + number;
     }
 
-    private static Matcher matched(URI api, String url, Pattern form) {
+    private static Matcher matched(URI web, String url, Pattern form) {
         final URI uri;
         try {
             uri = new URI(url);
@@ -327,8 +320,8 @@ public final class PullRequestFacts {
                 || uri.getRawQuery() != null
                 || uri.getRawFragment() != null
                 || uri.getHost() == null
-                || !webHost(api).equals(uri.getHost().toLowerCase(Locale.ROOT) + port)) {
-            throw new IllegalArgumentException("the URL is not on the forge api names");
+                || !webHost(web).equals(uri.getHost().toLowerCase(Locale.ROOT) + port)) {
+            throw new IllegalArgumentException("the URL is not on the forge's web host");
         }
         final Matcher path = form.matcher(uri.getRawPath() == null ? "" : uri.getRawPath());
         if (!path.matches() || dots(path.group(1)) || dots(path.group(2))) {
@@ -401,7 +394,7 @@ public final class PullRequestFacts {
      * @return The merge commit, written in full.
      * @throws IllegalStateException If GitHub names none or one not of a commit's form.
      */
-    public static String mergeCommit(GitHubGraphQl graphQl, String token, Address address) {
+    public static String mergeCommit(GitHubThreads graphQl, String token, Address address) {
         final String commit =
                 graphQl.mergeCommit(
                         token, address.owner(), address.repo(), Math.toIntExact(address.number()));

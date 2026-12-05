@@ -43,18 +43,18 @@ final class ReviewProcess {
             final String forge,
             final Path scratch,
             final ReviewCase test,
-            final RecordedForge server)
+            final FakedInstance instance)
             throws Exception {
         serve(
                 executable,
                 scratch,
-                server.token(),
+                instance.token(),
                 client -> {
                     final AdapterDescription described = described(client, forge);
                     assertThat(described.service(ForgeContracts.REVIEW.name()))
                             .as("the installed executable serves this forge's review service")
                             .isPresent();
-                    test.expected().compare(test, client, server);
+                    test.expected().compare(test, client, instance);
                 });
     }
 
@@ -87,6 +87,8 @@ final class ReviewProcess {
                 new ProcessBuilder(executable.toString(), "serve", socket.toString());
         builder.environment()
                 .put("XDG_CONFIG_HOME", scratch.resolve("config").toAbsolutePath().toString());
+        // A faked executable checks every call against the case's token; a real one ignores it.
+        builder.environment().put(FakedCase.TOKEN_VARIABLE, token);
         final Process process = builder.start();
         final AtomicBoolean stopping = new AtomicBoolean();
         final CompletableFuture<String> ready = new CompletableFuture<>();

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.build.review.Submission;
-import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewOptions;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
@@ -60,7 +60,7 @@ public final class ForgejoReviewWrite {
     /**
      * Creates once, then reads the created review's single comment to learn its thread id.
      *
-     * @param client The Forgejo client.
+     * @param client The instance's Forgejo client.
      * @param token The token lent for this call.
      * @param owner The repository's owner.
      * @param repo The repository's name.
@@ -70,7 +70,7 @@ public final class ForgejoReviewWrite {
      * @throws IllegalStateException If the comment was written but its id could not be read.
      */
     public static String send(
-            ForgejoClient client, String token, String owner, String repo, long index, Call call) {
+            Forgejo client, String token, String owner, String repo, long index, Call call) {
         final PullReview review = client.createReview(token, owner, repo, index, call.review());
         final Long reviewId = review.id();
         if (reviewId == null || reviewId < 1) {

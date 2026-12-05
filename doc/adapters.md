@@ -8,8 +8,8 @@ What each adapter serves is what its describe names:
 
 | Adapter | Review functions | Build functions |
 |---|---|---|
-| GitHub | `read`, `open`, `comment` (a reply), `thread-open`, `thread-resolve` | `read-status`, `read-log` |
-| Forgejo | `read`, `open`, `thread-open` | `read-status`, `read-log` |
+| GitHub | `read`, `open`, `comment` (a reply), `thread-open`, `thread-resolve`, `account`, `sign-in` | `read-status`, `read-log` |
+| Forgejo | `read`, `open`, `thread-open`, `account`, `sign-in` | `read-status`, `read-log` |
 
 A function an adapter leaves out, such as `approve` and `merge` on both, is answered `NotSupported` before its forge
 is asked anything.
@@ -43,15 +43,34 @@ project file's `builds.credential` gives.
   `GitHub refused this credential /repos/<owner>/<name>/git/ref/heads/<branch> (403): Resource not accessible by
   personal access token. A build reader needs Actions: Read and Contents: Read on <owner>/<name>`.
 
+### Signing in at GitHub
+
+- **The grant**: `sign-in` answers GitHub's device grant at the instance's web host, `https://<host>/login/device/code`
+  and `https://<host>/login/oauth/access_token`, on github.com and on an Enterprise Server alike. The person types a
+  code shown by Porelo into any browser; Porelo runs the grant and renews the token, the adapter only describes it.
+- **The address** `sign-in` takes is the instance's web address, such as `https://github.com/`; the API's address,
+  `https://api.github.com` or `https://<host>/api/v3`, is refused before anything is answered.
+- **The client** is a GitHub App with the device flow enabled and no client secret. The adapter answers the client
+  id Porelo gives from the person's settings for the instance, so an organization may sign in with an App of its
+  own. With none given, it answers Porelo's own App at github.com, whose public client id it ships, and none at an
+  Enterprise Server, whose App its administrator registers.
+- **What the token reaches**: no scopes are asked, since an App's user token reaches what both the App's
+  permissions and the person's own access allow, on the repositories where the App is installed. The App needs the
+  permissions of the table above, plus **Contents: Read and write** for Porelo's push.
+- **How long it holds**: Porelo's App at github.com issues user tokens that do not expire; they hold until they
+  are revoked. An Enterprise Server's App with expiring user tokens on issues one for eight hours with a refresh
+  token, which Porelo uses at the token URL.
+- **`account`** answers whose a token is, by `GET /user`: the account's numeric id and login. A token GitHub does not
+  know is answered `CredentialRefused`.
+
 ### Opening the task's pull request on GitHub
 
 The GitHub adapter opens the pull request from a task's branch through its review service (function `open`), with
-the review token and the API Porelo lends for the call.
+the review token Porelo lends for the call, at the instance the call names.
 
 - **The upstream** may be the repository's web address, or its ssh address, `[user@]<host>:<owner>/<name>[.git]` or
   `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be the instance's web host, `github.com` or
-  the host of an Enterprise Server's `https://<host>/api/v3`; any other is refused before a request, and the token
-  goes only to the API.
+  an Enterprise Server's host; any other is refused before a request, and the token goes only to the API.
 - **The branch** is one git would name: segments of letters, digits, `.`, `_` and `-`, none empty or starting with a
   dot.
 - **Into the default branch**, under whatever name GitHub gives it: it answers the pull request already open from
@@ -71,7 +90,10 @@ the review token and the API Porelo lends for the call.
 ### A pull request's review on GitHub
 
 Beside the build, the GitHub adapter serves one person's review of a pull request in Porelo's review profile 2. The
-token is lent for each call and kept by neither side.
+token is lent for each call and kept by neither side. Each call names the instance by its web address,
+`https://github.com/` or an Enterprise Server's `https://<host>[:<port>]/`, and the adapter asks its API,
+`https://api.github.com` or `https://<host>[:<port>]/api/v3`; an empty address, the API's own address or anything
+else is refused before a request.
 
 - **A pull request's facts**: its repository, head, base, merge base, state, and whether GitHub counts it approved at
   its head: every reviewer's last verdict on that commit is an approval. Once merged, also its merge commit and the
@@ -142,7 +164,7 @@ The adapter reads each workflow's single status.
 ### Opening the task's pull request
 
 The Forgejo adapter opens the pull request from a task's branch through its review service (function `open`), with
-the review token and the API Porelo lends for the call.
+the review token Porelo lends for the call, at the instance the call names.
 
 - **The upstream** may be the repository's web address on the API's origin, or its ssh address,
   `[user@]<host>:<owner>/<name>[.git]` or `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be
@@ -160,7 +182,7 @@ the review token and the API Porelo lends for the call.
   Forgejo, and the answer is `CredentialRefused`.
 - **Its address** is the pull request's on the API's own origin, `<web root>/<owner>/<name>/pulls/<number>`, as the
   open pull request of a branch is named.
-- **On this machine**: an API `http://127.0.0.1:<port>/api/v1` on the loopback interface opens it too, as
+- **On this machine**: an instance `http://127.0.0.1:<port>/` on the loopback interface opens it too, as
   [Addresses for a review](#addresses-for-a-review) says.
 
 ### A pull request's review on Forgejo
@@ -190,16 +212,31 @@ What Forgejo's API cannot do:
 
 #### Addresses for a review
 
-- **Https, or http on the loopback interface**: the API must be `https://<host>[:<port>][/<prefix>]/api/v1`, or
-  the same on `http` at `127.0.0.1`, `[::1]` or `localhost`, where a host's own Forgejo answers; the pull request's
-  address, and an upstream named by its web address, must lie on the same origin and prefix. Anything else, http
-  elsewhere included, is refused before a request, so the token never crosses a network in the clear.
+- **The instance's web root**: each review call names the instance, `https://<host>[:<port>][/<prefix>]/`, or the
+  same on `http` at `127.0.0.1`, `[::1]` or `localhost`, where a host's own Forgejo answers, and the adapter asks its
+  API at `api/v1/` below it. The pull request's address, and an upstream named by its web address, must lie on the
+  same origin and prefix. Anything else, an empty address, the API's own address and http elsewhere included, is
+  refused before a request, so the token never crosses a network in the clear.
 - **A Forgejo on http at the loopback interface** opens the task's pull request and finds the open one of a
   branch, but its review is not read: the review contract names a pull request's repository by https only.
-- **An empty API**, which the contract reads as the forge's own, is the API at the origin of the address the call
-  names: `https://<host>[:<port>]/api/v1` for the pull request's address, or the upstream's for the open pull
-  request of a branch. An instance under a path prefix needs its API named.
-- **Where the token goes**: then to that address's host, so Porelo names only addresses on its own forge's host.
+
+#### Signing in at Forgejo
+
+- **The grant**: Forgejo offers no device grant, so `sign-in` answers the browser grant: the browser goes to
+  `<root>login/oauth/authorize` and comes back to a loopback address on the machine Porelo runs on, with PKCE, and
+  the code becomes a token at `<root>login/oauth/access_token`. Porelo runs the grant and renews the token, the
+  adapter only describes it.
+- **The address** `sign-in` takes is the instance's web root, `https://<host>[:<port>][/<prefix>]/`, or the same over
+  http on the loopback interface; the API's address ending in `api/v1/` is refused.
+- **The client** is the public OAuth2 application the instance's administrator registered once, without a client
+  secret and with a loopback redirect; Forgejo accepts the loopback redirect on any port. The adapter answers the
+  client id Porelo gives from the person's settings for the instance, and none when none is given.
+- **The scopes** asked are `write:repository read:user`, the review token's scopes below; Forgejo holds a signed-in
+  token to them, so it writes no issue and reads no organization.
+- **How long it holds**: Forgejo's access token holds for an hour by default and comes with a refresh token, which
+  Porelo uses at the token URL without a client secret.
+- **`account`** answers whose a token is, by `GET /api/v1/user`: the account's id and login. A token Forgejo refuses,
+  such as one of a deleted application, is answered `CredentialRefused`.
 
 #### Token scopes for a review
 

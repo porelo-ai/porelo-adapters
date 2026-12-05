@@ -17,11 +17,13 @@ import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.forge.github.replay.ReplayHttpClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class GitHubReviewReaderTest {
 
     private static final ForgeAccess ACCESS =
-            new ForgeAccess("https://host-1.example.org/api/v3", "ghp_lentForThisCallOnly0123");
+            new ForgeAccess("https://host-1.example.org/", "ghp_lentForThisCallOnly0123");
 
     private static final String PULL =
             "https://host-1.example.org/fixture-org/fixture-repo/pull/11";
@@ -375,7 +377,7 @@ class GitHubReviewReaderTest {
     }
 
     @Test
-    void anEmptyApiIsGitHubsOwn() {
+    void githubComsAddressIsAskedAtItsApiHost() {
         final ReplayHttpClient http = new ReplayHttpClient();
         http.answer(404, Map.of(), "{\"message\":\"Not Found\"}");
 
@@ -383,12 +385,29 @@ class GitHubReviewReaderTest {
                         () ->
                                 new GitHubReviewReader(() -> http)
                                         .pullRequest(
-                                                new ForgeAccess("", "ghp_lent0123456789"),
+                                                new ForgeAccess(
+                                                        "https://github.com/",
+                                                        "ghp_lent0123456789"),
                                                 "https://github.com/example-org/example-repo/pull/3"))
                 .isInstanceOf(ForgeReviewRefused.class)
                 .extracting(e -> ((ForgeReviewRefused) e).reason())
                 .isEqualTo(ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         assertThat(http.requests().get(0).uri().getHost()).isEqualTo("api.github.com");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "https://api.github.com", "https://host-1.example.org/api/v3"})
+    void anApiThatNamesNoInstanceIsRefusedBeforeAnyRequest(final String api) {
+        final ReplayHttpClient http = new ReplayHttpClient();
+
+        assertThatThrownBy(
+                        () ->
+                                new GitHubReviewReader(() -> http)
+                                        .pullRequest(
+                                                new ForgeAccess(api, "ghp_lent0123456789"),
+                                                "https://github.com/example-org/example-repo/pull/3"))
+                .isInstanceOf(GitHubReview.InvalidArgument.class);
+        assertThat(http.requests()).isEmpty();
     }
 
     /** The head of the recorded pull request, as GitHub answered it when it was recorded. */

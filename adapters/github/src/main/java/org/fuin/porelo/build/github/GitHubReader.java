@@ -21,8 +21,10 @@ import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
+import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
@@ -56,7 +58,9 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                             "open",
                             "comment",
                             "thread-open",
-                            "thread-resolve"),
+                            "thread-resolve",
+                            "account",
+                            "sign-in"),
                     AdapterDescription.Service.of(
                             ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
 
@@ -200,6 +204,18 @@ public final class GitHubReader implements BuildReader, ReviewReader {
     @Override
     public ReviewFacts pullRequest(final ForgeAccess access, final String url) {
         return review.pullRequest(access, url);
+    }
+
+    /** Returns the account the lent token stands for, as {@link GitHubReviewReader} reads it. */
+    @Override
+    public ReviewAccount account(final ForgeAccess access) {
+        return review.account(access);
+    }
+
+    /** Describes how the instance grants a token to a person's sign-in; asks GitHub nothing. */
+    @Override
+    public SignInGrant signIn(final String api, final @Nullable String clientId) {
+        return review.signIn(api, clientId);
     }
 
     /** Returns the open pull request from a branch, opening none. */

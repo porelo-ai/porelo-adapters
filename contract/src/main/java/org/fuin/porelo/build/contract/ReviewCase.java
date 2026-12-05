@@ -37,7 +37,9 @@ record ReviewCase(
                     "Resolve", "thread-resolve",
                     "OpenPullRequest", "open",
                     "Approve", "approve",
-                    "Merge", "merge");
+                    "Merge", "merge",
+                    "Account", "account",
+                    "SignIn", "sign-in");
 
     static List<ReviewCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
@@ -115,7 +117,15 @@ record ReviewCase(
         if (document != null) {
             call.put("document", Json.write(document));
         }
-        call.put("api", forge.api());
+        if (method.equals(ReviewProtocol.SIGN_IN)) {
+            // A sign-in is asked before any token exists, at the instance's address the case names.
+            if (!(call.get("api") instanceof String)) {
+                throw new IOException("A sign-in case names the instance's address as its api");
+            }
+            return call;
+        }
+        // Every review call names the instance by its address; the adapter derives its API from it.
+        call.put("api", forge.origin() + "/");
         call.put("token", forge.token());
         return call;
     }

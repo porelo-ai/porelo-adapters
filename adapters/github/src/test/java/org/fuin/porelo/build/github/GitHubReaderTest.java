@@ -76,7 +76,7 @@ class GitHubReaderTest {
         assertThat(
                         opening.open(
                                 new org.fuin.porelo.build.api.ForgeAccess(
-                                        "https://host-1.example.org/api/v3", "secret-token"),
+                                        "https://host-1.example.org/", "secret-token"),
                                 "git@host-1.example.org:fixture-org/fixture-repo.git",
                                 "porelo/t",
                                 null))

@@ -1,0 +1,2 @@
+title: Every review call names the instance by its web address, from which the GitHub and Forgejo adapters derive their API, and an empty or other address is refused before any request.
+type: changed

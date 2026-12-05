@@ -46,7 +46,17 @@ class ReviewCaseTest {
                         "pull-request-refused",
                         "pull-request-opened-github",
                         "pull-request-open-github",
-                        "pull-request-refused-github");
+                        "pull-request-refused-github",
+                        "sign-in-github",
+                        "sign-in-github-no-client",
+                        "account-github",
+                        "account-refused-github",
+                        "sign-in-forgejo",
+                        "sign-in-forgejo-no-client",
+                        "sign-in-refused-github",
+                        "sign-in-refused-forgejo",
+                        "account-forgejo",
+                        "account-refused-forgejo");
         for (final ReviewCase test : cases) {
             final Path directory = scratch.resolve(test.name());
             test.install(directory);

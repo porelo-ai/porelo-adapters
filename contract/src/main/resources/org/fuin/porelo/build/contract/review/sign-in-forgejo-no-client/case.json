@@ -1,0 +1,17 @@
+{
+  "method": "SignIn",
+  "forge": "forgejo",
+  "parameters": {
+    "api": "{{web}}/"
+  },
+  "expected": {
+    "answer": {
+      "kind": "browser",
+      "authorizationUrl": "{{web}}/login/oauth/authorize",
+      "tokenUrl": "{{web}}/login/oauth/access_token",
+      "scopes": "write:repository read:user"
+    }
+  },
+  "exchanges": [],
+  "source": "Without a client id from the person's settings the grant names none, which Porelo refuses by that setting; no request reaches the forge."
+}

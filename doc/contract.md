@@ -109,7 +109,8 @@ The questions, verdicts, refusals and answer rules are fixed in the suite. Each 
 Each published review case names its method, the forge its exchanges were recorded on, its parameters and the
 expected answer or error. A case runs for an adapter of that forge whose declared describe names the case's function:
 `read` for `PullRequest`, `PullRequestOf` and `Comments`, `thread-open` for a `Post` with `opens` true, `comment`
-for one with `opens` false, `thread-resolve` for `Resolve`, `open` for `OpenPullRequest`. Its forge is served over TLS at the
+for one with `opens` false, `thread-resolve` for `Resolve`, `open` for `OpenPullRequest`, `account` for `Account`
+and `sign-in` for `SignIn`. Its forge is served over TLS at the
 adapter's `reviewApiPath()`, and a write's recorded request body must equal the one sent.
 
 The cases for opening a pull request were recorded with the branch `porelo/t` and no title given: the Forgejo ones on
@@ -125,6 +126,22 @@ the repository `core/probe`, the GitHub ones, named with the suffix `-github`, o
 Each GitHub case records the same, as `pull-request-opened-github`, `pull-request-open-github` and
 `pull-request-refused-github`; `adapters/github/src/test/record/record-github-pulls.sh` makes the recordings and
 `convert-github-pulls.py` turns them into the exchange files.
+
+The cases for signing in and for the account a token stands for, each for GitHub and Forgejo by its suffix:
+
+| Case | What it checks |
+|---|---|
+| `sign-in-<forge>` | the grant at the instance's own address, with the client id given; no request reaches the forge |
+| `sign-in-<forge>-no-client` | the same grant naming no client id when none is given |
+| `sign-in-refused-<forge>` | the API's address given as the instance's, refused before any request |
+| `account-<forge>` | `GET /user` answered with the token's account id and login |
+| `account-refused-<forge>` | a token the forge refuses, answered `CredentialRefused` |
+
+`adapters/github/src/test/record/record-github-user.py` records the GitHub account cases on github.com and puts an
+invented account in place of the real one. `adapters/forgejo/src/test/record/record-forgejo-sign-in.py` records the
+Forgejo ones in a Forgejo 17 pod: it signs in with the browser grant and PKCE as Porelo does, checks that the token
+reaches what the adapter does and no more and that it renews, and records the refusal after the application is
+deleted.
 
 ## Expected recording values
 

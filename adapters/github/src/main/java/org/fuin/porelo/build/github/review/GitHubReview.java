@@ -111,6 +111,22 @@ public final class GitHubReview {
     }
 
     /**
+     * Reads the account the token stands for.
+     *
+     * @param api The REST base URL.
+     * @param token The token lent for this call.
+     * @return Its account.
+     */
+    public PullRequestFacts.Account account(String api, String token) {
+        final HttpClient within = oneCall();
+        final URI base = base(api);
+        // GET /user has nothing to miss: a 404 there says the token reaches no account.
+        return reading(
+                () -> new PullRequestFacts(rest(base, within)).account(token),
+                ReviewFailure.Kind.CREDENTIAL_REFUSED);
+    }
+
+    /**
      * Finds the open pull request from a branch into a repository, opening none.
      *
      * @param api The REST base URL.

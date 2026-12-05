@@ -91,7 +91,7 @@ class GitHubReviewProcessTest {
             assertThatThrownBy(
                             () ->
                                     reader.resolve(
-                                            new ForgeAccess("https://127.0.0.1:9/api/v3", TOKEN),
+                                            new ForgeAccess("https://127.0.0.1:9/", TOKEN),
                                             "https://127.0.0.1:9/example-org/example-repo/pull/1",
                                             "17"))
                     .as("the thread is looked up before any write, and the forge is not there")

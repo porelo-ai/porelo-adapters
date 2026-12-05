@@ -1,0 +1,19 @@
+{
+  "method": "SignIn",
+  "forge": "github",
+  "parameters": {
+    "api": "{{web}}/",
+    "clientId": "fixture-client-id"
+  },
+  "expected": {
+    "answer": {
+      "kind": "device",
+      "authorizationUrl": "{{web}}/login/device/code",
+      "tokenUrl": "{{web}}/login/oauth/access_token",
+      "clientId": "fixture-client-id",
+      "scopes": ""
+    }
+  },
+  "exchanges": [],
+  "source": "GitHub's device grant at the instance's own web host; no request reaches the forge."
+}

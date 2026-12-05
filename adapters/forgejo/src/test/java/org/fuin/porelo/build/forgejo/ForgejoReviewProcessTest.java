@@ -28,7 +28,7 @@ class ForgejoReviewProcessTest {
     private static final String TOKEN = "0123456789abcdef0123456789abcdef01234567";
 
     // Port 9 answers nothing: whatever reaches Forgejo here fails as unreachable.
-    private static final ForgeAccess ACCESS = new ForgeAccess("https://127.0.0.1:9/api/v1", TOKEN);
+    private static final ForgeAccess ACCESS = new ForgeAccess("https://127.0.0.1:9/", TOKEN);
 
     private static final String PULL = "https://127.0.0.1:9/core/probe/pulls/1";
 
@@ -96,12 +96,7 @@ class ForgejoReviewProcessTest {
         try (InstalledReviewReader reader = reader()) {
             assertThat(reader.serves("comment")).as("the describe leaves replies out").isFalse();
             assertThatThrownBy(
-                            () ->
-                                    reader.post(
-                                            new ForgeAccess(web + "/api/v1", TOKEN),
-                                            pull,
-                                            reply,
-                                            true))
+                            () -> reader.post(new ForgeAccess(web + "/", TOKEN), pull, reply, true))
                     .as("the call opens a thread, its document answers one: the adapter refuses it")
                     .isInstanceOfSatisfying(
                             ForgeReviewRefused.class,

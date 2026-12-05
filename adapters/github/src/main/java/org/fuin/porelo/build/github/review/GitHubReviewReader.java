@@ -10,8 +10,10 @@ import java.util.function.Supplier;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
+import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
@@ -27,9 +29,6 @@ import org.jspecify.annotations.Nullable;
  * failure by the contract's errors.
  */
 public final class GitHubReviewReader implements ReviewReader {
-
-    /** GitHub's own REST base, for an empty {@code api}. */
-    public static final String PUBLIC_API = "https://api.github.com";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -79,6 +78,18 @@ public final class GitHubReviewReader implements ReviewReader {
                 facts.mergedHead(),
                 facts.decidedAt(),
                 account == null ? null : new ReviewFacts.Account(account.id(), account.login()));
+    }
+
+    @Override
+    public ReviewAccount account(ForgeAccess access) {
+        final PullRequestFacts.Account account =
+                answering(() -> review.account(api(access), access.token()));
+        return new ReviewAccount(account.id(), account.login());
+    }
+
+    @Override
+    public SignInGrant signIn(String api, @Nullable String clientId) {
+        return GitHubSignIn.grant(api, clientId);
     }
 
     @Override
@@ -138,8 +149,9 @@ public final class GitHubReviewReader implements ReviewReader {
                 });
     }
 
+    /** The REST base of the instance the call names; anything else is refused before a request. */
     private static String api(ForgeAccess access) {
-        return access.api().isEmpty() ? PUBLIC_API : access.api();
+        return GitHubInstance.restBase(access.api());
     }
 
     private static <T> T answering(Supplier<T> call) {

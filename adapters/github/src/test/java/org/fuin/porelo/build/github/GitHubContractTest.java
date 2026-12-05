@@ -32,7 +32,9 @@ class GitHubContractTest extends AdapterContract {
                         "open",
                         "comment",
                         "thread-open",
-                        "thread-resolve"),
+                        "thread-resolve",
+                        "account",
+                        "sign-in"),
                 AdapterDescription.Service.of(
                         ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
     }

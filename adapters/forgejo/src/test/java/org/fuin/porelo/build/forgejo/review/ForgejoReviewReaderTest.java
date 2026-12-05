@@ -22,6 +22,8 @@ import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.forge.forgejo.RateLimit;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The review contract over Forgejo's answers, replayed: checks before a request, facts, pages,
@@ -34,7 +36,7 @@ class ForgejoReviewReaderTest {
     private static final String TOKEN = "0123456789abcdef0123456789abcdef01234567";
 
     private static final ForgeAccess ACCESS =
-            new ForgeAccess("https://forgejo.example.org/api/v1", TOKEN);
+            new ForgeAccess("https://forgejo.example.org/", TOKEN);
 
     private static final String PULL = "https://forgejo.example.org/core/probe/pulls/1";
 
@@ -55,7 +57,7 @@ class ForgejoReviewReaderTest {
     @Test
     void anApiThatIsNotHttpsIsRefusedBeforeAnyRequestWithoutTheToken() {
         final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
-        final ForgeAccess plain = new ForgeAccess("http://forgejo.example.org/api/v1", TOKEN);
+        final ForgeAccess plain = new ForgeAccess("http://forgejo.example.org/", TOKEN);
 
         assertThatThrownBy(() -> reader(http).pullRequest(plain, PULL))
                 .as("the token never travels in the clear")
@@ -82,14 +84,14 @@ class ForgejoReviewReaderTest {
     }
 
     @Test
-    void anEmptyApiIsTheApiAtThePullRequestsOrigin() throws IOException {
+    void theInstancesAddressIsAskedAtItsApi() throws IOException {
         final ReplayedForgejo.RecordingHttpClient http = recordedFacts();
 
-        final ReviewFacts facts = reader(http).pullRequest(new ForgeAccess("", TOKEN), PULL);
+        final ReviewFacts facts = reader(http).pullRequest(ACCESS, PULL);
 
         assertThat(facts.head()).as("the pull request was read").isEqualTo(HEAD);
         assertThat(http.requests)
-                .as("Porelo names no API, so the instance's own at the address's origin is asked")
+                .as("Porelo names the instance, whose API lies at api/v1 below it")
                 .allSatisfy(
                         r ->
                                 assertThat(r.uri().toString())
@@ -97,31 +99,32 @@ class ForgejoReviewReaderTest {
                                         .startsWith("https://forgejo.example.org/api/v1/"));
     }
 
-    @Test
-    void anEmptyApiForAnAddressOnPlainHttpIsRefusedBeforeAnyRequest() {
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "",
+                "https://forgejo.example.org/api/v1",
+                "https://forgejo.example.org/api/v1/"
+            })
+    void anApiThatNamesNoInstanceIsRefusedBeforeAnyRequest(final String api) {
         final ReplayedForgejo.RecordingHttpClient http = new ReplayedForgejo.RecordingHttpClient();
 
-        assertThatThrownBy(
-                        () ->
-                                reader(http)
-                                        .pullRequest(
-                                                new ForgeAccess("", TOKEN),
-                                                "http://forgejo.example.org/core/probe/pulls/1"))
-                .as("the token never travels in the clear, whatever names the instance")
+        assertThatThrownBy(() -> reader(http).pullRequest(new ForgeAccess(api, TOKEN), PULL))
+                .as("the token goes only to an instance Porelo names")
                 .isInstanceOf(ForgejoReviewReader.InvalidArgument.class)
                 .hasMessageNotContaining(TOKEN);
         assertThat(http.requests).as("nothing is sent").isEmpty();
     }
 
     @Test
-    void anEmptyApiFindsTheBranchsPullRequestAtTheUpstreamsOrigin() throws IOException {
+    void theBranchsPullRequestIsLookedForAtTheInstance() throws IOException {
         final ReplayedForgejo.RecordingHttpClient http =
                 new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(200, "[]"));
 
         assertThat(
                         reader(http)
                                 .pullRequestOf(
-                                        new ForgeAccess("", TOKEN),
+                                        ACCESS,
                                         "https://forgejo.example.org/core/probe.git",
                                         "feature"))
                 .as("no open pull request in the list answered")
@@ -220,7 +223,7 @@ class ForgejoReviewReaderTest {
     void aForgejoOnTheLoopbackAddressIsAskedOverHttp() {
         final ReplayedForgejo.RecordingHttpClient http =
                 new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(404, "{}"));
-        final ForgeAccess loopback = new ForgeAccess("http://127.0.0.1:3997/api/v1", TOKEN);
+        final ForgeAccess loopback = new ForgeAccess("http://127.0.0.1:3997/", TOKEN);
 
         assertThatThrownBy(
                         () ->

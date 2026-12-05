@@ -1,0 +1,12 @@
+{
+  "recorded": true,
+  "source": "Forgejo 17.0.0 in podman, 2026-12-05",
+  "capture": "user-revoked-token",
+  "method": "GET",
+  "path": "/api/v1/user",
+  "status": 401,
+  "headers": {
+    "content-type": "application/json;charset=utf-8"
+  },
+  "body": "{\"message\":\"oauth2 grant not found or revoked\\naccess token does not exist [sha: {{token}}]\\ntoken is unverifiable: error while executing keyfunc: unexpected signing method: RS256\\ntask with token \\\"{{token}}\\\": resource does not exist\\nauthorized integration: parse JWT error: token is unverifiable: error while executing keyfunc: invalid `iss` claim: \\\"\\\"\",\"url\":\"http://127.0.0.1:3997/api/swagger\"}\n"
+}

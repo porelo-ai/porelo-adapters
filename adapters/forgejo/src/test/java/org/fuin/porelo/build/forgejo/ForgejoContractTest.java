@@ -25,7 +25,13 @@ class ForgejoContractTest extends AdapterContract {
                 "forgejo",
                 List.of("https://<host>/"),
                 AdapterDescription.Service.of(
-                        ForgeContracts.REVIEW, List.of("token"), "read", "open", "thread-open"),
+                        ForgeContracts.REVIEW,
+                        List.of("token"),
+                        "read",
+                        "open",
+                        "thread-open",
+                        "account",
+                        "sign-in"),
                 AdapterDescription.Service.of(
                         ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
     }

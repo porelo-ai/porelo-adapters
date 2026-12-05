@@ -1,0 +1,15 @@
+{
+  "method": "Account",
+  "forge": "github",
+  "parameters": {},
+  "expected": {
+    "answer": {
+      "id": "3",
+      "login": "fixture-reviewer"
+    }
+  },
+  "exchanges": [
+    "01.json"
+  ],
+  "source": "Recorded on github.com: GET /user names the account the token stands for, its id and login."
+}

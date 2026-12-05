@@ -1,0 +1,16 @@
+{
+  "method": "SignIn",
+  "forge": "forgejo",
+  "parameters": {
+    "api": "{{web}}/api/v1/",
+    "clientId": "fixture-client-id"
+  },
+  "expected": {
+    "error": "Failed",
+    "fields": {
+      "message": "{{message}}"
+    }
+  },
+  "exchanges": [],
+  "source": "A sign-in names the instance's web address, never the REST base; it is refused before any request."
+}

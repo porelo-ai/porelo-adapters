@@ -1,0 +1,13 @@
+{
+  "method": "Account",
+  "forge": "github",
+  "parameters": {},
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  },
+  "exchanges": [
+    "01.json"
+  ],
+  "source": "Recorded on github.com: a token GitHub does not know is refused with Bad credentials."
+}

@@ -26,8 +26,10 @@ import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
+import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
@@ -104,7 +106,7 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     @Override
     public ReviewFacts pullRequest(ForgeAccess access, String url) {
-        final Address at = Address.pullRequest(access.api(), url);
+        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
         final ForgejoClient client = client(at.api());
         return answering(
                 () -> facts(client, access.token(), at),
@@ -112,8 +114,27 @@ public final class ForgejoReviewReader implements ReviewReader {
     }
 
     @Override
+    public ReviewAccount account(ForgeAccess access) {
+        final ForgejoClient client = client(Address.api(ForgejoInstance.restBase(access.api())));
+        // GET /user has nothing to miss: a 404 there says the token reaches no account.
+        final ReviewFacts.@Nullable Account account =
+                answering(
+                        () -> account(client.user(access.token())),
+                        ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
+        if (account == null) {
+            throw new IllegalStateException("Forgejo answered GET /user with no id or login");
+        }
+        return new ReviewAccount(account.id(), account.login());
+    }
+
+    @Override
+    public SignInGrant signIn(String api, @Nullable String clientId) {
+        return ForgejoSignIn.grant(api, clientId);
+    }
+
+    @Override
     public @Nullable String pullRequestOf(ForgeAccess access, String upstream, String branch) {
-        final Address at = Address.repository(access.api(), upstream);
+        final Address at = Address.repository(ForgejoInstance.restBase(access.api()), upstream);
         requireBranch(branch);
         final ForgejoClient client = client(at.api());
         return answering(
@@ -154,7 +175,7 @@ public final class ForgejoReviewReader implements ReviewReader {
     @Override
     public org.fuin.porelo.build.api.PullRequest open(
             ForgeAccess access, String upstream, String branch, @Nullable String title) {
-        final Address at = Address.upstream(access.api(), upstream);
+        final Address at = Address.upstream(ForgejoInstance.restBase(access.api()), upstream);
         requireBranch(branch);
         final HttpClient within = within();
         final ForgejoClient client = client(at.api(), within);
@@ -325,7 +346,7 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     @Override
     public ConversationPage comments(ForgeAccess access, String url, @Nullable String cursor) {
-        final Address at = Address.pullRequest(access.api(), url);
+        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
         final ForgejoClient client = client(at.api());
         final ReviewPage.Page page =
                 answering(
@@ -369,7 +390,7 @@ public final class ForgejoReviewReader implements ReviewReader {
             // Forgejo has no reply to a review comment: refused before anything is judged or sent.
             throw new FunctionNotSupported("comment");
         }
-        final Address at = Address.pullRequest(access.api(), url);
+        final Address at = Address.pullRequest(ForgejoInstance.restBase(access.api()), url);
         final byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
         Submission.requireOpens(bytes, true);
         try {
@@ -689,7 +710,7 @@ public final class ForgejoReviewReader implements ReviewReader {
         private static final Pattern SSH_PATH = Pattern.compile("/([^/]+)/([^/]+?)(?:\\.git)?/?");
 
         static Address pullRequest(String api, String url) {
-            final URI base = api(api.isEmpty() ? atOrigin(url, "url") : api);
+            final URI base = api(api);
             final Matcher m = PULL.matcher(under(base, url, "url"));
             if (!m.matches()) {
                 throw invalid("url");
@@ -703,7 +724,7 @@ public final class ForgejoReviewReader implements ReviewReader {
         }
 
         static Address repository(String api, String upstream) {
-            final URI base = api(api.isEmpty() ? atOrigin(upstream, "upstream") : api);
+            final URI base = api(api);
             final Matcher m = REPOSITORY.matcher(under(base, upstream, "upstream"));
             if (!m.matches()) {
                 throw invalid("upstream");
@@ -744,9 +765,6 @@ public final class ForgejoReviewReader implements ReviewReader {
         }
 
         private static Address onHost(String api, String host, String owner, String repo) {
-            if (api.isEmpty()) {
-                throw invalid("upstream");
-            }
             final URI base = api(api);
             if (!host.equalsIgnoreCase(base.getHost())) {
                 throw invalid("upstream");
@@ -798,28 +816,6 @@ public final class ForgejoReviewReader implements ReviewReader {
                 throw invalid("api");
             }
             return base;
-        }
-
-        /**
-         * The API at an address's own origin: Porelo names no API for a Forgejo, the contract's
-         * empty one being the forge's own, and an instance under a path prefix needs it named.
-         */
-        private static String atOrigin(String address, String parameter) {
-            final URI given;
-            try {
-                given = new URI(address);
-            } catch (URISyntaxException ex) {
-                throw invalid(parameter);
-            }
-            if (!"https".equals(given.getScheme())
-                    || given.getHost() == null
-                    || given.getRawUserInfo() != null) {
-                throw invalid(parameter);
-            }
-            return "https://"
-                    + given.getHost()
-                    + (given.getPort() < 0 ? "" : ":" + given.getPort())
-                    + "/api/v1";
         }
 
         /** Whether a host is the loopback interface. */

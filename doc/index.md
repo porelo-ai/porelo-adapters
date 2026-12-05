@@ -39,7 +39,8 @@ The Forgejo adapter answers on one line, shown here wrapped:
   "adapter": "forgejo",
   "services": [
     {"name": "review", "contract": "Review", "version": 2,
-     "functions": ["read", "open", "thread-open"], "credentialKinds": ["token"]},
+     "functions": ["read", "open", "thread-open", "account", "sign-in"],
+     "credentialKinds": ["token"]},
     {"name": "build", "contract": "Build", "version": 3,
      "functions": ["read-status", "read-log"], "credentialKinds": ["token"]}
   ],
@@ -49,8 +50,8 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Review functions | Build functions | Git addresses |
 |---|---|---|---|
-| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
-| `forgejo` | `read`, `open`, `thread-open` | `read-status`, `read-log` | `https://<host>/` |
+| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
+| `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in` | `read-status`, `read-log` | `https://<host>/` |
 
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.

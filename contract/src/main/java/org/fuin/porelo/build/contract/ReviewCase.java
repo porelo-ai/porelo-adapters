@@ -7,38 +7,87 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.fuin.porelo.build.api.ReviewProtocol;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.wire.Json;
+import org.fuin.porelo.wire.adapter.ServiceContract;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One published review call: the forge whose adapter answers it on a faked client, and the function
- * of the review contract it exercises, so it runs only for an adapter of that forge whose describe
- * names it.
+ * One published call of a forge adapter's review, directory or administration service: the forge
+ * whose adapter answers it on a faked client, the service and the function of its contract it
+ * exercises, so it runs only for an adapter of that forge whose describe names it.
+ *
+ * <p>A case names its service in {@code service}, {@code review} when it names none. One that lends
+ * no token, as the directory's profile and keys may be asked, says {@code withoutToken}. One that
+ * sends a write names in {@code writes} the forge-client calls the write makes, in order, and the
+ * suite holds the adapter to exactly those; a case without it leaves the writes unchecked.
  */
 record ReviewCase(
         String name,
+        String service,
         String method,
         String forge,
         String function,
         Map<String, Object> parameters,
+        boolean withoutToken,
+        @Nullable List<String> writes,
         ReviewExpectation expected) {
 
     private static final String RESOURCES = "/org/fuin/porelo/build/contract/review/";
 
     /** The function each review method needs; a post's depends on its document. */
     private static final Map<String, String> FUNCTIONS =
-            Map.of(
-                    "PullRequest", "read",
-                    "PullRequestOf", "read",
-                    "Comments", "read",
-                    "Post", "thread-open",
-                    "Resolve", "thread-resolve",
-                    "OpenPullRequest", "open",
-                    "Approve", "approve",
-                    "Merge", "merge",
-                    "Account", "account",
-                    "SignIn", "sign-in");
+            Map.ofEntries(
+                    Map.entry("PullRequest", "read"),
+                    Map.entry("PullRequestOf", "read"),
+                    Map.entry("Comments", "read"),
+                    Map.entry("Post", "thread-open"),
+                    Map.entry("Resolve", "thread-resolve"),
+                    Map.entry("OpenPullRequest", "open"),
+                    Map.entry("Approve", "approve"),
+                    Map.entry("Merge", "merge"),
+                    Map.entry("Account", "account"),
+                    Map.entry("SignIn", "sign-in"),
+                    Map.entry("PullRequests", "list"),
+                    Map.entry("Close", "close"),
+                    Map.entry("Fork", "fork"),
+                    Map.entry("Profile", "profile"),
+                    Map.entry("Keys", "keys"),
+                    Map.entry("Membership", "membership"),
+                    Map.entry("Reach", "reach"),
+                    Map.entry("Repositories", "repositories"),
+                    Map.entry("Installation", "installation"),
+                    Map.entry("Revision", "revision"),
+                    Map.entry("DeployKeys", "deploy-keys"),
+                    Map.entry("AddDeployKey", "deploy-keys"),
+                    Map.entry("RemoveDeployKey", "deploy-keys"),
+                    Map.entry("CreateRepository", "repository-create"));
+
+    /** The services a case may name. */
+    private static final List<String> SERVICES = List.of("review", "directory", "admin");
+
+    /** The directory service's methods; the administration service's follow. */
+    private static final Set<String> DIRECTORY =
+            Set.of(
+                    "Profile",
+                    "Keys",
+                    "Membership",
+                    "Reach",
+                    "Repositories",
+                    "Installation",
+                    "Revision");
+
+    private static final Set<String> ADMIN =
+            Set.of("DeployKeys", "AddDeployKey", "RemoveDeployKey", "CreateRepository");
+
+    /** The methods that may be asked without a token. */
+    private static final Set<String> TOKENLESS = Set.of("Profile", "Keys");
+
+    private static String serviceOf(final String method) {
+        return DIRECTORY.contains(method)
+                ? "directory"
+                : ADMIN.contains(method) ? "admin" : "review";
+    }
 
     static List<ReviewCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
@@ -62,22 +111,65 @@ record ReviewCase(
                         "A review case names the forge whose adapter answers it: " + name);
             }
             final Map<String, Object> parameters = object(definition.get("parameters"));
-            if (!definition.keySet().equals(Set.of("method", "forge", "parameters", "expected"))) {
+            final Set<String> optional = Set.of("service", "withoutToken", "writes");
+            final Set<String> required = Set.of("method", "forge", "parameters", "expected");
+            if (!definition.keySet().containsAll(required)
+                    || !required.containsAll(
+                            definition.keySet().stream()
+                                    .filter(key -> !optional.contains(key))
+                                    .collect(java.util.stream.Collectors.toSet()))) {
                 throw new IOException(
-                        "A review case holds its method, forge, parameters and expected answer"
-                                + " alone: "
+                        "A case holds its method, forge, parameters and expected answer, and"
+                                + " may name its service, say it lends no token and list its"
+                                + " writes, alone: "
                                 + name);
             }
+            final Object named = definition.getOrDefault("service", "review");
+            if (!(named instanceof String service) || !SERVICES.contains(service)) {
+                throw new IOException(
+                        "A case names the review, directory or admin service: " + name);
+            }
+            final Object tokenless = definition.getOrDefault("withoutToken", Boolean.FALSE);
+            if (!(tokenless instanceof Boolean withoutToken)) {
+                throw new IOException("A case says withoutToken with true or false: " + name);
+            }
+            if (!service.equals(serviceOf(method))) {
+                throw new IOException(
+                        "The method " + method + " is no " + service + " method: " + name);
+            }
+            if (withoutToken && !TOKENLESS.contains(method)) {
+                throw new IOException("Only a profile or keys case lends no token: " + name);
+            }
+            final @Nullable List<String> writes = writes(definition.get("writes"), name);
+            final String iface =
+                    ServiceContract.named(ForgeContracts.KNOWN, service)
+                            .orElseThrow(() -> new IOException("Unknown service " + service))
+                            .varlinkInterface();
             cases.add(
                     new ReviewCase(
                             name,
-                            ReviewProtocol.INTERFACE + "." + method,
+                            service,
+                            iface + "." + method,
                             forge,
                             function(method, parameters),
                             parameters,
-                            ReviewExpectation.read(object(definition.get("expected")))));
+                            withoutToken,
+                            writes,
+                            ReviewExpectation.read(object(definition.get("expected")), iface)));
         }
         return List.copyOf(cases);
+    }
+
+    private static @Nullable List<String> writes(final @Nullable Object value, final String name)
+            throws IOException {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof List<?> listed)
+                || !listed.stream().allMatch(each -> each instanceof String)) {
+            throw new IOException("A case lists its writes as client call names: " + name);
+        }
+        return listed.stream().map(String.class::cast).toList();
     }
 
     /**
@@ -104,7 +196,7 @@ record ReviewCase(
         if (document != null) {
             call.put("document", Json.write(document));
         }
-        if (method.equals(ReviewProtocol.SIGN_IN)) {
+        if (method.endsWith(".SignIn")) {
             // A sign-in is asked before any token exists, at the instance's address the case names.
             if (!(call.get("api") instanceof String)) {
                 throw new IOException("A sign-in case names the instance's address as its api");
@@ -113,7 +205,9 @@ record ReviewCase(
         }
         // Every review call names the instance by its address; the adapter derives its API from it.
         call.put("api", forge.web());
-        call.put("token", forge.token());
+        if (!withoutToken) {
+            call.put("token", forge.token());
+        }
         return call;
     }
 

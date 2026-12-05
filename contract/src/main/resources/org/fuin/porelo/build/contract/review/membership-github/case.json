@@ -1,0 +1,14 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "forge": "github",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "answer": {
+      "role": "owner"
+    }
+  }
+}

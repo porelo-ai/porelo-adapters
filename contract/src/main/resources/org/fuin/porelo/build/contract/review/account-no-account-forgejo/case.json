@@ -1,0 +1,9 @@
+{
+  "method": "Account",
+  "forge": "forgejo",
+  "parameters": {},
+  "expected": {
+    "error": "NoAccount",
+    "fields": {}
+  }
+}

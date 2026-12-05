@@ -1,0 +1,14 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "forge": "github",
+  "withoutToken": true,
+  "parameters": {
+    "login": "nobody",
+    "kind": "authentication"
+  },
+  "expected": {
+    "error": "NoSuchAccount",
+    "fields": {}
+  }
+}

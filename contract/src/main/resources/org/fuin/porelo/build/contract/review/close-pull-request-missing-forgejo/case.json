@@ -1,0 +1,12 @@
+{
+  "method": "Close",
+  "forge": "forgejo",
+  "parameters": {
+    "url": "{{web}}/core/probe/pulls/11"
+  },
+  "writes": [],
+  "expected": {
+    "error": "NoSuchPullRequest",
+    "fields": {}
+  }
+}

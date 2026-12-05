@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

@@ -20,7 +20,11 @@ class GitHubContractTest extends AdapterContract {
         super(GitHubFakedAdapter.class, "github");
     }
 
-    /** Reading, opening, a reply, a new thread and resolving; neither approving nor merging. */
+    /**
+     * Reading, opening, a reply, a new thread, resolving, listing, closing and forking pull
+     * requests, never approving or merging; every directory read but an organization's
+     * repositories, which GitHub's client does not list; deploy keys and repository creation.
+     */
     @Override
     protected AdapterDescription declared() {
         return AdapterDescription.of(
@@ -35,9 +39,26 @@ class GitHubContractTest extends AdapterContract {
                         "thread-open",
                         "thread-resolve",
                         "account",
-                        "sign-in"),
+                        "sign-in",
+                        "list",
+                        "close",
+                        "fork"),
                 AdapterDescription.Service.of(
-                        ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+                        ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
+                AdapterDescription.Service.of(
+                        ForgeContracts.DIRECTORY,
+                        List.of("token"),
+                        "profile",
+                        "keys",
+                        "membership",
+                        "reach",
+                        "installation",
+                        "revision"),
+                AdapterDescription.Service.of(
+                        ForgeContracts.ADMIN,
+                        List.of("token"),
+                        "deploy-keys",
+                        "repository-create"));
     }
 
     /** The answer the case's scene holds. */

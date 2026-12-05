@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Revision",
+  "forge": "forgejo",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "answer": {
+      "commit": "bb33e12342d6f5235c9c5acddfdb1fc6f86dedfd"
+    }
+  }
+}

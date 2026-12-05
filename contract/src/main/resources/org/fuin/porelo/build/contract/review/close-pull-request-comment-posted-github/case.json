@@ -1,0 +1,14 @@
+{
+  "method": "Close",
+  "forge": "github",
+  "parameters": {
+    "url": "{{web}}/fixture-org/fixture-repo/pull/11",
+    "comment": "Superseded by a newer one."
+  },
+  "writes": [
+    "closePull"
+  ],
+  "expected": {
+    "answer": {}
+  }
+}

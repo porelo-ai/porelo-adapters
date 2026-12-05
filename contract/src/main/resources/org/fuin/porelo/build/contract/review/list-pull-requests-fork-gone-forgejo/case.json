@@ -1,0 +1,26 @@
+{
+  "method": "PullRequests",
+  "forge": "forgejo",
+  "parameters": {
+    "upstream": "{{web}}/core/probe",
+    "state": "open"
+  },
+  "expected": {
+    "answer": {
+      "pullRequests": [
+        {
+          "url": "{{web}}/core/probe/pulls/7",
+          "number": 7,
+          "title": "Title 7",
+          "head": "bb33e12342d6f5235c9c5acddfdb1fc6f86dedfd",
+          "state": "open",
+          "author": "someone",
+          "authorId": "1",
+          "branch": "feature/x",
+          "baseBranch": "main",
+          "openedAt": "2026-12-05T18:50:00Z"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,2 @@
+title: Both adapters serve the administration service, writing a repository's deploy keys and creating a repository, each write sent once.
+type: added

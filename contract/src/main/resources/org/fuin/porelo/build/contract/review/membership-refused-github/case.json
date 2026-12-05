@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "forge": "github",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

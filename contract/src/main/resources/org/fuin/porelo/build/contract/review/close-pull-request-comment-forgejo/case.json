@@ -1,0 +1,15 @@
+{
+  "method": "Close",
+  "forge": "forgejo",
+  "parameters": {
+    "url": "{{web}}/core/probe/pulls/11",
+    "comment": "Superseded by a newer one."
+  },
+  "writes": [
+    "createIssueComment",
+    "closePull"
+  ],
+  "expected": {
+    "answer": {}
+  }
+}

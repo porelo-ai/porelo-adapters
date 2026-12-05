@@ -17,6 +17,7 @@ import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.forge.forgejo.FailureKind;
+import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.ActionRun;
 import org.fuin.porelo.forge.forgejo.model.ActionRunJob;
 import org.jspecify.annotations.Nullable;
@@ -207,6 +208,12 @@ final class ForgejoScenes {
             case "account-forgejo" -> forge.user(user(1, "core"));
             case "account-refused-forgejo" ->
                     forge.user(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
+            case "account-no-account-forgejo" ->
+                    forge.user(
+                            ForgejoException.refused(
+                                    403,
+                                    "token does not have at least one of required scope(s):"
+                                            + " [read:user]"));
             case "pull-request-opened" -> opening(forge).pulls(List.of()).created(numbered(1L));
             case "pull-request-open" ->
                     forge.only(PROBE)
@@ -218,6 +225,7 @@ final class ForgejoScenes {
                             .created(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
             default -> {
                 // The sign-in cases and the retired contracts ask the instance nothing.
+                ForgejoServiceScenes.apply(name, forge);
             }
         }
         return forge;

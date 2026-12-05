@@ -1,0 +1,16 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "forge": "forgejo",
+  "withoutToken": true,
+  "parameters": {
+    "login": "octo",
+    "kind": "signing"
+  },
+  "expected": {
+    "error": "NotSupported",
+    "fields": {
+      "function": "keys:signing"
+    }
+  }
+}

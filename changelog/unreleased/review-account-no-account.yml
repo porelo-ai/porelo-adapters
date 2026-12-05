@@ -1,0 +1,2 @@
+title: Both adapters answer NoAccount when the forge takes a token for the account read but shows no account for it, such as a GitHub app installation token.
+type: added

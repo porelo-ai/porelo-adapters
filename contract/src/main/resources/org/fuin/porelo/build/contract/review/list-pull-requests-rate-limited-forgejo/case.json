@@ -1,0 +1,14 @@
+{
+  "method": "PullRequests",
+  "forge": "forgejo",
+  "parameters": {
+    "upstream": "{{web}}/core/probe",
+    "state": "open"
+  },
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

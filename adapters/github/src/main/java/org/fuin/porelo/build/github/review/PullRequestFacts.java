@@ -1,19 +1,24 @@
 package org.fuin.porelo.build.github.review;
 
 import java.net.URI;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.fuin.porelo.build.api.PullRequestOpening;
 import org.fuin.porelo.build.review.ProfileResult;
+import org.fuin.porelo.build.review.PullOpenings;
 import org.fuin.porelo.build.review.RefusedCharacters;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullRequestReview;
 import org.fuin.porelo.forge.github.model.PullRequestSimple;
+import org.fuin.porelo.forge.github.model.Repository;
+import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -74,6 +79,7 @@ public final class PullRequestFacts {
      * @param mergeCommit The merge commit, once merged and GitHub names one.
      * @param mergedHead The branch the merge went onto, once merged.
      * @param decidedAt When it was merged, or closed without a merge; {@code null} while open.
+     * @param opening Who opened it, from which branch of whose repository, into what and when.
      * @param account The account the token stands for, once read; {@code null} before.
      */
     public record Facts(
@@ -86,6 +92,7 @@ public final class PullRequestFacts {
             @Nullable String mergeCommit,
             @Nullable String mergedHead,
             java.time.@Nullable Instant decidedAt,
+            PullRequestOpening opening,
             @Nullable Account account) {
 
         /**
@@ -105,6 +112,7 @@ public final class PullRequestFacts {
                     mergeCommit,
                     mergedHead,
                     decidedAt,
+                    opening,
                     account);
         }
 
@@ -125,6 +133,7 @@ public final class PullRequestFacts {
                     commit,
                     mergedHead,
                     decidedAt,
+                    opening,
                     account);
         }
     }
@@ -382,6 +391,12 @@ public final class PullRequestFacts {
                 merged ? pull.base().ref() : null,
                 decidedAt(
                         merged ? pull.mergedAt() : "closed".equals(state) ? pull.closedAt() : null),
+                opening(
+                        pull.user(),
+                        pull.head().ref(),
+                        headRepository,
+                        pull.base().ref(),
+                        pull.createdAt()),
                 null);
     }
 
@@ -415,18 +430,37 @@ public final class PullRequestFacts {
      * @param token The token lent for this call.
      * @param upstream The repository.
      * @param branch The branch's name.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
      * @param host The web host, to write the pull request's URL.
      * @return The pull request's URL, or {@code null} when there is none.
      */
-    public @Nullable String openOf(String token, Address upstream, String branch, String host) {
+    public @Nullable String openOf(
+            String token, Address upstream, String branch, @Nullable String from, String host) {
         checkBranch(branch);
+        if (from != null) {
+            checkOwner(from);
+        }
         if (!NAME.matcher(upstream.owner()).matches()
                 || !NAME.matcher(upstream.repo()).matches()
                 || dots(upstream.owner())
                 || dots(upstream.repo())) {
             throw new IllegalArgumentException("not a repository");
         }
-        return openOfChecked(token, upstream, branch, host);
+        return openOfChecked(token, upstream, branch, from, host);
+    }
+
+    /**
+     * Refuses what cannot be a repository owner's login, which also keeps it from altering a
+     * request's path.
+     *
+     * @param owner The login.
+     * @throws IllegalArgumentException If it is none.
+     */
+    public static void checkOwner(String owner) {
+        if (!NAME.matcher(owner).matches() || dots(owner)) {
+            throw new IllegalArgumentException("not an owner");
+        }
     }
 
     /**
@@ -445,13 +479,13 @@ public final class PullRequestFacts {
     }
 
     private @Nullable String openOfChecked(
-            String token, Address upstream, String branch, String host) {
+            String token, Address upstream, String branch, @Nullable String from, String host) {
         final List<PullRequestSimple> open =
                 client.pullsOfHead(
                                 token,
                                 upstream.owner(),
                                 upstream.repo(),
-                                upstream.owner() + ":" + branch,
+                                (from == null ? upstream.owner() : from) + ":" + branch,
                                 "open",
                                 1,
                                 2)
@@ -502,5 +536,25 @@ public final class PullRequestFacts {
             latest.put(reviewer, state);
         }
         return !latest.isEmpty() && latest.values().stream().allMatch("APPROVED"::equals);
+    }
+
+    /**
+     * What GitHub says of where a pull request comes from and when; its head repository is none
+     * once a fork is deleted, and then the owner is not said.
+     */
+    static PullRequestOpening opening(
+            @Nullable SimpleUser user,
+            @Nullable String branch,
+            @Nullable Repository headRepository,
+            @Nullable String base,
+            @Nullable OffsetDateTime created) {
+        final SimpleUser owner = headRepository == null ? null : headRepository.owner();
+        return PullOpenings.of(
+                user == null ? null : user.login(),
+                user == null ? null : user.id(),
+                branch,
+                owner == null ? null : owner.login(),
+                base,
+                created);
     }
 }

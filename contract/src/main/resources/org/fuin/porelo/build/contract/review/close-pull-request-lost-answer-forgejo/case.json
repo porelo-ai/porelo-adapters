@@ -1,0 +1,14 @@
+{
+  "method": "Close",
+  "forge": "forgejo",
+  "parameters": {
+    "url": "{{web}}/core/probe/pulls/11"
+  },
+  "writes": [
+    "closePull"
+  ],
+  "expected": {
+    "error": "WriteOutcomeUnknown",
+    "fields": {}
+  }
+}

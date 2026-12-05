@@ -21,7 +21,22 @@ public final class FakedCase {
     /** The API address a build call names for that instance. */
     public static final String API = "https://forge.example/api/";
 
+    /** The prefix of the line a fake prints for each write its client receives. */
+    public static final String WRITE_LINE = "contract-write: ";
+
     private FakedCase() {}
+
+    /**
+     * Tells the suite that the faked client received a write; a fake calls it for each write call,
+     * and a case that lists its writes is held to them. Prints nothing outside a contract case.
+     *
+     * @param call The client call's name, such as {@code closePull}.
+     */
+    public static void wrote(final String call) {
+        if (System.getProperty(CASE_PROPERTY) != null) {
+            System.err.println(WRITE_LINE + call);
+        }
+    }
 
     /**
      * Returns the case the running executable answers.

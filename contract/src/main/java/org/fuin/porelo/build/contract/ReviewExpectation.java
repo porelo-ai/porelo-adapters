@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
-import org.fuin.porelo.build.api.ReviewProtocol;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.wire.Json;
@@ -22,15 +21,15 @@ import org.jspecify.annotations.Nullable;
 /** Compares the actual wire reply before any installed reader can scrub or reshape it. */
 record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
 
-    static ReviewExpectation read(final Map<String, Object> definition) throws IOException {
+    static ReviewExpectation read(final Map<String, Object> definition, final String iface)
+            throws IOException {
         if (definition.keySet().equals(Set.of("answer"))) {
             return new ReviewExpectation(null, ReviewCase.object(definition.get("answer")));
         }
         if (definition.keySet().equals(Set.of("error", "fields"))
                 && definition.get("error") instanceof String name) {
             return new ReviewExpectation(
-                    ReviewProtocol.INTERFACE + "." + name,
-                    ReviewCase.object(definition.get("fields")));
+                    iface + "." + name, ReviewCase.object(definition.get("fields")));
         }
         throw new IOException("Expected either a review answer or an error with fields");
     }
@@ -56,7 +55,9 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
         secretFree(String.valueOf(actualError), token);
         secretFree(Json.write(parameters), token);
         assertThat(actualError).as("%s answers a named review error", name).isNotNull();
-        assertThat(actualError).as("%s error name", name).isEqualTo(error);
+        assertThat(actualError)
+                .as("%s error name, parameters %s", name, parameters)
+                .isEqualTo(error);
         assertThat(normalized(parameters, fields, new HashSet<>()))
                 .as("%s error fields", name)
                 .isEqualTo(fields);

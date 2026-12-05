@@ -39,10 +39,15 @@ The Forgejo adapter answers on one line, shown here wrapped:
   "adapter": "forgejo",
   "services": [
     {"name": "review", "contract": "Review", "version": 2,
-     "functions": ["read", "open", "thread-open", "account", "sign-in"],
+     "functions": ["read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"],
      "credentialKinds": ["token"]},
     {"name": "build", "contract": "Build", "version": 3,
-     "functions": ["read-status", "read-log"], "credentialKinds": ["token"]}
+     "functions": ["read-status", "read-log"], "credentialKinds": ["token"]},
+    {"name": "directory", "contract": "Directory", "version": 1,
+     "functions": ["profile", "keys", "membership", "reach", "repositories", "revision"],
+     "credentialKinds": ["token"]},
+    {"name": "admin", "contract": "Admin", "version": 1,
+     "functions": ["deploy-keys", "repository-create"], "credentialKinds": ["token"]}
   ],
   "git": {"addresses": ["https://<host>/"]}
 }
@@ -50,8 +55,13 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Review functions | Build functions | Git addresses |
 |---|---|---|---|
-| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
-| `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in` | `read-status`, `read-log` | `https://<host>/` |
+| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
+| `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/` |
+
+| Adapter | Directory functions | Administration functions |
+|---|---|---|
+| `github` | `profile`, `keys`, `membership`, `reach`, `installation`, `revision` | `deploy-keys`, `repository-create` |
+| `forgejo` | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
@@ -83,11 +93,13 @@ write a review comment.
 ## How it works
 
 - **Porelo starts the adapter, reads its describe over `org.fuin.porelo.Adapter1` and speaks
-  `org.fuin.porelo.Build3` and `org.fuin.porelo.Review2` with it** over an owner-only Unix socket, through
+  `org.fuin.porelo.Build3`, `org.fuin.porelo.Review2`, `org.fuin.porelo.Directory1` and
+  `org.fuin.porelo.Admin1` with it**, each as far as its describe names it, over an owner-only Unix socket, through
   `porelo-build-api`.
 - **It answers the head commit of a branch and what the build of a commit did**: the verdict across its workflow
   runs, the failing job, and the last 64 KiB of that job's log. Beside the build, it serves one person's review of a
-  pull request in Porelo's review profile 2.
+  pull request in Porelo's review profile 2, lists, closes and forks pull requests, reads a forge's accounts, keys
+  and repositories, and writes a repository's deploy keys and a new repository.
 - **It holds no secret**: Porelo reads the forge token from its vault and passes it in each call, and the token never
   follows a redirect.
 

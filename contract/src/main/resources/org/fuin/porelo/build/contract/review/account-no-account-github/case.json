@@ -1,0 +1,9 @@
+{
+  "method": "Account",
+  "forge": "github",
+  "parameters": {},
+  "expected": {
+    "error": "NoAccount",
+    "fields": {}
+  }
+}

@@ -6,8 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Clock;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
+import org.fuin.porelo.build.api.DirectoryReader;
+import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.ForgeAdminRefused;
+import org.fuin.porelo.build.api.ForgeDirectoryRefused;
+import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -17,6 +24,11 @@ import org.junit.jupiter.api.Test;
 class GitHubWiringTest {
 
     private static final String TOKEN = "ghp_lentForThisCallOnly0123456789";
+
+    private static final ForgeAccess SILENT = new ForgeAccess("https://127.0.0.1:9/", TOKEN);
+
+    private final GitHubReader shipped =
+            new GitHubReader(GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
 
     @Test
     void aBuildReadOfAClosedPortIsUnreachable() {
@@ -57,5 +69,80 @@ class GitHubWiringTest {
                                         "main"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void aDirectoryReadOfAClosedPortIsUnreachableAndNamesNoToken() {
+        assertThatThrownBy(() -> shipped.revision(SILENT, "https://127.0.0.1:9/acme/app"))
+                .isInstanceOfSatisfying(
+                        ForgeDirectoryRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .isEqualTo(ForgeDirectoryRefused.Reason.UNREACHABLE);
+                            assertThat(refused.getMessage()).doesNotContain(TOKEN);
+                        });
+    }
+
+    @Test
+    void anAdministrationReadOfAClosedPortIsUnreachableAndNamesNoToken() {
+        assertThatThrownBy(() -> shipped.deployKeys(SILENT, "https://127.0.0.1:9/acme/app"))
+                .isInstanceOfSatisfying(
+                        ForgeAdminRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .isEqualTo(ForgeAdminRefused.Reason.UNREACHABLE);
+                            assertThat(refused.getMessage()).doesNotContain(TOKEN);
+                        });
+    }
+
+    @Test
+    void aPullRequestListOfAClosedPortIsUnreachableAndNamesNoToken() {
+        assertThatThrownBy(
+                        () ->
+                                shipped.pullRequests(
+                                        SILENT,
+                                        "https://127.0.0.1:9/acme/app",
+                                        ReviewFacts.State.OPEN,
+                                        null,
+                                        null))
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .isEqualTo(ForgeReviewRefused.Reason.UNREACHABLE);
+                            assertThat(refused.getMessage()).doesNotContain(TOKEN);
+                        });
+    }
+
+    @Test
+    void anOrganizationsRepositoriesAreNotListedAndNothingIsAsked() {
+        assertThatThrownBy(() -> shipped.repositories(SILENT, "acme", null))
+                .isInstanceOfSatisfying(
+                        FunctionNotSupported.class,
+                        lacking -> assertThat(lacking.function()).isEqualTo("repositories"));
+    }
+
+    @Test
+    void anInstanceAddressTheClientDoesNotTakeIsAFailureNotARefusal() {
+        final ForgeAccess api = new ForgeAccess("https://127.0.0.1:9/api/v3/", TOKEN);
+
+        assertThatThrownBy(() -> shipped.membership(api, "acme", null))
+                .isNotInstanceOf(ForgeDirectoryRefused.class)
+                .hasMessageNotContaining(TOKEN);
+        assertThatThrownBy(() -> shipped.createRepository(api, "acme", "app", true))
+                .isNotInstanceOf(ForgeAdminRefused.class)
+                .hasMessageNotContaining(TOKEN);
+        assertThatThrownBy(() -> shipped.close(api, "https://127.0.0.1:9/acme/app/pull/1", null))
+                .isNotInstanceOf(ForgeReviewRefused.class)
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void theDescribeNamesTheDirectoryAndAdministrationServices() {
+        assertThat(shipped).isInstanceOf(DirectoryReader.class);
+        assertThat(shipped.describe().serves("directory", "keys")).isTrue();
+        assertThat(shipped.describe().serves("directory", "repositories")).isFalse();
+        assertThat(shipped.describe().serves("admin", "deploy-keys")).isTrue();
+        assertThat(shipped.describe().serves("review", "fork")).isTrue();
     }
 }

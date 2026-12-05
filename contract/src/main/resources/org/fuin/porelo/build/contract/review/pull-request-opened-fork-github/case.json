@@ -1,0 +1,20 @@
+{
+  "method": "OpenPullRequest",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/porelo-ai-test/foo-2",
+    "branch": "porelo/t",
+    "title": "Fix the login",
+    "from": "forker",
+    "body": "Thanks @someone"
+  },
+  "writes": [
+    "createPull forker:porelo/t"
+  ],
+  "expected": {
+    "answer": {
+      "url": "{{web}}/porelo-ai-test/foo-2/pull/1",
+      "opened": true
+    }
+  }
+}

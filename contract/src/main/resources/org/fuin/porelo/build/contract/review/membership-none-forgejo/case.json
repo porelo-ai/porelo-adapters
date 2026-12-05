@@ -1,0 +1,14 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "answer": {
+      "role": "none"
+    }
+  }
+}

@@ -28,10 +28,19 @@ import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.build.forgejo.admin.ForgejoAdmin;
+import org.fuin.porelo.build.forgejo.directory.ForgejoDirectory;
+import org.fuin.porelo.build.forgejo.review.ForgejoPullRequests;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
 import org.fuin.porelo.build.http.BuildFields;
 import org.fuin.porelo.build.http.FailedTests;
 import org.fuin.porelo.build.http.Transport;
+import org.fuin.porelo.build.http.admin.AdminServing;
+import org.fuin.porelo.build.http.admin.ForgeAdmin;
+import org.fuin.porelo.build.http.directory.DirectoryServing;
+import org.fuin.porelo.build.http.directory.ForgeDirectory;
+import org.fuin.porelo.build.review.PullRequestCalls;
+import org.fuin.porelo.build.review.PullRequestsServing;
 import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
@@ -49,7 +58,8 @@ import org.jspecify.annotations.Nullable;
  * Reads Forgejo Actions through the Forgejo client of the instance Porelo names; it asks nothing of
  * Forgejo itself and judges every failure by the client's kind alone.
  */
-public final class ForgejoReader implements BuildReader, ReviewReader {
+public final class ForgejoReader
+        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing {
 
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
@@ -63,9 +73,28 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
                             "open",
                             "thread-open",
                             "account",
-                            "sign-in"),
+                            "sign-in",
+                            "list",
+                            "close",
+                            "fork"),
                     AdapterDescription.Service.of(
-                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
+                    // Forgejo has no installations: "installation" is left out. It lists no
+                    // signing keys, which "keys" answers per call as NotSupported("keys:signing").
+                    AdapterDescription.Service.of(
+                            ForgeContracts.DIRECTORY,
+                            List.of("token"),
+                            "profile",
+                            "keys",
+                            "membership",
+                            "reach",
+                            "repositories",
+                            "revision"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.ADMIN,
+                            List.of("token"),
+                            "deploy-keys",
+                            "repository-create"));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code
@@ -137,6 +166,12 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
 
     private final ReviewReader review;
 
+    private final ForgejoPullRequests pullRequests;
+
+    private final ForgejoDirectory directory;
+
+    private final ForgejoAdmin admin;
+
     /**
      * Creates a reader.
      *
@@ -153,6 +188,36 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         this.clock = clock;
         this.call = limits.services(CALL);
         this.review = new ForgejoReviewReader(this.clients::web, call, clock);
+        this.pullRequests = new ForgejoPullRequests(this.clients::web, call, clock);
+        this.directory = new ForgejoDirectory(this.clients::web, call, clock);
+        this.admin = new ForgejoAdmin(this.clients::web, call, clock);
+    }
+
+    /**
+     * Returns the forge-side pull request calls; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public PullRequestCalls pullRequestCalls() {
+        return pullRequests;
+    }
+
+    /**
+     * Returns the forge-side directory reads; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public ForgeDirectory forgeDirectory() {
+        return directory;
+    }
+
+    /**
+     * Returns the forge-side administration calls; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public ForgeAdmin forgeAdmin() {
+        return admin;
     }
 
     /** Returns this reader with the deadlines Porelo's limits line scales. */
@@ -190,11 +255,14 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
         return review.signIn(api, clientId);
     }
 
-    /** Returns the open pull request from a branch, opening none. */
+    /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
     @Override
     public @Nullable String pullRequestOf(
-            final ForgeAccess access, final String upstream, final String branch) {
-        return review.pullRequestOf(access, upstream, branch);
+            final ForgeAccess access,
+            final String upstream,
+            final String branch,
+            final @Nullable String from) {
+        return review.pullRequestOf(access, upstream, branch, from);
     }
 
     /** Returns one page of a pull request's conversation. */
@@ -210,8 +278,10 @@ public final class ForgejoReader implements BuildReader, ReviewReader {
             final ForgeAccess access,
             final String upstream,
             final String branch,
-            final @Nullable String title) {
-        return review.open(access, upstream, branch, title);
+            final @Nullable String title,
+            final @Nullable String from,
+            final @Nullable String body) {
+        return review.open(access, upstream, branch, title, from, body);
     }
 
     /** Writes one released result, once. */

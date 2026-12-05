@@ -1,0 +1,14 @@
+{
+  "service": "admin",
+  "method": "DeployKeys",
+  "forge": "forgejo",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

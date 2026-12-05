@@ -117,6 +117,44 @@ class GitHubReviewTest {
     }
 
     @Test
+    void aTokenGitHubTakesButShowsNoAccountForIsNoAccount() {
+        github.failing.put(
+                "user", GitHubException.refused(403, "Resource not accessible by integration"));
+
+        assertThatThrownBy(() -> reader().account(ACCESS))
+                .as("an installation token reaches GitHub but stands for no account")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(ForgeReviewRefused.Reason.NO_ACCOUNT));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403})
+    void aRefusedTokenOrSingleSignOnOnTheAccountReadStaysCredentialRefused(int status) {
+        github.failing.put(
+                "user",
+                status == 401
+                        ? GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "refused", null)
+                        : GitHubException.refused(
+                                403,
+                                "Resource protected by organization SAML enforcement. You must"
+                                        + " grant your Personal Access token access to this"
+                                        + " organization."));
+
+        assertThatThrownBy(() -> reader().account(ACCESS))
+                .as(
+                        "a token GitHub refuses, or holds back for single sign-on, is no answer of"
+                                + " NoAccount")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED));
+    }
+
+    @Test
     void signInNamesTheEndpointsTheClientGivesAndAsksNothing() {
         final SignInGrant grant = reader().signIn(WEB, "fixture-client-id");
 
@@ -349,8 +387,8 @@ class GitHubReviewTest {
         opening();
         final GitHubReader reader = reader();
 
-        final var opened = reader.open(ACCESS, UPSTREAM, "porelo/t", null);
-        final var again = reader.open(ACCESS, UPSTREAM, "porelo/t", null);
+        final var opened = reader.open(ACCESS, UPSTREAM, "porelo/t", null, null, null);
+        final var again = reader.open(ACCESS, UPSTREAM, "porelo/t", null, null, null);
 
         assertThat(opened.url()).isEqualTo(UPSTREAM + "/pull/1");
         assertThat(opened.opened()).isTrue();
@@ -373,7 +411,7 @@ class GitHubReviewTest {
         final List<PullRequestSimple> none = List.of();
         github.openFrom.put("fixture-org:porelo/t", none);
 
-        assertThatThrownBy(() -> reader.open(ACCESS, UPSTREAM, "porelo/t", "Title"))
+        assertThatThrownBy(() -> reader.open(ACCESS, UPSTREAM, "porelo/t", "Title", null, null))
                 .as("none found on the reread: retryable")
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
@@ -388,7 +426,7 @@ class GitHubReviewTest {
         opening();
         github.failing.put("createPull", failure(FailureKind.CREDENTIAL_REFUSED, null));
 
-        assertThatThrownBy(() -> reader().open(ACCESS, UPSTREAM, "porelo/t", null))
+        assertThatThrownBy(() -> reader().open(ACCESS, UPSTREAM, "porelo/t", null, null, null))
                 .isInstanceOfSatisfying(
                         ForgeReviewRefused.class,
                         refused ->
@@ -405,7 +443,7 @@ class GitHubReviewTest {
                 "ssh://git@host-1.example.org:2222/fixture-org/fixture-repo"
             })
     void theOpenPullRequestIsFoundForEveryUpstreamForm(final String upstream) {
-        assertThat(reader().pullRequestOf(ACCESS, upstream, "porelo/t")).isNull();
+        assertThat(reader().pullRequestOf(ACCESS, upstream, "porelo/t", null)).isNull();
         assertThat(github.calls("pullsOfHead"))
                 .singleElement()
                 .satisfies(
@@ -426,7 +464,7 @@ class GitHubReviewTest {
                 "git@host-1.example.org:../fixture-repo"
             })
     void anUpstreamOnAnotherHostIsRefusedBeforeAnyCall(final String upstream) {
-        assertThatThrownBy(() -> reader().pullRequestOf(ACCESS, upstream, "porelo/t"))
+        assertThatThrownBy(() -> reader().pullRequestOf(ACCESS, upstream, "porelo/t", null))
                 .isInstanceOf(GitHubReview.InvalidArgument.class)
                 .hasMessageNotContaining(TOKEN);
         assertThat(github.calls).isEmpty();
@@ -577,7 +615,7 @@ class GitHubReviewTest {
     void aBranchGitWouldNotNameIsRefusedBeforeAnyCall(final String branch) {
         final GitHubReader reader = reader();
 
-        assertThatThrownBy(() -> reader.open(ACCESS, UPSTREAM, branch, null))
+        assertThatThrownBy(() -> reader.open(ACCESS, UPSTREAM, branch, null, null, null))
                 .isInstanceOf(GitHubReview.InvalidArgument.class)
                 .hasMessageStartingWith("branch");
         assertThat(github.calls).isEmpty();
@@ -587,7 +625,7 @@ class GitHubReviewTest {
     void aGivenTitleIsUsedAndTheBranchIsNotRead() {
         opening();
 
-        reader().open(ACCESS, UPSTREAM, "porelo/t", "Given");
+        reader().open(ACCESS, UPSTREAM, "porelo/t", "Given", null, null);
 
         assertThat(github.calls("createPull").get(0).arguments().get(0)).isEqualTo("Given");
         assertThat(github.calls("compare")).as("no branch read").isEmpty();
@@ -597,7 +635,7 @@ class GitHubReviewTest {
     void aBlankGivenTitleIsNoTitleAndTheCommitsSubjectIsUsed() {
         opening();
 
-        reader().open(ACCESS, UPSTREAM, "porelo/t", "  ");
+        reader().open(ACCESS, UPSTREAM, "porelo/t", "  ", null, null);
 
         assertThat(github.calls("createPull").get(0).arguments().get(0))
                 .as("a title without words is taken as none")
@@ -609,7 +647,7 @@ class GitHubReviewTest {
         opening();
         github.baseMessage = "  \n";
 
-        reader().open(ACCESS, UPSTREAM, "porelo/t", null);
+        reader().open(ACCESS, UPSTREAM, "porelo/t", null, null, null);
 
         assertThat(github.calls("createPull").get(0).arguments().get(0))
                 .as("the branch names it")

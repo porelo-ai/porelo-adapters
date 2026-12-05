@@ -1,0 +1,14 @@
+{
+  "method": "PullRequestOf",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/porelo-ai-test/foo-2",
+    "branch": "porelo/t",
+    "from": "forker"
+  },
+  "expected": {
+    "answer": {
+      "url": "{{web}}/porelo-ai-test/foo-2/pull/3"
+    }
+  }
+}

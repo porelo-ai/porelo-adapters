@@ -1,0 +1,77 @@
+package org.fuin.porelo.build.http.directory;
+
+import java.util.List;
+import org.fuin.porelo.build.api.DirectoryReader;
+import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.OptionalAccess;
+import org.fuin.porelo.build.api.PersonProfile;
+import org.fuin.porelo.build.api.RepositoryPage;
+import org.fuin.porelo.build.api.TokenReach;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * A {@link DirectoryReader} that serves each function from a forge's {@link ForgeDirectory}, a
+ * failure of it answered as {@link DirectoryRefusals} names. A reader implements it by giving the
+ * forge's directory; which functions it serves is its describe's, and one the forge lacks answers
+ * {@code NotSupported}.
+ */
+public interface DirectoryServing extends DirectoryReader {
+
+    /**
+     * Returns the forge's directory.
+     *
+     * @return It.
+     */
+    ForgeDirectory forgeDirectory();
+
+    @Override
+    default PersonProfile profile(final OptionalAccess access, final String login) {
+        return DirectoryRefusals.answering(
+                () -> forgeDirectory().profile(access.api(), access.token(), login));
+    }
+
+    @Override
+    default List<String> keys(final OptionalAccess access, final String login, final KeyKind kind) {
+        return DirectoryRefusals.answering(
+                () -> forgeDirectory().keys(access.api(), access.token(), login, kind));
+    }
+
+    @Override
+    default Role membership(
+            final ForgeAccess access, final String organization, final @Nullable String login) {
+        return DirectoryRefusals.answering(
+                () ->
+                        forgeDirectory()
+                                .membership(access.api(), access.token(), organization, login));
+    }
+
+    @Override
+    default List<TokenReach> reach(
+            final ForgeAccess access, final String organization, final String repository) {
+        return DirectoryRefusals.answering(
+                () ->
+                        forgeDirectory()
+                                .reach(access.api(), access.token(), organization, repository));
+    }
+
+    @Override
+    default RepositoryPage repositories(
+            final ForgeAccess access, final String organization, final @Nullable String cursor) {
+        return DirectoryRefusals.answering(
+                () ->
+                        forgeDirectory()
+                                .repositories(access.api(), access.token(), organization, cursor));
+    }
+
+    @Override
+    default boolean installation(final ForgeAccess access) {
+        return DirectoryRefusals.answering(
+                () -> forgeDirectory().installation(access.api(), access.token()));
+    }
+
+    @Override
+    default @Nullable String revision(final ForgeAccess access, final String repository) {
+        return DirectoryRefusals.answering(
+                () -> forgeDirectory().revision(access.api(), access.token(), repository));
+    }
+}

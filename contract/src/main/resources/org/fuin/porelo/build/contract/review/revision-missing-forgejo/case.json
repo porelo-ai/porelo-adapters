@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "Revision",
+  "forge": "forgejo",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "error": "NoSuchRepository",
+    "fields": {}
+  }
+}

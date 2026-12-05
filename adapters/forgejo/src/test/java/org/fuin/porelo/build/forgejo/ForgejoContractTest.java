@@ -22,7 +22,11 @@ class ForgejoContractTest extends AdapterContract {
         super(ForgejoFakedAdapter.class, "forgejo");
     }
 
-    /** Reading, opening and a new thread; neither a reply nor resolving, approving or merging. */
+    /**
+     * Reading, opening, a new thread, listing, closing and forking pull requests; neither a reply
+     * nor resolving, approving or merging; every directory read but installations, which Forgejo
+     * lacks; deploy keys and repository creation.
+     */
     @Override
     protected AdapterDescription declared() {
         return AdapterDescription.of(
@@ -35,9 +39,26 @@ class ForgejoContractTest extends AdapterContract {
                         "open",
                         "thread-open",
                         "account",
-                        "sign-in"),
+                        "sign-in",
+                        "list",
+                        "close",
+                        "fork"),
                 AdapterDescription.Service.of(
-                        ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+                        ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
+                AdapterDescription.Service.of(
+                        ForgeContracts.DIRECTORY,
+                        List.of("token"),
+                        "profile",
+                        "keys",
+                        "membership",
+                        "reach",
+                        "repositories",
+                        "revision"),
+                AdapterDescription.Service.of(
+                        ForgeContracts.ADMIN,
+                        List.of("token"),
+                        "deploy-keys",
+                        "repository-create"));
     }
 
     @Override

@@ -1,0 +1,35 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "answer": {
+      "reach": [
+        {
+          "need": "members",
+          "permission": "read:organization",
+          "state": "ready"
+        },
+        {
+          "need": "administration",
+          "permission": "write:organization",
+          "state": "missing"
+        },
+        {
+          "need": "contents",
+          "permission": "write:repository",
+          "state": "unknown"
+        },
+        {
+          "need": "workflows",
+          "permission": "write:repository",
+          "state": "unknown"
+        }
+      ]
+    }
+  }
+}

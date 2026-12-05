@@ -1,0 +1,17 @@
+{
+  "service": "admin",
+  "method": "CreateRepository",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "fixture-org",
+    "name": "fixture-new",
+    "private": true
+  },
+  "writes": [
+    "createRepository"
+  ],
+  "expected": {
+    "error": "NoSuchOrganization",
+    "fields": {}
+  }
+}

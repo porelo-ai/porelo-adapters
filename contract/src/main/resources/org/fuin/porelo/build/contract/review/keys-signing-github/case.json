@@ -1,0 +1,17 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "forge": "github",
+  "withoutToken": true,
+  "parameters": {
+    "login": "octo",
+    "kind": "signing"
+  },
+  "expected": {
+    "answer": {
+      "keys": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlyKeyBytes0123456789abcdefghijklmnop"
+      ]
+    }
+  }
+}

@@ -8,11 +8,18 @@ What each adapter serves is what its describe names:
 
 | Adapter | Review functions | Build functions |
 |---|---|---|
-| GitHub | `read`, `open`, `comment` (a reply), `thread-open`, `thread-resolve`, `account`, `sign-in` | `read-status`, `read-log` |
-| Forgejo | `read`, `open`, `thread-open`, `account`, `sign-in` | `read-status`, `read-log` |
+| GitHub | `read`, `open`, `comment` (a reply), `thread-open`, `thread-resolve`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` |
+| Forgejo | `read`, `open`, `thread-open`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` |
 
-A function an adapter leaves out, such as `approve` and `merge` on both, is answered `NotSupported` before its forge
-is asked anything.
+| Adapter | Directory functions | Administration functions |
+|---|---|---|
+| GitHub | `profile`, `keys`, `membership`, `reach`, `installation`, `revision` | `deploy-keys`, `repository-create` |
+| Forgejo | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
+
+Every service of both adapters takes a credential of kind `token`. A function an adapter leaves out, such as
+`approve` and `merge` on both, `repositories` on GitHub and `installation` on Forgejo, is answered `NotSupported`
+before its forge is asked anything. Forgejo also answers `NotSupported` for the function `keys:signing`, since it
+lists no signing keys; the describe names `keys`, and the answer is decided per call.
 
 ## GitHub Actions
 
@@ -69,8 +76,9 @@ The GitHub adapter opens the pull request from a task's branch through its revie
 the review token Porelo lends for the call, at the instance the call names.
 
 - **The upstream** may be the repository's web address, or its ssh address, `[user@]<host>:<owner>/<name>[.git]` or
-  `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be the instance's web host, `github.com` or
-  an Enterprise Server's host; any other is refused before a request, and the token goes only to the API.
+  `ssh://[user@]<host>[:<port>]/<owner>/<name>[.git]`, whose host must be the instance's web host (`github.com`, or
+  an Enterprise Server's host). `ssh.github.com` is taken by the directory and administration services only, and any
+  other host is refused before a request. The token goes only to the API.
 - **The branch** is one git would name: segments of letters, digits, `.`, `_` and `-`, none empty or starting with a
   dot.
 - **Into the default branch**, under whatever name GitHub gives it: it answers the pull request already open from
@@ -98,9 +106,20 @@ else is refused before a request.
 - **A pull request's facts**: its repository, head, base, merge base, state, and whether GitHub counts it approved at
   its head: every reviewer's last verdict on that commit is an approval. Once merged, also its merge commit and the
   branch it went onto; once merged or closed, when.
-- **The open pull request of a branch**, if there is one, of the same repository, never one from a fork.
+- **Where a pull request comes from**, beside its facts and in each row of a list: the login and numeric id of the
+  account that opened it, the head branch, the owner of the repository the head branch lies in, the base branch and
+  when it was opened, in UTC to the second. A part GitHub does not say is left out. In a list, a row whose head
+  repository is gone leaves the owner out; a single pull request whose head repository is gone is answered `Failed`,
+  since its facts need that repository. A `body` and a close's `comment` are held to the text
+  rules of a posted document, at most 65,536 characters.
+- **The open pull request of a branch**, if there is one, of the repository itself, or of the fork whose owner
+  `from` names, matched by owner and branch together, never by the branch alone. Without a title, the subject of the
+  branch's newest commit is read in the account's fork of the upstream, found as the fork function finds it; with no
+  such fork the open is refused.
 - **The task's pull request opened** (function `open`), under the account the token stands for, into the
-  repository's default branch, or else the one already open from that branch is answered without a second one.
+  repository's default branch, or else the one already open from that branch is answered without a second one. With
+  `from` the branch is the fork owner's: the create names `<owner>:<branch>`. A `body` becomes the description; it
+  passes the text rules of a posted document, and a mention in it is written as a code span, so it notifies no one.
   It needs **Pull requests: Read and write**; a token that may only read is refused by GitHub, and the answer is
   `CredentialRefused`. [Opening the task's pull request on GitHub](#opening-the-tasks-pull-request-on-github) says
   how.
@@ -112,6 +131,22 @@ else is refused before a request.
   GitHub afterwards, under the account the token stands for, whoever opened it. A thread already resolved is done
   without a write, a thread the pull request does not hold is `NoSuchThread`, and a lost answer is
   `WriteOutcomeUnknown`.
+
+- **A repository's pull requests** (function `list`), one state at a time, newest first, optionally of one author
+  (compared as GitHub compares logins), 30 to a page. The cursor is the number of GitHub's next page, and a page the
+  state or author empties is read on, up to five of GitHub's pages in one call. Each row names the pull request's web
+  address, number, title, head commit and state; GitHub lists merged and closed ones together, and the adapter tells
+  them apart by the merge time.
+- **A pull request closed without merging** (function `close`): one already closed or merged is done without a
+  write, and without the comment. A `comment` is posted first as the token's account, under the text rules of a
+  posted document, unless that account already posted the same text there, so a call made again after a lost answer
+  posts no second one. Each write is sent once; a lost answer, to the comment or to the close, is
+  `WriteOutcomeUnknown`.
+- **A repository forked** (function `fork`) into the account the token stands for, or the fork already there
+  answered with `forked` false. GitHub answers a fork before its contents are there, so the call waits, within its
+  length, until the fork's default branch reads. A fork whose answer is lost, or that cannot be read, is
+  `WriteOutcomeUnknown`.
+- **A repository GitHub does not show** is answered `NoSuchRepository` by the list and the fork, as one the token may not see is.
 
 What it never does and what it leaves out:
 
@@ -125,6 +160,47 @@ What it never does and what it leaves out:
 - **`Post` says what it writes**: `opens` true writes a new thread (`thread-open`), false a reply (`comment`). A
   document that says otherwise, a reply sent as a new thread or the reverse, is refused with `NotInProfile` naming
   `porelo/replyTo`, before any call.
+
+### Accounts, keys and repositories on GitHub
+
+The directory service answers reads about an instance's accounts, keys and repositories and changes nothing. Each
+call names the instance by its web address, as a review call does, and an address that is no instance's is refused
+before a request.
+
+- **`profile`**: a person's public profile, read without a token; a name or an email address GitHub does not show
+  is absent. A login GitHub does not know is `NoSuchAccount`.
+- **`keys`**: a person's public Ed25519 keys, as `ssh-ed25519 <base64>` without a comment, repeats left out; the
+  keys they sign in with are read from the person's key page on the instance's web host, which asks no API and spends
+  no rate limit; the keys GitHub lists for commit signing are read from its API. Read without a token, at most 20
+  pages of 100.
+- **`membership`**: an active administrator of the organization is `owner`, any other active member `member`. A
+  login that is no member is `none` only when the token sees every member, as an administrator's or an installation's
+  does. A 404, for an organization GitHub does not know or one the token may not see, is `NoSuchOrganization`; a
+  token that is a member but sees no other, or a 403 that says the token lacks the permission to see the members,
+  says nothing of the person and is a failure. Without a login the token's own account is asked.
+- **`reach`**: how far the token goes for each need of founding a repository, in the order `members`,
+  `administration`, `contents`, `workflows`, from what GitHub answers to a read of the members, the deploy keys and
+  the commits. A read GitHub refuses for want of the permission is `missing`; one it grants is `ready` for `members`
+  and `unknown` for the three that need a write, which no read shows; a 401 on the read of the token's own account is `CredentialRefused`, and any other failure is `unknown`. The
+  permission is named as a fine-grained token's, such as `Administration: Read and write`. When the client
+  shows the token's classic scopes, they decide the three that need a write; for any other token none is read.
+- **`installation`**: whether an installation token sees at least one repository.
+- **`revision`**: the newest commit of a repository's default branch as a full commit id, or none for an empty
+  repository.
+
+`repositories` is not served: GitHub's client does not list an organization's repositories.
+
+### Deploy keys and new repositories on GitHub
+
+The administration service writes with the token, each write sent once; a write whose answer is lost is
+`WriteOutcomeUnknown`, and Porelo reads before it sends again. No key's text and no token appears in a failure.
+
+- **`deploy-keys`** lists a repository's deploy keys, every page; a list that repeats a key or does not end within 20
+  pages is a failure. It adds a key unless the repository holds that key already, which is answered with its id and
+  `added` false, and it removes a key by id; one already gone is done.
+- **`repository-create`** makes an empty repository in an organization, with no initial commit, private as asked, or
+  answers the one already there with `created` false. A name taken a moment ago is read again and answered. GitHub
+  takes no default branch at creation: the first branch pushed becomes the default.
 
 ## Forgejo Actions
 
@@ -171,10 +247,13 @@ the review token Porelo lends for the call, at the instance the call names.
   the API's; any other is refused before a request, and the token goes only to the API.
 - **The branch** is one git would name: segments of letters, digits, `.`, `_` and `-`, none empty or starting with a
   dot.
-- **Into the default branch**, under whatever name Forgejo gives it: it answers the pull request already open from
-  that branch of the same repository into it, never one from a fork or into another branch, without opening a
-  second one. A list of open pull requests without its count is read for at most ten pages.
-- **Its title** is the one Porelo gives, or else the first line of the branch's newest commit.
+- **Into the default branch**, under whatever name Forgejo gives it: it answers the pull request already open into it
+  from that branch of the repository itself, or of the fork `from` names, never the branch alone and never one into
+  another branch, without opening a second one; with `from` the create names `<owner>:<branch>`, and a `body` becomes
+  the description under the text rules of a posted document, at most 65,536 characters. A list of open pull
+  requests without its count is read for at most ten pages.
+- **Its title** is the one Porelo gives, or else the first line of the newest commit of the branch, read in the
+  account's fork of the upstream, found as the fork function finds it; with no such fork the open is refused.
 - **An opening that may have landed**: when the call's time runs out after the request was sent, or Forgejo
   answers it with anything but a refused credential, a missing repository or a rate limit, the answer is
   `Unreachable`; the next call finds the pull request open and answers it.
@@ -192,7 +271,9 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
 - **A pull request's facts**, as on GitHub. It counts as approved at its head when every reviewer's last submitted
   verdict is an approval of that commit, neither dismissed nor stale; a review list longer than one call reads
   counts as not approved.
-- **The open pull request of a branch** of the same repository, never one from a fork; opening one is described
+- **Where a pull request comes from** and **the open pull request of a branch**, of the repository itself or of the
+  fork whose owner `from` names, as on GitHub, the branch being Forgejo's label of the head, which names it even where
+  its `ref` is `refs/pull/<n>/head`; opening one, with `from` and a `body`, is described
   [above](#opening-the-tasks-pull-request).
 - **Its conversation, page by page**: each line comment of a submitted review as one result, a comment on the same
   file, side and line as the thread's first one counted as its reply. A thread is named by its first comment's ID
@@ -200,6 +281,15 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
   out; a comment that names both sides, or neither, is left out and the page says `partial`.
 - **One released single-line comment**, written as one review with exactly one call and never repeated: when
   Forgejo's answer is lost or cannot be read, the answer is `WriteOutcomeUnknown`, and Porelo decides.
+
+- **A repository's pull requests** (function `list`), a pull request closed without merging (function `close`) and a
+  repository forked (function `fork`), as on GitHub [above](#a-pull-requests-review-on-github): the cursor is the
+  number of Forgejo's next page, a pull request already closed or merged is done without a write and without a
+  comment, a `comment` is posted first unless the token's account already posted the same text, a lost comment or
+  close is `WriteOutcomeUnknown`, a lost fork answer is `WriteOutcomeUnknown` too, and an existing fork of the
+  repository in
+  the token's account is answered with `forked` false. Forgejo's fork is there at once, so the call does not wait. A repository Forgejo does not show is answered
+  `NoSuchRepository` by the list and the fork.
 
 What Forgejo's API cannot do:
 
@@ -209,6 +299,42 @@ What Forgejo's API cannot do:
   for `thread-resolve`, both without a request.
 - **Refused with `NotInProfile` before any call**: a region over more than one line, a `suggestion`, and a reply
   document sent with `opens` true, naming `porelo/replyTo`.
+
+#### Accounts, keys and repositories on Forgejo
+
+The directory service answers reads about the instance's accounts, keys and repositories and changes nothing; each
+call names the instance by its web address, as a review call does.
+
+- **`profile`**: a person's profile, shown to a token alone; a call without one is `CredentialRefused` before any
+  request. A name or an email address Forgejo does not show is absent.
+- **`keys`**: a person's public Ed25519 keys they sign in with, as `ssh-ed25519 <base64>` without a comment. With a
+  token the API lists them; without one the instance's key page of the person is read. The keys for commit signing
+  are not listed: `keys:signing` is `NotSupported`.
+- **`membership`**: an owner of the organization is `owner`, a person who may read it `member`, any other `none`.
+  Without a login the token's own account is asked. A 404, for an organization Forgejo does not know or one the token
+  may not see, is `NoSuchOrganization`; a token that lacks the scope says nothing of the person and is a failure.
+- **`reach`**: how far the token goes for each need of founding a repository, from what Forgejo answers to a read of
+  the token's permissions in the organization, the organization and the repository. A refusal is `missing` and, when
+  Forgejo names the scope, names it as the permission; a read Forgejo grants is `ready` for `members` and `unknown`
+  for the three that need a write; a 401 on the read of the token's own account is `CredentialRefused`, and any
+  other failure is `unknown`.
+- **`repositories`**: an organization's repositories, 50 to a page, each with the address a mirror was made from
+  only when the repository is a mirror and that address is an absolute http or https one, without
+  credentials. The cursor is the number of the next page.
+- **`revision`**: the newest commit of a repository's default branch as a full commit id, or none for an empty
+  repository.
+
+`installation` is not served: Forgejo has no installations.
+
+#### Deploy keys and new repositories on Forgejo
+
+The administration service writes with the token as it does at GitHub, each write sent once and a lost answer
+`WriteOutcomeUnknown`:
+
+- **`deploy-keys`** lists a repository's deploy keys, adds one unless the repository holds that key already, and
+  removes one by id; one already gone is done.
+- **`repository-create`** makes an empty repository in an organization, with no initial commit and `main` as its
+  default branch, private as asked, or answers the one already there.
 
 #### Addresses for a review
 

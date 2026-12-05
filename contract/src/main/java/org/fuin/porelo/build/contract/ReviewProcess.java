@@ -45,17 +45,30 @@ final class ReviewProcess {
             final ReviewCase test,
             final FakedInstance instance)
             throws Exception {
-        serve(
-                executable,
-                scratch,
-                instance.token(),
-                client -> {
-                    final AdapterDescription described = described(client, forge);
-                    assertThat(described.service(ForgeContracts.REVIEW.name()))
-                            .as("the installed executable serves this forge's review service")
-                            .isPresent();
-                    test.expected().compare(test, client, instance);
-                });
+        final String errors =
+                serve(
+                        executable,
+                        scratch,
+                        instance.token(),
+                        client -> {
+                            final AdapterDescription described = described(client, forge);
+                            assertThat(described.service(test.service()))
+                                    .as(
+                                            "the installed executable serves this forge's %s"
+                                                    + " service",
+                                            test.service())
+                                    .isPresent();
+                            test.expected().compare(test, client, instance);
+                        });
+        if (test.writes() != null) {
+            assertThat(
+                            errors.lines()
+                                    .filter(line -> line.startsWith(FakedCase.WRITE_LINE))
+                                    .map(line -> line.substring(FakedCase.WRITE_LINE.length()))
+                                    .toList())
+                    .as("%s: the writes the forge client received", test.name())
+                    .isEqualTo(test.writes());
+        }
     }
 
     /**
@@ -79,7 +92,7 @@ final class ReviewProcess {
      * Starts the executable as Porelo does, hands its socket to the session and stops it, holding
      * its output free of the token.
      */
-    static void serve(
+    static String serve(
             final Path executable, final Path scratch, final String token, final Session session)
             throws Exception {
         final Path socket = scratch.resolve("s").toAbsolutePath();
@@ -98,6 +111,7 @@ final class ReviewProcess {
                 new FutureTask<>(() -> output(process.getErrorStream(), null, stopping));
         Thread.ofVirtual().start(output);
         Thread.ofVirtual().start(errors);
+        final String said;
         try {
             assertThat(ready.get(machineMillis(), TimeUnit.MILLISECONDS))
                     .as("the adapter announces its listening socket")
@@ -112,8 +126,11 @@ final class ReviewProcess {
                 process.destroyForcibly().waitFor();
             }
             ReviewExpectation.secretFree(output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
-            ReviewExpectation.secretFree(errors.get(machineMillis(), TimeUnit.MILLISECONDS), token);
+            said = errors.get(machineMillis(), TimeUnit.MILLISECONDS);
+            ReviewExpectation.secretFree(said, token);
         }
+        // Returned after the finally, never in it: a return there would swallow a failed check.
+        return said;
     }
 
     private static long machineMillis() {

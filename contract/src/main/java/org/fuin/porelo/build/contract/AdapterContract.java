@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
-import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.InstalledBuildReader;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
@@ -97,8 +96,9 @@ public abstract class AdapterContract {
     }
 
     /**
-     * Exercises each published review case of this adapter's forge whose function its declared
-     * describe names, through a fresh executable on a faked client.
+     * Exercises each published case of this adapter's forge, of its review, directory or
+     * administration service, whose function its declared describe names, through a fresh
+     * executable on a faked client.
      *
      * @return One dynamic test per such case.
      * @throws java.io.IOException When a published case cannot be read.
@@ -109,7 +109,7 @@ public abstract class AdapterContract {
         final AdapterDescription declared = declared();
         return ReviewCase.all().stream()
                 .filter(each -> each.forge().equals(forge))
-                .filter(each -> declared.serves(ForgeContracts.REVIEW.name(), each.function()))
+                .filter(each -> declared.serves(each.service(), each.function()))
                 .map(
                         each ->
                                 DynamicTest.dynamicTest(

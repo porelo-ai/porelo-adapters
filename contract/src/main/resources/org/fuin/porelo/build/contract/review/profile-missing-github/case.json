@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "forge": "github",
+  "parameters": {
+    "login": "nobody"
+  },
+  "expected": {
+    "error": "NoSuchAccount",
+    "fields": {}
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "service": "admin",
+  "method": "AddDeployKey",
+  "forge": "forgejo",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo",
+    "title": "host",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234 host",
+    "readOnly": true
+  },
+  "writes": [
+    "addDeployKey"
+  ],
+  "expected": {
+    "error": "WriteOutcomeUnknown",
+    "fields": {}
+  }
+}

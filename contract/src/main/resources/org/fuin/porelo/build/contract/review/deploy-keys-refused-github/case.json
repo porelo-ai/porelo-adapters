@@ -1,0 +1,12 @@
+{
+  "service": "admin",
+  "method": "DeployKeys",
+  "forge": "github",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

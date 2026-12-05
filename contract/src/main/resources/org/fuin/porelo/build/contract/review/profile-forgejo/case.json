@@ -1,0 +1,15 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "forge": "forgejo",
+  "parameters": {
+    "login": "octo"
+  },
+  "expected": {
+    "answer": {
+      "login": "octo",
+      "name": "Octo Cat",
+      "email": "octo@example.org"
+    }
+  }
+}

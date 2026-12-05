@@ -1,0 +1,16 @@
+{
+  "method": "Fork",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo"
+  },
+  "writes": [
+    "fork"
+  ],
+  "expected": {
+    "answer": {
+      "repository": "{{web}}/fixture-reviewer/fixture-repo",
+      "forked": true
+    }
+  }
+}

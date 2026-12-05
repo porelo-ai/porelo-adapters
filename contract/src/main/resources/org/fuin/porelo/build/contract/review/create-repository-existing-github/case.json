@@ -1,0 +1,17 @@
+{
+  "service": "admin",
+  "method": "CreateRepository",
+  "forge": "github",
+  "parameters": {
+    "organization": "fixture-org",
+    "name": "fixture-new",
+    "private": true
+  },
+  "writes": [],
+  "expected": {
+    "answer": {
+      "url": "{{web}}/fixture-org/fixture-new",
+      "created": false
+    }
+  }
+}

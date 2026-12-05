@@ -1,0 +1,11 @@
+{
+  "service": "directory",
+  "method": "Installation",
+  "forge": "github",
+  "parameters": {},
+  "expected": {
+    "answer": {
+      "seesRepositories": false
+    }
+  }
+}

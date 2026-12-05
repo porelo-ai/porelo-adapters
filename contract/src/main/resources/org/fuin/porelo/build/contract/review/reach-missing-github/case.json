@@ -1,0 +1,35 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "forge": "github",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "answer": {
+      "reach": [
+        {
+          "need": "members",
+          "permission": "Members: Read",
+          "state": "ready"
+        },
+        {
+          "need": "administration",
+          "permission": "Administration: Read and write",
+          "state": "missing"
+        },
+        {
+          "need": "contents",
+          "permission": "Contents: Read and write",
+          "state": "unknown"
+        },
+        {
+          "need": "workflows",
+          "permission": "Workflows: Read and write",
+          "state": "unknown"
+        }
+      ]
+    }
+  }
+}

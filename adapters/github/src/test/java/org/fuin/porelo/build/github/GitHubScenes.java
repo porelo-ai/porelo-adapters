@@ -101,7 +101,9 @@ public final class GitHubScenes {
         if (expected != NONE) {
             return new Scene(clients, expected);
         }
-        review(name, clients, token == null ? "" : token);
+        if (!GitHubServiceScenes.apply(name, clients)) {
+            review(name, clients, token == null ? "" : token);
+        }
         return new Scene(clients, null);
     }
 
@@ -584,6 +586,10 @@ public final class GitHubScenes {
                     rest.failing.put("pull", failure(FailureKind.CREDENTIAL_REFUSED, null));
             case "account-refused-github" ->
                     rest.failing.put("user", failure(FailureKind.CREDENTIAL_REFUSED, null));
+            case "account-no-account-github" ->
+                    rest.failing.put(
+                            "user",
+                            GitHubException.refused(403, "Resource not accessible by integration"));
             case "pull-request-opened-github", "pull-request-refused-github" -> {
                 opening(rest);
                 if (name.equals("pull-request-refused-github")) {
@@ -604,7 +610,7 @@ public final class GitHubScenes {
     }
 
     /** The repository a pull request is opened in, whose branch's newest commit has a subject. */
-    private static void opening(final FakeGitHub rest) {
+    static void opening(final FakeGitHub rest) {
         rest.guard.repository = "porelo-ai-test/foo-2";
         rest.repositories.put("porelo-ai-test/foo-2", "main");
         rest.baseMessage = "Fix the login\n\nWith a body.";

@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "forge": "forgejo",
+  "withoutToken": true,
+  "parameters": {
+    "login": "octo"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

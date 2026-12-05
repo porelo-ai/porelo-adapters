@@ -23,11 +23,13 @@ import java.util.Objects;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.PullRequestOpening;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.forgejo.FakeForgejo;
 import org.fuin.porelo.forge.forgejo.FailureKind;
+import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.PRBranchInfo;
 import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
@@ -122,7 +124,9 @@ class ForgejoReviewReaderTest {
                                 null,
                                 null,
                                 null,
-                                new ReviewFacts.Account("1", "core")));
+                                new ReviewFacts.Account("1", "core"),
+                                new PullRequestOpening(
+                                        null, null, "porelo/t", null, "main", null)));
         assertThat(forge.asked())
                 .as("the pull request, its reviews and the reading account")
                 .containsExactly("pull 1", "reviews 1 page 1", "user");
@@ -185,7 +189,7 @@ class ForgejoReviewReaderTest {
             })
     void theBranchsPullRequestIsLookedForAtTheInstance(final String upstream) {
         forge.pulls(List.of(FakeForgejo.pullRequest(5, "feature", "core/probe", "main")));
-        assertThat(reader(forge).pullRequestOf(ACCESS, upstream, "feature"))
+        assertThat(reader(forge).pullRequestOf(ACCESS, upstream, "feature", null))
                 .as("the open pull request from the branch, at its address on the instance")
                 .isEqualTo(WEB + "core/probe/pulls/5");
         assertThat(forge.asked()).containsExactly("pulls open page 1");
@@ -194,7 +198,8 @@ class ForgejoReviewReaderTest {
     @Test
     void aBranchWithoutAnOpenPullRequestHasNone() {
         forge.pulls(List.of(FakeForgejo.pullRequest(5, "other", "core/probe", "main")));
-        assertThat(reader(forge).pullRequestOf(ACCESS, WEB + "core/probe", "feature")).isNull();
+        assertThat(reader(forge).pullRequestOf(ACCESS, WEB + "core/probe", "feature", null))
+                .isNull();
     }
 
     @ParameterizedTest
@@ -205,7 +210,7 @@ class ForgejoReviewReaderTest {
                 "https://evil.example/core/probe"
             })
     void anUpstreamOnAnotherHostIsRefusedBeforeAnyCall(final String upstream) {
-        assertThatThrownBy(() -> reader(forge).pullRequestOf(ACCESS, upstream, "feature"))
+        assertThatThrownBy(() -> reader(forge).pullRequestOf(ACCESS, upstream, "feature", null))
                 .hasMessageStartingWith("upstream");
         assertThat(forge.calls()).isEmpty();
     }
@@ -362,6 +367,28 @@ class ForgejoReviewReaderTest {
     }
 
     @Test
+    void aTokenWhoseScopeDoesNotReachTheAccountIsNoAccount() {
+        forge.user(
+                ForgejoException.refused(
+                        403, "token does not have at least one of required scope(s): [read:user]"));
+        assertThatThrownBy(() -> reader(forge).account(ACCESS))
+                .as("Forgejo took the token but its scope shows no account")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isEqualTo(ForgeReviewRefused.Reason.NO_ACCOUNT));
+    }
+
+    @Test
+    void anOtherRefusalOnTheAccountReadIsNoAnswerOfNoAccount() {
+        forge.user(ForgejoException.refused(403, "user is blocked"));
+        assertThatThrownBy(() -> reader(forge).account(ACCESS))
+                .as("a 403 that names no missing scope says nothing of the account")
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void anAccountWithoutALoginIsNoAnswer() {
         forge.user(make(org.fuin.porelo.forge.forgejo.model.User.class, "id", 7L));
         assertThatThrownBy(() -> reader(forge).account(ACCESS))
@@ -497,7 +524,16 @@ class ForgejoReviewReaderTest {
                 "mergeBase",
                 MERGE_BASE,
                 "head",
-                make(PRBranchInfo.class, "ref", "porelo/t", "sha", HEAD, "repo", head),
+                make(
+                        PRBranchInfo.class,
+                        "ref",
+                        "porelo/t",
+                        "label",
+                        "porelo/t",
+                        "sha",
+                        HEAD,
+                        "repo",
+                        head),
                 "base",
                 make(PRBranchInfo.class, "ref", "main", "sha", BASE));
     }

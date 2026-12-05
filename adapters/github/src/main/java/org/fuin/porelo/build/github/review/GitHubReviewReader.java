@@ -65,7 +65,8 @@ public final class GitHubReviewReader implements ReviewReader {
                 facts.mergeCommit(),
                 facts.mergedHead(),
                 facts.decidedAt(),
-                account == null ? null : new ReviewFacts.Account(account.id(), account.login()));
+                account == null ? null : new ReviewFacts.Account(account.id(), account.login()),
+                facts.opening());
     }
 
     @Override
@@ -80,16 +81,54 @@ public final class GitHubReviewReader implements ReviewReader {
         return review.signIn(api, clientId);
     }
 
+    /**
+     * Finds the open pull request from a branch, of a fork when one is named.
+     *
+     * @param access The instance and the token.
+     * @param upstream The repository the pull request goes into.
+     * @param branch The branch's name.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
+     * @return The pull request's URL, or {@code null} when none is open.
+     */
     @Override
-    public @Nullable String pullRequestOf(ForgeAccess access, String upstream, String branch) {
-        return answering(() -> review.pullRequestOf(api(access), access.token(), upstream, branch));
+    public @Nullable String pullRequestOf(
+            ForgeAccess access, String upstream, String branch, @Nullable String from) {
+        return answering(
+                () -> review.pullRequestOf(api(access), access.token(), upstream, branch, from));
     }
 
+    /**
+     * Opens the pull request of a branch, of a fork's when one is named, with a description.
+     *
+     * @param access The instance and the token.
+     * @param upstream The repository the pull request goes into.
+     * @param branch The branch to open from.
+     * @param title The title, or {@code null} for the subject of the branch's newest commit.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
+     * @param body The description, or {@code null} for none.
+     * @return The pull request's URL and whether this call opened it.
+     */
     @Override
     public org.fuin.porelo.build.api.PullRequest open(
-            ForgeAccess access, String upstream, String branch, @Nullable String title) {
+            ForgeAccess access,
+            String upstream,
+            String branch,
+            @Nullable String title,
+            @Nullable String from,
+            @Nullable String body) {
         final GitHubReview.Opened opened =
-                answering(() -> review.open(api(access), access.token(), upstream, branch, title));
+                answering(
+                        () ->
+                                review.open(
+                                        api(access),
+                                        access.token(),
+                                        upstream,
+                                        branch,
+                                        title,
+                                        from,
+                                        body));
         return new org.fuin.porelo.build.api.PullRequest(opened.url(), opened.opened());
     }
 
@@ -159,6 +198,7 @@ public final class GitHubReviewReader implements ReviewReader {
             case NOT_IN_PROFILE -> ForgeReviewRefused.notInProfile(failure.field());
             case CREDENTIAL_REFUSED ->
                     new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
+            case NO_ACCOUNT -> new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_ACCOUNT);
             case NO_SUCH_PULL_REQUEST ->
                     new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
             case NO_SUCH_THREAD -> new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_SUCH_THREAD);

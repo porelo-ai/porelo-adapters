@@ -1,0 +1,15 @@
+{
+  "service": "admin",
+  "method": "RemoveDeployKey",
+  "forge": "forgejo",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo",
+    "id": "5"
+  },
+  "writes": [
+    "deleteDeployKey"
+  ],
+  "expected": {
+    "answer": {}
+  }
+}

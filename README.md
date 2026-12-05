@@ -15,7 +15,7 @@ Porelo Adapters tells a Porelo task how the build of its push went on GitHub or 
 Install the adapter for the forge from Porelo's package repositories, `sudo apt install porelo-adapter-github` or
 `porelo-adapter-forgejo` (`dnf` on Fedora); the [documentation](doc/index.md) says how a project names it.
 
-The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables, which speak `org.fuin.porelo.Build3`
-and `org.fuin.porelo.Review2` with Porelo, build against `porelo-build-api` and `porelo-wire` and receive the forge token in each call; the
+The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables, which speak `org.fuin.porelo.Build3`,
+`org.fuin.porelo.Review2`, `org.fuin.porelo.Directory1` and `org.fuin.porelo.Admin1` with Porelo, build against `porelo-build-api` and `porelo-wire` and receive the forge token in each call; the
 [contract suite](contract/README.md) tests them. See the [contributing guide](CONTRIBUTING.md) and the
 [security policy](SECURITY.md).

@@ -26,10 +26,19 @@ import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.build.github.admin.GitHubAdmin;
+import org.fuin.porelo.build.github.directory.GitHubDirectory;
+import org.fuin.porelo.build.github.review.GitHubPullRequests;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
 import org.fuin.porelo.build.http.BuildFields;
 import org.fuin.porelo.build.http.FailedTests;
+import org.fuin.porelo.build.http.admin.AdminServing;
+import org.fuin.porelo.build.http.admin.ForgeAdmin;
+import org.fuin.porelo.build.http.directory.DirectoryServing;
+import org.fuin.porelo.build.http.directory.ForgeDirectory;
+import org.fuin.porelo.build.review.PullRequestCalls;
+import org.fuin.porelo.build.review.PullRequestsServing;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -47,7 +56,8 @@ import org.jspecify.annotations.Nullable;
  * a failure the failing job's name and the end of its log. Every question goes to GitHub through
  * the forge client of {@code porelo-forge-clients}, which keeps the token from a log's blob host.
  */
-public final class GitHubReader implements BuildReader, ReviewReader {
+public final class GitHubReader
+        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing {
 
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
@@ -63,9 +73,28 @@ public final class GitHubReader implements BuildReader, ReviewReader {
                             "thread-open",
                             "thread-resolve",
                             "account",
-                            "sign-in"),
+                            "sign-in",
+                            "list",
+                            "close",
+                            "fork"),
                     AdapterDescription.Service.of(
-                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
+                    // GitHub's client lists no organization's repositories: "repositories" is left
+                    // out.
+                    AdapterDescription.Service.of(
+                            ForgeContracts.DIRECTORY,
+                            List.of("token"),
+                            "profile",
+                            "keys",
+                            "membership",
+                            "reach",
+                            "installation",
+                            "revision"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.ADMIN,
+                            List.of("token"),
+                            "deploy-keys",
+                            "repository-create"));
 
     /** github.com's web address, the forge a build call that names no API address reads. */
     static final String GITHUB_COM = "https://github.com/";
@@ -111,6 +140,12 @@ public final class GitHubReader implements BuildReader, ReviewReader {
 
     private final ReviewReader review;
 
+    private final GitHubPullRequests pullRequests;
+
+    private final GitHubDirectory directory;
+
+    private final GitHubAdmin admin;
+
     /**
      * Constructor.
      *
@@ -130,6 +165,36 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         this.review =
                 new GitHubReviewReader(
                         new GitHubReview(made::forWeb, made::threadsForWeb, call, clock));
+        this.pullRequests = new GitHubPullRequests(made::forWeb, call, clock);
+        this.directory = new GitHubDirectory(made::forWeb, call, clock);
+        this.admin = new GitHubAdmin(made::forWeb, call, clock);
+    }
+
+    /**
+     * Returns the forge-side pull request calls; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public PullRequestCalls pullRequestCalls() {
+        return pullRequests;
+    }
+
+    /**
+     * Returns the forge-side directory reads; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public ForgeDirectory forgeDirectory() {
+        return directory;
+    }
+
+    /**
+     * Returns the forge-side administration calls; a caller outside the dispatch skips the refusal
+     * mapping.
+     */
+    @Override
+    public ForgeAdmin forgeAdmin() {
+        return admin;
     }
 
     /** Returns this reader with the deadlines Porelo's limits line scales. */
@@ -168,11 +233,14 @@ public final class GitHubReader implements BuildReader, ReviewReader {
         return review.signIn(api, clientId);
     }
 
-    /** Returns the open pull request from a branch, opening none. */
+    /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
     @Override
     public @Nullable String pullRequestOf(
-            final ForgeAccess access, final String upstream, final String branch) {
-        return review.pullRequestOf(access, upstream, branch);
+            final ForgeAccess access,
+            final String upstream,
+            final String branch,
+            final @Nullable String from) {
+        return review.pullRequestOf(access, upstream, branch, from);
     }
 
     /** Opens the branch's pull request into the default branch, or returns the open one. */
@@ -181,8 +249,10 @@ public final class GitHubReader implements BuildReader, ReviewReader {
             final ForgeAccess access,
             final String upstream,
             final String branch,
-            final @Nullable String title) {
-        return review.open(access, upstream, branch, title);
+            final @Nullable String title,
+            final @Nullable String from,
+            final @Nullable String body) {
+        return review.open(access, upstream, branch, title, from, body);
     }
 
     /** Returns one page of a pull request's conversation. */

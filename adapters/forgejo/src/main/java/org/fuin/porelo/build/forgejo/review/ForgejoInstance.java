@@ -11,7 +11,7 @@ import java.util.Locale;
  * that is none is refused before any client is made, so a token never reaches a host other than its
  * instance's, nor one in the clear.
  */
-final class ForgejoInstance {
+public final class ForgejoInstance {
 
     private ForgejoInstance() {}
 
@@ -22,7 +22,7 @@ final class ForgejoInstance {
      * @return The web root.
      * @throws ForgejoReviewReader.InvalidArgument When the address is no instance's web root.
      */
-    static String webRoot(String instance) {
+    public static String webRoot(String instance) {
         final URI given;
         try {
             given = new URI(instance.endsWith("/") ? instance : instance + "/");

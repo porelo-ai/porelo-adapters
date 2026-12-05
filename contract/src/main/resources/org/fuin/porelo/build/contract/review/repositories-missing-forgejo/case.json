@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "Repositories",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme"
+  },
+  "expected": {
+    "error": "NoSuchOrganization",
+    "fields": {}
+  }
+}

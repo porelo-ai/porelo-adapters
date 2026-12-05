@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "forge": "github",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

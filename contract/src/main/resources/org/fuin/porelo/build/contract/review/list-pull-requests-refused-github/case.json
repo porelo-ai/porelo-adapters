@@ -1,0 +1,12 @@
+{
+  "method": "PullRequests",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo",
+    "state": "open"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

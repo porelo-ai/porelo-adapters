@@ -68,7 +68,27 @@ final class ForgeMarkdown {
         if (refused != null) {
             throw new ReviewRefusal(ReviewRefusal.Reason.UNSAFE_TEXT, refused, "message.text");
         }
-        final String body = undoubleBraces(message);
+        return guarded(undoubleBraces(message));
+    }
+
+    /**
+     * Turns a text a person or an agent wrote as the forge's own Markdown, braces single, into the
+     * body a forge receives, under the same rules as {@link #toForge}.
+     *
+     * @param text The text.
+     * @return The body.
+     * @throws ReviewRefusal {@code UnsafeText} for a refused character, {@code ProfileViolation}
+     *     for markup, {@code TooLarge} over the body limit.
+     */
+    static String fromPlain(String text) {
+        final String refused = RefusedCharacters.find(text);
+        if (refused != null) {
+            throw new ReviewRefusal(ReviewRefusal.Reason.UNSAFE_TEXT, refused, "message.text");
+        }
+        return guarded(text);
+    }
+
+    private static String guarded(String body) {
         if (overLimit(body)) {
             throw tooLarge("over " + ReviewText.BODY_LIMIT + " characters");
         }

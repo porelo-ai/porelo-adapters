@@ -7,16 +7,25 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntFunction;
+import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.JobLog;
 import org.fuin.porelo.forge.github.Listing;
 import org.fuin.porelo.forge.github.Page;
+import org.fuin.porelo.forge.github.model.AppsListReposAccessibleToInstallation200ResponseRepositoriesInner;
+import org.fuin.porelo.forge.github.model.Commit;
 import org.fuin.porelo.forge.github.model.CommitComparison;
+import org.fuin.porelo.forge.github.model.DeployKey;
 import org.fuin.porelo.forge.github.model.FullRepository;
 import org.fuin.porelo.forge.github.model.GitRef;
 import org.fuin.porelo.forge.github.model.GitRefObject;
+import org.fuin.porelo.forge.github.model.IssueComment;
+import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
 import org.fuin.porelo.forge.github.model.Job;
+import org.fuin.porelo.forge.github.model.KeySimple;
+import org.fuin.porelo.forge.github.model.OrgMembership;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullRequestReview;
 import org.fuin.porelo.forge.github.model.PullRequestReviewComment;
@@ -24,6 +33,10 @@ import org.fuin.porelo.forge.github.model.PullRequestSimple;
 import org.fuin.porelo.forge.github.model.PullsCreateReplyForReviewCommentRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateReviewCommentRequest;
+import org.fuin.porelo.forge.github.model.ReposCreateDeployKeyRequest;
+import org.fuin.porelo.forge.github.model.ReposCreateForkRequest;
+import org.fuin.porelo.forge.github.model.ReposCreateInOrgRequest;
+import org.fuin.porelo.forge.github.model.SshSigningKey;
 import org.fuin.porelo.forge.github.model.UsersGetAuthenticated200Response;
 import org.fuin.porelo.forge.github.model.WorkflowRun;
 import org.jspecify.annotations.Nullable;
@@ -131,11 +144,57 @@ public final class FakeGitHub implements GitHub {
     /** The line comments of every pull request, one page each. */
     public final List<Page<PullRequestReviewComment>> comments = new ArrayList<>();
 
+    /** Public profiles, by login. */
+    public final Map<String, UsersGetAuthenticated200Response> profiles = new HashMap<>();
+
+    /** The token's classic scopes; empty for a token GitHub names none for. */
+    public java.util.Optional<List<String>> scopesNamed = java.util.Optional.empty();
+
+    /** The lines of a login's key page, by login. */
+    public final Map<String, List<String>> keyPages = new HashMap<>();
+
+    /** Pages of public authentication keys, by login. */
+    public final Map<String, List<Page<KeySimple>>> authenticationKeys = new HashMap<>();
+
+    /** Pages of public signing keys, by login. */
+    public final Map<String, List<Page<SshSigningKey>>> signing = new HashMap<>();
+
+    /** The token's own membership, by organization. */
+    public final Map<String, OrgMembership> ownMemberships = new HashMap<>();
+
+    /** A person's membership, by {@code organization/login}. */
+    public final Map<String, OrgMembership> memberships = new HashMap<>();
+
+    /** The repositories an installation token reaches. */
+    public final List<AppsListReposAccessibleToInstallation200ResponseRepositoriesInner> installed =
+            new ArrayList<>();
+
+    /** Commits of a repository's default branch, newest first, by {@code owner/repo}. */
+    public final Map<String, List<Commit>> commitsOf = new HashMap<>();
+
     /** The account the token stands for. */
     public @Nullable UsersGetAuthenticated200Response user;
 
     /** The open pull requests from a branch, by {@code owner:branch}. */
     public final Map<String, List<PullRequestSimple>> openFrom = new HashMap<>();
+
+    /** The last request {@code createPull} was sent, or {@code null} before the first. */
+    public @Nullable PullsCreateRequest createdRequest;
+
+    /** Every pull request the repository lists, newest first, in any state. */
+    public final List<PullRequestSimple> listed = new ArrayList<>();
+
+    /**
+     * Repositories as GitHub models them in full, by {@code owner/repo}; read before {@link
+     * #repositories}.
+     */
+    public final Map<String, FullRepository> models = new HashMap<>();
+
+    /** What a fork answers, or {@code null} for a repository the fake cannot fork. */
+    public @Nullable FullRepository forked;
+
+    /** How many reads of a ref find nothing before it is there, as a fork's contents arrive. */
+    public int refsMissing;
 
     /** The number the next pull request created gets, and becomes open from its branch. */
     public int nextPull = 1;
@@ -162,6 +221,16 @@ public final class FakeGitHub implements GitHub {
         return calls.stream().filter(call -> call.method().equals(method)).toList();
     }
 
+    /** The client calls that write; a contract case holds the adapter to the ones it names. */
+    private static final java.util.Set<String> WRITES =
+            java.util.Set.of(
+                    "addDeployKey",
+                    "deleteDeployKey",
+                    "createRepository",
+                    "fork",
+                    "closePull",
+                    "createIssueComment");
+
     private void asked(
             final String method,
             final String token,
@@ -169,7 +238,20 @@ public final class FakeGitHub implements GitHub {
             final String repo,
             final @Nullable Object... arguments) {
         calls.add(new Call(method, token, owner, repo, java.util.Arrays.asList(arguments)));
+        if (WRITES.contains(method)) {
+            FakedCase.wrote(method);
+        }
         guard.check(token, owner, repo);
+        failIfScripted(method);
+    }
+
+    /** A call that carries no token: a person's public profile and keys. */
+    private void askedPublic(final String method, final @Nullable Object... arguments) {
+        calls.add(new Call(method, "", "", "", java.util.Arrays.asList(arguments)));
+        failIfScripted(method);
+    }
+
+    private void failIfScripted(final String method) {
         final GitHubException once = failingOnce.remove(method);
         if (once != null) {
             throw once;
@@ -178,6 +260,77 @@ public final class FakeGitHub implements GitHub {
         if (always != null) {
             throw always;
         }
+    }
+
+    /** Answers each page of a repository's deploy keys; by default an empty one. */
+    public IntFunction<Page<DeployKey>> deployKeyPages = page -> new Page<>(List.of(), false);
+
+    /** The id the next deploy key added gets. */
+    public long nextKey = 100;
+
+    /** Repositories that appear when a creation is asked for, by {@code owner/repo}. */
+    public final Map<String, FullRepository> appearingOnCreate = new HashMap<>();
+
+    /** The creation requests received, in order. */
+    public final List<ReposCreateInOrgRequest> creations = new ArrayList<>();
+
+    @Override
+    public Page<DeployKey> deployKeys(
+            final String token,
+            final String owner,
+            final String repo,
+            final int page,
+            final int perPage) {
+        asked("deployKeys", token, owner, repo, page, perPage);
+        return deployKeyPages.apply(page);
+    }
+
+    @Override
+    public DeployKey addDeployKey(
+            final String token,
+            final String owner,
+            final String repo,
+            final ReposCreateDeployKeyRequest request) {
+        asked("addDeployKey", token, owner, repo, request.title(), request.readOnly());
+        return Models.of(
+                DeployKey.class,
+                "id",
+                nextKey++,
+                "key",
+                request.key(),
+                "title",
+                request.title(),
+                "readOnly",
+                request.readOnly());
+    }
+
+    @Override
+    public void deleteDeployKey(
+            final String token, final String owner, final String repo, final long id) {
+        asked("deleteDeployKey", token, owner, repo, id);
+    }
+
+    @Override
+    public FullRepository createRepository(
+            final String token, final String organization, final ReposCreateInOrgRequest request) {
+        final FullRepository appears = appearingOnCreate.get(organization + "/" + request.name());
+        if (appears != null) {
+            models.put(organization + "/" + request.name(), appears);
+        }
+        asked("createRepository", token, organization, "", request.name());
+        creations.add(request);
+        repositories.put(organization + "/" + request.name(), "main");
+        final FullRepository made =
+                Models.of(
+                        FullRepository.class,
+                        "fullName",
+                        organization + "/" + request.name(),
+                        "_private",
+                        request._private(),
+                        "htmlUrl",
+                        URI.create("https://forge-says.example/" + request.name()));
+        models.put(organization + "/" + request.name(), made);
+        return made;
     }
 
     private static GitHubException missing() {
@@ -209,6 +362,10 @@ public final class FakeGitHub implements GitHub {
     @Override
     public FullRepository repository(final String token, final String owner, final String repo) {
         asked("repository", token, owner, repo);
+        final FullRepository model = models.get(owner + "/" + repo);
+        if (model != null) {
+            return model;
+        }
         final String branch = repositories.get(owner + "/" + repo);
         if (branch == null) {
             throw missing();
@@ -224,9 +381,12 @@ public final class FakeGitHub implements GitHub {
             final String repo,
             final PullsCreateRequest body) {
         asked("createPull", token, owner, repo, body.title(), body.head(), body.base());
+        // A contract case holds the head the create names: the fork's owner and the branch.
+        FakedCase.wrote("createPull " + body.head());
+        createdRequest = body;
         final int number = nextPull++;
         openFrom.put(
-                owner + ":" + body.head(),
+                body.head().contains(":") ? body.head() : owner + ":" + body.head(),
                 List.of(Models.of(PullRequestSimple.class, "number", number, "state", "open")));
         return Models.of(PullRequest.class, "number", number);
     }
@@ -249,6 +409,102 @@ public final class FakeGitHub implements GitHub {
             throw missing();
         }
         return pull;
+    }
+
+    /**
+     * The repository's pull requests in a state, newest first.
+     *
+     * @param token The token.
+     * @param owner The owner.
+     * @param repo The repository.
+     * @param state {@code open} or {@code closed}.
+     * @param page The page, from 1.
+     * @param perPage How many to a page.
+     * @return The page.
+     */
+    @Override
+    public Page<PullRequestSimple> pulls(
+            final String token,
+            final String owner,
+            final String repo,
+            final String state,
+            final int page,
+            final int perPage) {
+        asked("pulls", token, owner, repo, state, page);
+        final List<PullRequestSimple> all =
+                listed.stream()
+                        .filter(
+                                pull ->
+                                        state.equals(pull.state())
+                                                || "closed".equals(state)
+                                                        && "closed".equals(pull.state()))
+                        .toList();
+        final int from = Math.min(all.size(), (page - 1) * perPage);
+        final int to = Math.min(all.size(), from + perPage);
+        return new Page<>(all.subList(from, to), to < all.size());
+    }
+
+    @Override
+    public FullRepository fork(
+            final String token,
+            final String owner,
+            final String repo,
+            final ReposCreateForkRequest body) {
+        asked("fork", token, owner, repo, body.organization(), body.name());
+        if (forked == null) {
+            throw missing();
+        }
+        return forked;
+    }
+
+    /** The comments on a pull request as an issue, oldest first. */
+    public final List<IssueComment> issueComments = new ArrayList<>();
+
+    @Override
+    public Page<IssueComment> issueComments(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final @Nullable Instant since,
+            final int page,
+            final int perPage) {
+        asked("issueComments", token, owner, repo, number, page);
+        final int from = Math.min(issueComments.size(), (page - 1) * perPage);
+        final int to = Math.min(issueComments.size(), from + perPage);
+        return new Page<>(issueComments.subList(from, to), to < issueComments.size());
+    }
+
+    @Override
+    public IssueComment createIssueComment(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final IssuesUpdateCommentRequest body) {
+        asked("createIssueComment", token, owner, repo, number, body.body());
+        final IssueComment made = Models.of(IssueComment.class, "body", body.body());
+        issueComments.add(made);
+        return made;
+    }
+
+    @Override
+    public PullRequest closePull(
+            final String token, final String owner, final String repo, final long number) {
+        asked("closePull", token, owner, repo, number);
+        final PullRequest was = pulls.get(number);
+        if (was == null) {
+            throw missing();
+        }
+        final PullRequest closed =
+                Models.of(
+                        PullRequest.class,
+                        "number",
+                        (int) number,
+                        "state",
+                        PullRequest.StateEnum.CLOSED);
+        pulls.put(number, closed);
+        return closed;
     }
 
     @Override
@@ -351,6 +607,10 @@ public final class FakeGitHub implements GitHub {
     @Override
     public GitRef ref(final String token, final String owner, final String repo, final String ref) {
         asked("ref", token, owner, repo, ref);
+        if (refsMissing > 0) {
+            refsMissing--;
+            throw missing();
+        }
         final String sha = refs.get(owner + "/" + repo + "/" + ref);
         if (sha == null) {
             throw missing();
@@ -486,6 +746,93 @@ public final class FakeGitHub implements GitHub {
                         : Job.ConclusionEnum.valueOf(conclusion.toUpperCase(java.util.Locale.ROOT)),
                 "htmlUrl",
                 page);
+    }
+
+    @Override
+    public UsersGetAuthenticated200Response profile(final String login) {
+        askedPublic("profile", login);
+        final UsersGetAuthenticated200Response found = profiles.get(login);
+        if (found == null) {
+            throw missing();
+        }
+        return found;
+    }
+
+    @Override
+    public OrgMembership membership(final String token, final String org) {
+        asked("membership", token, "", "", org);
+        final OrgMembership found = ownMemberships.get(org);
+        if (found == null) {
+            throw missing();
+        }
+        return found;
+    }
+
+    @Override
+    public OrgMembership orgMembership(final String token, final String org, final String login) {
+        asked("orgMembership", token, "", "", org, login);
+        final OrgMembership found = memberships.get(org + "/" + login);
+        if (found == null) {
+            throw missing();
+        }
+        return found;
+    }
+
+    @Override
+    public java.util.Optional<List<String>> scopes(final String token) {
+        asked("scopes", token, "", "");
+        return scopesNamed;
+    }
+
+    @Override
+    public List<String> plainKeys(final String login) {
+        askedPublic("plainKeys", login);
+        final List<String> found = keyPages.get(login);
+        if (found == null) {
+            throw missing();
+        }
+        return found;
+    }
+
+    @Override
+    public Page<KeySimple> userKeys(final String login, final int page, final int perPage) {
+        askedPublic("userKeys", login, page);
+        return pageOf(authenticationKeys.get(login), page);
+    }
+
+    @Override
+    public Page<SshSigningKey> signingKeys(final String login, final int page, final int perPage) {
+        askedPublic("signingKeys", login, page);
+        return pageOf(signing.get(login), page);
+    }
+
+    private static <T> Page<T> pageOf(final @Nullable List<Page<T>> pages, final int page) {
+        if (pages == null) {
+            throw missing();
+        }
+        return page <= pages.size() ? pages.get(page - 1) : new Page<>(List.of(), false);
+    }
+
+    @Override
+    public Page<Commit> commits(
+            final String token,
+            final String owner,
+            final String repo,
+            final int page,
+            final int perPage) {
+        asked("commits", token, owner, repo, page, perPage);
+        final List<Commit> found = commitsOf.get(owner + "/" + repo);
+        if (found == null) {
+            throw missing();
+        }
+        return new Page<>(found.stream().limit(perPage).toList(), found.size() > perPage);
+    }
+
+    @Override
+    public Page<AppsListReposAccessibleToInstallation200ResponseRepositoriesInner>
+            installationRepositories(final String token, final int page, final int perPage) {
+        asked("installationRepositories", token, "", "", page, perPage);
+        return new Page<>(installed.stream().limit(perPage).toList(), installed.size() > perPage);
     }
 
     @Override

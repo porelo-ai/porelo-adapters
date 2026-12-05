@@ -1,0 +1,27 @@
+{
+  "method": "PullRequest",
+  "forge": "forgejo",
+  "parameters": {
+    "url": "{{web}}/core/probe/pulls/11"
+  },
+  "expected": {
+    "answer": {
+      "repository": "{{web}}/core/probe",
+      "head": "ddb2cdaa1ee183a0c5a021a6a9145a3b8a53a7cf",
+      "base": "80816f1cded6167373c9b41b162b5319de20eb20",
+      "mergeBase": "80816f1cded6167373c9b41b162b5319de20eb20",
+      "state": "open",
+      "approved": false,
+      "account": {
+        "id": "3",
+        "login": "fixture-reviewer"
+      },
+      "sourceOwner": "core",
+      "author": "someone",
+      "authorId": "1",
+      "branch": "feature/x",
+      "baseBranch": "main",
+      "openedAt": "2026-12-05T18:50:00Z"
+    }
+  }
+}

@@ -9,7 +9,7 @@ import java.util.Locale;
  * https://github.com/}, which the forge client is made for. An address that is none is refused
  * before any client is made, so a token never reaches a host other than its instance's.
  */
-final class GitHubInstance {
+public final class GitHubInstance {
 
     /** github.com's web root, whose API lies on a host of its own. */
     private static final String GITHUB_COM = "https://github.com/";
@@ -30,8 +30,12 @@ final class GitHubInstance {
      * The instance's web root, {@code https://<host>[:port]/}. An API address, {@code
      * api.github.com} or an Enterprise Server's {@code /api/v3}, is refused, as is any other host
      * of github.com's than {@code github.com} itself.
+     *
+     * @param instance The address Porelo names.
+     * @return The web root, built from the address's parsed parts.
+     * @throws GitHubReview.InvalidArgument When the address is no instance's web root.
      */
-    static String webRoot(String instance) {
+    public static String webRoot(String instance) {
         final URI given;
         try {
             given = new URI(instance);

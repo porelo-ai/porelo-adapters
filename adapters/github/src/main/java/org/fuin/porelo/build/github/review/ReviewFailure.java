@@ -19,6 +19,10 @@ public final class ReviewFailure extends RuntimeException {
         RATE_LIMITED("RateLimited"),
         /** GitHub refused the token lent for the call. */
         CREDENTIAL_REFUSED("CredentialRefused"),
+        /**
+         * GitHub took the token but shows no account for it, as for an app's installation token.
+         */
+        NO_ACCOUNT("NoAccount"),
         /** GitHub names no such pull request, or the token may not see it. */
         NO_SUCH_PULL_REQUEST("NoSuchPullRequest"),
         /** GitHub names no such thread. */

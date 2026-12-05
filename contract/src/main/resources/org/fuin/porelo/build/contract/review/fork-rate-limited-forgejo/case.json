@@ -1,0 +1,16 @@
+{
+  "method": "Fork",
+  "forge": "forgejo",
+  "parameters": {
+    "upstream": "{{web}}/core/probe"
+  },
+  "writes": [
+    "fork"
+  ],
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

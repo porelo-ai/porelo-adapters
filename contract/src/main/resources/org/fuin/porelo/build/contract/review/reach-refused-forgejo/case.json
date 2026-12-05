@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

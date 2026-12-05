@@ -1,0 +1,18 @@
+{
+  "service": "directory",
+  "method": "Repositories",
+  "forge": "forgejo",
+  "parameters": {
+    "organization": "acme",
+    "cursor": "2"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "name": "repo-51"
+        }
+      ]
+    }
+  }
+}

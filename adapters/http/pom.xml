@@ -13,7 +13,7 @@
 
     <artifactId>porelo-adapter-http</artifactId>
     <name>Porelo Adapter HTTP</name>
-    <description>Shared HTTP transport for forge adapters</description>
+    <description>Shared HTTP transport and forge-independent administration logic for forge adapters</description>
 
     <dependencies>
 

@@ -4,10 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.SignInGrant;
+import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -16,6 +16,7 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.model.CommitComparison;
+import org.fuin.porelo.forge.github.model.FullRepository;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateRequest;
 import org.jspecify.annotations.Nullable;
@@ -39,11 +40,7 @@ public final class GitHubReview {
 
     private final Function<String, GitHub> rest;
 
-    private final Function<String, GitHubThreads> threads;
-
-    private final Duration callLength;
-
-    private final Clock clock;
+    private final GitHubCalls clients;
 
     /**
      * Constructor.
@@ -59,26 +56,11 @@ public final class GitHubReview {
             Duration call,
             Clock clock) {
         this.rest = rest;
-        this.threads = threads;
-        this.callLength = call;
-        this.clock = clock;
+        this.clients = new GitHubCalls(rest, threads, call, clock);
     }
 
-    /**
-     * The clients of one call, which ask nothing once its length has passed.
-     *
-     * @param rest The REST client.
-     * @param graphQl Gives the GraphQL client, made when the call needs it.
-     * @param web The web root the REST client names for its instance.
-     */
-    private record Call(GitHub rest, Supplier<GitHubThreads> graphQl, URI web) {}
-
-    /** The clients for one call to the instance an address names; anything else asks nothing. */
-    private Call oneCall(String instance) {
-        final String root = GitHubInstance.webRoot(instance);
-        final Instant end = clock.instant().plus(callLength);
-        final GitHub client = rest.apply(root).within(end);
-        return new Call(client, () -> threads.apply(root).within(end), client.webRoot());
+    private GitHubCalls.Call oneCall(String instance) {
+        return clients.oneCall(instance);
     }
 
     /**
@@ -101,7 +83,7 @@ public final class GitHubReview {
      * @return Its facts.
      */
     public PullRequestFacts.Facts pullRequest(String instance, String token, String url) {
-        final Call call = oneCall(instance);
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address address = address(call.web(), url);
         return reading(
                 () -> {
@@ -126,11 +108,31 @@ public final class GitHubReview {
      * @return Its account.
      */
     public PullRequestFacts.Account account(String instance, String token) {
-        final Call call = oneCall(instance);
-        // The account read has nothing to miss: GitHub finding none says the token reaches none.
-        return reading(
-                () -> new PullRequestFacts(call.rest()).account(token),
-                ReviewFailure.Kind.CREDENTIAL_REFUSED);
+        final GitHubCalls.Call call = oneCall(instance);
+        try {
+            return new PullRequestFacts(call.rest()).account(token);
+        } catch (GitHubException ex) {
+            if (showsNoAccount(ex)) {
+                throw new ReviewFailure(
+                        ReviewFailure.Kind.NO_ACCOUNT,
+                        "GitHub took the lent token but shows no account for it",
+                        null);
+            }
+            // The account read has nothing to miss: GitHub finding none says the token reaches
+            // none.
+            throw ReviewFailure.named(ex, false, ReviewFailure.Kind.CREDENTIAL_REFUSED);
+        }
+    }
+
+    /**
+     * Whether GitHub refused the account read with a 403 that is neither a rate limit nor a single
+     * sign-on refusal: it took the token, which stands for no account, such as an app's
+     * installation token.
+     */
+    private static boolean showsNoAccount(GitHubException refused) {
+        return refused.status() == 403
+                && refused.kind() == FailureKind.CREDENTIAL_REFUSED
+                && !refused.singleSignOnRequired();
     }
 
     /**
@@ -141,12 +143,15 @@ public final class GitHubReview {
      * @param upstream The repository, in any form {@link #open} takes: its https address or an ssh
      *     address on the forge's web host.
      * @param branch The branch's name.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
      * @return The pull request's URL, or {@code null} when none is open.
      */
     public @Nullable String pullRequestOf(
-            String instance, String token, String upstream, String branch) {
-        final Call call = oneCall(instance);
+            String instance, String token, String upstream, String branch, @Nullable String from) {
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address repository = upstream(call.web(), upstream);
+        checkFrom(from);
         try {
             PullRequestFacts.checkBranch(branch);
         } catch (IllegalArgumentException ex) {
@@ -159,6 +164,7 @@ public final class GitHubReview {
                                         token,
                                         repository,
                                         branch,
+                                        from,
                                         PullRequestFacts.webHost(call.web())),
                 ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
     }
@@ -171,20 +177,32 @@ public final class GitHubReview {
      * @param instance The instance's web address.
      * @param token The token lent for this call.
      * @param upstream The repository: its web address, or an ssh address on the same host.
-     * @param branch The repository's own branch to open from.
+     * @param branch The branch to open from.
      * @param title The title, or {@code null} or blank for the subject of the branch's newest
      *     commit.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
+     * @param body The description, or {@code null} for none; it is held to the text rules of a
+     *     posted document and a mention in it is made a code span.
      * @return The pull request's URL and whether this call opened it.
      */
     public Opened open(
-            String instance, String token, String upstream, String branch, @Nullable String title) {
-        final Call call = oneCall(instance);
+            String instance,
+            String token,
+            String upstream,
+            String branch,
+            @Nullable String title,
+            @Nullable String from,
+            @Nullable String body) {
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address repository = upstream(call.web(), upstream);
+        checkFrom(from);
         try {
             PullRequestFacts.checkOpenBranch(branch);
         } catch (IllegalArgumentException ex) {
             throw new InvalidArgument("branch: " + ex.getMessage());
         }
+        final String described = description(body);
         final String host = PullRequestFacts.webHost(call.web());
         final GitHub client = call.rest();
         final PullRequestFacts facts = new PullRequestFacts(client);
@@ -200,7 +218,7 @@ public final class GitHubReview {
         }
         final String open =
                 reading(
-                        () -> facts.openOf(token, repository, branch, host),
+                        () -> facts.openOf(token, repository, branch, from, host),
                         ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
         if (open != null) {
             return new Opened(open, false);
@@ -208,7 +226,7 @@ public final class GitHubReview {
         final String named =
                 title != null && !title.isBlank()
                         ? title
-                        : subject(client, token, repository, branch);
+                        : subject(client, token, repository, from, branch);
         final PullRequest created;
         try {
             created =
@@ -217,13 +235,20 @@ public final class GitHubReview {
                             repository.owner(),
                             repository.repo(),
                             new PullsCreateRequest(
-                                    named, branch, null, into, null, null, null, null));
+                                    named,
+                                    from == null ? branch : from + ":" + branch,
+                                    null,
+                                    into,
+                                    described,
+                                    null,
+                                    null,
+                                    null));
         } catch (GitHubException ex) {
             if (ex.kind() == FailureKind.REFUSED) {
                 // GitHub refuses a second pull request from a branch: one may be open already.
                 final String found =
                         reading(
-                                () -> facts.openOf(token, repository, branch, host),
+                                () -> facts.openOf(token, repository, branch, from, host),
                                 ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
                 if (found != null) {
                     return new Opened(found, false);
@@ -240,6 +265,29 @@ public final class GitHubReview {
                     null);
         }
         return new Opened(PullRequestFacts.webUrl(host, repository, number), true);
+    }
+
+    private static void checkFrom(@Nullable String from) {
+        if (from == null) {
+            return;
+        }
+        try {
+            PullRequestFacts.checkOwner(from);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidArgument("from: " + ex.getMessage());
+        }
+    }
+
+    /** The description as the forge receives it, or {@code null} for none. */
+    private static @Nullable String description(@Nullable String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return PullBody.of(body);
+        } catch (ReviewRefusal ex) {
+            throw new InvalidArgument("body: " + ex.getMessage());
+        }
     }
 
     /**
@@ -270,10 +318,30 @@ public final class GitHubReview {
      * none: the commit the branch names, read as the base of comparing the branch with itself.
      */
     private static String subject(
-            GitHub client, String token, PullRequestFacts.Address repository, String branch) {
+            GitHub client,
+            String token,
+            PullRequestFacts.Address repository,
+            @Nullable String from,
+            String branch) {
         final CommitComparison compared;
         try {
-            compared = client.compare(token, repository.owner(), repository.repo(), branch, branch);
+            if (from != null) {
+                // Only the account's fork of the upstream is read, never a repository that merely
+                // bears the upstream's name.
+                final FullRepository fork = client.repository(token, from, repository.repo());
+                if (!GitHubFork.isForkOf(
+                        fork, from, repository.owner() + "/" + repository.repo())) {
+                    throw new ReviewFailure(
+                            ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
+                }
+            }
+            compared =
+                    client.compare(
+                            token,
+                            from == null ? repository.owner() : from,
+                            repository.repo(),
+                            branch,
+                            branch);
         } catch (GitHubException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND || ex.kind() == FailureKind.REFUSED) {
                 // No branch to open a pull request from, as the forge says now.
@@ -299,7 +367,7 @@ public final class GitHubReview {
      */
     public ReviewPage.Page comments(
             String instance, String token, String url, @Nullable String cursor) {
-        final Call call = oneCall(instance);
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address address = address(call.web(), url);
         final String host = PullRequestFacts.webHost(call.web());
         return reading(
@@ -342,7 +410,7 @@ public final class GitHubReview {
      * @return The thread written to, as a decimal string.
      */
     public String post(String instance, String token, String url, JsonNode submission) {
-        final Call call = oneCall(instance);
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address address = address(call.web(), url);
         final JsonNode run = submission.path("runs").path(0);
         if (!url.equals(run.path("properties").path("porelo/pullRequest").asText())) {
@@ -412,7 +480,7 @@ public final class GitHubReview {
      * @param thread The thread, named by its root comment's REST id as a decimal string.
      */
     public void resolve(String instance, String token, String url, String thread) {
-        final Call call = oneCall(instance);
+        final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address address = address(call.web(), url);
         final long root = root(thread);
         final GitHubThreads graphQl = call.graphQl().get();

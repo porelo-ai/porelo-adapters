@@ -12,9 +12,11 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -30,6 +32,7 @@ import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
 import org.fuin.porelo.build.review.ProfileResult;
+import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.ReviewRefusal;
 import org.fuin.porelo.build.review.Submission;
@@ -43,6 +46,7 @@ import org.fuin.porelo.forge.forgejo.model.PRBranchInfo;
 import org.fuin.porelo.forge.forgejo.model.PayloadCommit;
 import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
+import org.fuin.porelo.forge.forgejo.model.Repository;
 import org.fuin.porelo.forge.forgejo.model.User;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
@@ -71,11 +75,7 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
 
-    private final Function<String, Forgejo> instances;
-
-    private final Duration callLength;
-
-    private final Clock clock;
+    private final ForgejoCalls calls;
 
     /**
      * Constructor.
@@ -85,9 +85,7 @@ public final class ForgejoReviewReader implements ReviewReader {
      * @param clock What time it is, for what a call has left.
      */
     public ForgejoReviewReader(Function<String, Forgejo> instances, Duration call, Clock clock) {
-        this.instances = instances;
-        this.callLength = call;
-        this.clock = clock;
+        this.calls = new ForgejoCalls(instances, call, clock);
     }
 
     @Override
@@ -96,18 +94,28 @@ public final class ForgejoReviewReader implements ReviewReader {
         final Address at = Address.pullRequest(instance.webRoot(), url);
         final Forgejo client = within(instance);
         return answering(
-                () -> facts(client, access.token(), at),
+                () -> {
+                    final PullRequest pull =
+                            client.pull(access.token(), at.owner(), at.repo(), at.number());
+                    return facts(client, access.token(), at, pull);
+                },
                 ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
     }
 
     @Override
     public ReviewAccount account(ForgeAccess access) {
         final Forgejo client = within(instance(access.api()));
-        // The account has nothing to miss: not finding it says the token reaches no account.
-        final ReviewFacts.@Nullable Account account =
-                answering(
-                        () -> account(client.user(access.token())),
-                        ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
+        final ReviewFacts.@Nullable Account account;
+        try {
+            account = account(client.user(access.token()));
+        } catch (ForgejoException ex) {
+            if (ex.status() == 403 && ex.kind() == FailureKind.CREDENTIAL_REFUSED) {
+                // Forgejo took the token but its scope does not reach the account.
+                throw new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_ACCOUNT);
+            }
+            // The account has nothing to miss: not finding it says the token reaches no account.
+            throw refused(ex, false, ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
+        }
         if (account == null) {
             throw new IllegalStateException("Forgejo answered an account with no id or login");
         }
@@ -119,11 +127,23 @@ public final class ForgejoReviewReader implements ReviewReader {
         return ForgejoSignIn.grant(instance(api), clientId);
     }
 
+    /**
+     * Finds the open pull request from a branch, of a fork when one is named.
+     *
+     * @param access The instance and the token.
+     * @param upstream The repository the pull request goes into.
+     * @param branch The branch's name.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
+     * @return The pull request's address, or {@code null} when none is open.
+     */
     @Override
-    public @Nullable String pullRequestOf(ForgeAccess access, String upstream, String branch) {
+    public @Nullable String pullRequestOf(
+            ForgeAccess access, String upstream, String branch, @Nullable String from) {
         final Forgejo instance = instance(access.api());
         final Address at = Address.upstream(instance.webRoot(), upstream);
         requireBranch(branch);
+        requireOwner(from);
         final Forgejo client = within(instance);
         return answering(
                 () -> {
@@ -140,7 +160,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                             final PRBranchInfo head = pull.head();
                             if (head != null
                                     && branch.equals(head.ref())
-                                    && sameRepository(head, at)
+                                    && fromHead(head, at, from)
                                     && pull.number() != null
                                     && pull.number() > 0) {
                                 return at.pull(pull.number());
@@ -157,26 +177,45 @@ public final class ForgejoReviewReader implements ReviewReader {
     }
 
     /**
-     * Opens the branch's pull request into the repository's default branch, or answers the one open
-     * from it, so a call cut off before its answer finds it open when asked again.
+     * Opens the pull request of a branch, of a fork's when one is named, with a description; or
+     * answers the one open from it, so a call cut off before its answer finds it open when asked
+     * again.
+     *
+     * @param access The instance and the token.
+     * @param upstream The repository the pull request goes into.
+     * @param branch The branch to open from.
+     * @param title The title, or {@code null} for the subject of the branch's newest commit.
+     * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
+     *     own branch.
+     * @param body The description, or {@code null} for none; it is held to the text rules of a
+     *     posted document and a mention in it is made a code span.
+     * @return The pull request's address and whether this call opened it.
      */
     @Override
     public org.fuin.porelo.build.api.PullRequest open(
-            ForgeAccess access, String upstream, String branch, @Nullable String title) {
+            ForgeAccess access,
+            String upstream,
+            String branch,
+            @Nullable String title,
+            @Nullable String from,
+            @Nullable String body) {
         final Forgejo instance = instance(access.api());
         final Address at = Address.upstream(instance.webRoot(), upstream);
         requireBranch(branch);
+        requireOwner(from);
+        final String described = description(body);
         final Forgejo client = within(instance);
         final String token = access.token();
         return answering(
                 () -> {
                     final String base =
                             base(client.repository(token, at.owner(), at.repo()).defaultBranch());
-                    final Long open = openFrom(client, token, at, branch, base);
+                    final Long open = openFrom(client, token, at, branch, from, base);
                     if (open != null) {
                         return new org.fuin.porelo.build.api.PullRequest(at.pull(open), false);
                     }
-                    final String named = title != null ? title : subject(client, token, at, branch);
+                    final String named =
+                            title != null ? title : subject(client, token, at, from, branch);
                     final PullRequest created;
                     try {
                         created =
@@ -185,7 +224,14 @@ public final class ForgejoReviewReader implements ReviewReader {
                                         at.owner(),
                                         at.repo(),
                                         new CreatePullRequestOption(
-                                                null, null, base, null, null, branch, null, null,
+                                                null,
+                                                null,
+                                                base,
+                                                described,
+                                                null,
+                                                from == null ? branch : from + ":" + branch,
+                                                null,
+                                                null,
                                                 named));
                     } catch (ForgejoException ex) {
                         throw unopened(ex);
@@ -206,9 +252,15 @@ public final class ForgejoReviewReader implements ReviewReader {
      * name is somebody else's.
      */
     private static @Nullable Long openFrom(
-            Forgejo client, String token, Address at, String branch, String base) {
+            Forgejo client,
+            String token,
+            Address at,
+            String branch,
+            @Nullable String from,
+            String base) {
         long seen = 0;
         @Nullable Long counted = null;
+        final Set<Long> numbers = new HashSet<>();
         for (int page = 1; ; page++) {
             final Page<PullRequest> pulls =
                     client.pulls(token, at.owner(), at.repo(), "open", page, PER_PAGE);
@@ -216,13 +268,18 @@ public final class ForgejoReviewReader implements ReviewReader {
                 counted = pulls.total();
             }
             for (final PullRequest pull : pulls.items()) {
+                if (pull.number() != null && !numbers.add(pull.number())) {
+                    // A repeated row would count toward the total and hide the one still open.
+                    throw new IllegalStateException(
+                            "Forgejo listed an open pull request twice; nothing is opened");
+                }
                 final PRBranchInfo head = pull.head();
                 final PRBranchInfo into = pull.base();
                 if (head != null
                         && into != null
                         && branch.equals(head.ref())
                         && base.equals(into.ref())
-                        && sameRepository(head, at)
+                        && fromHead(head, at, from)
                         && pull.number() != null
                         && pull.number() > 0) {
                     return pull.number();
@@ -271,10 +328,19 @@ public final class ForgejoReviewReader implements ReviewReader {
      * The first line of the message of the branch's newest commit, or the branch's name when it has
      * none. A branch Forgejo does not know is no branch to open a pull request from.
      */
-    private static String subject(Forgejo client, String token, Address at, String branch) {
+    private static String subject(
+            Forgejo client, String token, Address at, @Nullable String from, String branch) {
         final Branch found;
         try {
-            found = client.branch(token, at.owner(), at.repo(), branch);
+            if (from != null) {
+                // Only the account's fork of the upstream is read, never a repository that merely
+                // bears the upstream's name.
+                final Repository fork = client.repository(token, from, at.repo());
+                if (!ForgejoPullRequests.isForkOf(fork, from, at.owner() + "/" + at.repo())) {
+                    throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+                }
+            }
+            found = client.branch(token, from == null ? at.owner() : from, at.repo(), branch);
         } catch (ForgejoException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND) {
                 throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
@@ -386,7 +452,10 @@ public final class ForgejoReviewReader implements ReviewReader {
     }
 
     private static ReviewFacts facts(Forgejo client, String token, Address at) {
-        final PullRequest pull = client.pull(token, at.owner(), at.repo(), at.number());
+        return facts(client, token, at, client.pull(token, at.owner(), at.repo(), at.number()));
+    }
+
+    private static ReviewFacts facts(Forgejo client, String token, Address at, PullRequest pull) {
         final PRBranchInfo head = pull.head();
         final PRBranchInfo base = pull.base();
         if (head == null || base == null || head.repo() == null) {
@@ -426,7 +495,8 @@ public final class ForgejoReviewReader implements ReviewReader {
                 mergeCommit,
                 mergedHead,
                 decided == null ? null : decided.toInstant().truncatedTo(ChronoUnit.SECONDS),
-                account(client.user(token)));
+                account(client.user(token)),
+                ForgejoPullRequests.opening(pull));
     }
 
     /**
@@ -506,6 +576,38 @@ public final class ForgejoReviewReader implements ReviewReader {
         return new ReviewFacts.Account(Long.toString(user.id()), login);
     }
 
+    /**
+     * Whether a head lies where the caller said: in the repository itself without a {@code from},
+     * else in a repository of that owner.
+     */
+    private static boolean fromHead(PRBranchInfo head, Address at, @Nullable String from) {
+        if (from == null) {
+            return sameRepository(head, at);
+        }
+        final Repository source = head.repo();
+        final User owner = source == null ? null : source.owner();
+        return owner != null && from.equalsIgnoreCase(owner.login());
+    }
+
+    /** Refuses a fork owner that is no login before any request. */
+    private static void requireOwner(@Nullable String from) {
+        if (from != null && (!NAME.matcher(from).matches() || from.startsWith("."))) {
+            throw invalid("from");
+        }
+    }
+
+    /** The description as the forge receives it, or {@code null} for none. */
+    private static @Nullable String description(@Nullable String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return PullBody.of(body);
+        } catch (ReviewRefusal ex) {
+            throw invalid("body");
+        }
+    }
+
     private static boolean sameRepository(PRBranchInfo head, Address at) {
         return head.repo() != null
                 && head.repo().fullName() != null
@@ -535,22 +637,12 @@ public final class ForgejoReviewReader implements ReviewReader {
         return ref;
     }
 
-    /**
-     * The client of the instance Porelo names, made only for its web root; any other address is
-     * refused before a client exists.
-     */
     private Forgejo instance(String api) {
-        final String root = ForgejoInstance.webRoot(api);
-        try {
-            return instances.apply(root);
-        } catch (IllegalArgumentException ex) {
-            throw invalid("api");
-        }
+        return calls.instance(api);
     }
 
-    /** The client for one call: its requests together end within the call's length. */
     private Forgejo within(Forgejo instance) {
-        return instance.within(clock.instant().plus(callLength));
+        return calls.within(instance);
     }
 
     private <T> T answering(Supplier<T> call, ForgeReviewRefused.Reason missing) {
@@ -612,6 +704,16 @@ public final class ForgejoReviewReader implements ReviewReader {
          */
         public InvalidArgument(String parameter) {
             super(parameter + ": not one this adapter takes");
+        }
+
+        /**
+         * Constructor.
+         *
+         * @param parameter Which parameter.
+         * @param reason Which rule refuses it, in words that hold no value.
+         */
+        public InvalidArgument(String parameter, String reason) {
+            super(parameter + ": " + reason);
         }
     }
 

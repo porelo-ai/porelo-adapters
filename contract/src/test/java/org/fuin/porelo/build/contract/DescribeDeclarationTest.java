@@ -141,7 +141,10 @@ class DescribeDeclarationTest {
 
         @Override
         public @Nullable String pullRequestOf(
-                final ForgeAccess access, final String upstream, final String branch) {
+                final ForgeAccess access,
+                final String upstream,
+                final String branch,
+                final @Nullable String from) {
             return null;
         }
 

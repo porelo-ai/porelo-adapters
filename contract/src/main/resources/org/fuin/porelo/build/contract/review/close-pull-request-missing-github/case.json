@@ -1,0 +1,12 @@
+{
+  "method": "Close",
+  "forge": "github",
+  "parameters": {
+    "url": "{{web}}/fixture-org/fixture-repo/pull/11"
+  },
+  "writes": [],
+  "expected": {
+    "error": "NoSuchPullRequest",
+    "fields": {}
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "method": "Fork",
+  "forge": "github",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo"
+  },
+  "writes": [
+    "fork"
+  ],
+  "expected": {
+    "error": "WriteOutcomeUnknown",
+    "fields": {}
+  }
+}

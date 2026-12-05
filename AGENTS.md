@@ -2,8 +2,8 @@
 
 ## What this repository is
 
-Porelo's build adapters and their published contract suite. Porelo finds the GitHub and Forgejo adapters under
-`/usr/libexec/porelo/builds/github` and `/usr/libexec/porelo/builds/forgejo` and speaks `org.fuin.porelo.Build3` and `org.fuin.porelo.Review2` with, through `porelo-build-api`. It answers the head commit of a branch and what the
+Porelo's build adapters and their published contract suite. Porelo finds the GitHub and Forgejo adapters at
+`/usr/libexec/porelo/adapters/github/adapter` and `/usr/libexec/porelo/adapters/forgejo/adapter` and speaks `org.fuin.porelo.Build3` and `org.fuin.porelo.Review2` with, through `porelo-build-api`. It answers the head commit of a branch and what the
 build of a commit did - the verdict across its workflow runs, the failing job, and the last 64 KiB of that job's
 log. It holds no secret: Porelo reads the forge token from the vault on the host and passes it in each call.
 

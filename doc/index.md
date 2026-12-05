@@ -22,14 +22,14 @@ sudo dnf install porelo-adapter-github       # Fedora, GitHub
 sudo dnf install porelo-adapter-forgejo      # Fedora, Forgejo
 ```
 
-Each package depends on `porelo` and puts its adapter at `/usr/libexec/porelo/builds/<forge>`, where Porelo looks
-for the adapter a project's `builds` names; nothing is registered or copied into an account. Whether it is there and
+Each package depends on `porelo` and puts its adapter at `/usr/libexec/porelo/adapters/<name>/adapter`, where Porelo
+looks for the adapter of that name, the name its describe answers; nothing is registered or copied into an account. Whether it is there and
 answers, by what it describes: its name, its services with the contract version and the functions it serves of
 each, the credential kind each takes, and the addresses its forge hosts git at:
 
 ```
-/usr/libexec/porelo/builds/github describe
-/usr/libexec/porelo/builds/forgejo describe
+/usr/libexec/porelo/adapters/github/adapter describe
+/usr/libexec/porelo/adapters/forgejo/adapter describe
 ```
 
 The Forgejo adapter answers on one line, shown here wrapped:
@@ -56,7 +56,7 @@ The Forgejo adapter answers on one line, shown here wrapped:
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
 
-An adapter in `porelo/builds/<forge>` under the account's own data directory is found first, for one account only;
+An adapter at `porelo/adapters/<name>/adapter` under the account's own data directory is found first, for one account only;
 the packages need none.
 
 A project's file names the forge and the name of the token in Porelo's vault; a Forgejo project also names its API:

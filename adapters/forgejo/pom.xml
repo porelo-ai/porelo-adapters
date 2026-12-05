@@ -89,7 +89,7 @@
 
     <profiles>
         <!-- The executable Porelo starts: mvn -Pnative package writes target/porelo-adapter-forgejo, installed as
-             /usr/libexec/porelo/builds/forgejo, the name a project file gives the forge. -->
+             /usr/libexec/porelo/adapters/forgejo/adapter, where Porelo finds the adapter its describe names. -->
         <profile>
             <id>native</id>
             <build>
@@ -123,13 +123,13 @@
             </build>
         </profile>
 
-        <!-- The packages: -Pnative,dist verify. The native reader as /usr/libexec/porelo/builds/forgejo, where porelo
-             finds the reader a project names with 'builds: { forge: forgejo }'. -->
+        <!-- The packages: -Pnative,dist verify. The native adapter as /usr/libexec/porelo/adapters/forgejo/adapter,
+             where Porelo finds the adapter its describe names, 'forgejo'. -->
         <profile>
             <id>dist</id>
             <properties>
                 <package.name>porelo-adapter-forgejo</package.name>
-                <builds.install.dir>/usr/libexec/porelo/builds</builds.install.dir>
+                <adapter.install.dir>/usr/libexec/porelo/adapters/forgejo</adapter.install.dir>
             </properties>
             <build>
                 <plugins>
@@ -198,10 +198,10 @@
                                         <data>
                                             <src>${project.build.directory}/porelo-adapter-forgejo</src>
                                             <type>file</type>
-                                            <dst>forgejo</dst>
+                                            <dst>adapter</dst>
                                             <mapper>
                                                 <type>perm</type>
-                                                <prefix>${builds.install.dir}</prefix>
+                                                <prefix>${adapter.install.dir}</prefix>
                                                 <filemode>755</filemode>
                                                 <user>root</user>
                                                 <group>root</group>
@@ -254,7 +254,7 @@
                             <snapshotVersion>${reader.package.version}</snapshotVersion>
                             <release>1</release>
                             <summary>Porelo's build reader for Forgejo Actions</summary>
-                            <description>Reads a task's builds on Forgejo Actions for Porelo. Installs into /usr/libexec/porelo/builds as 'forgejo', where porelo finds it.</description>
+                            <description>Reads a task's builds on Forgejo Actions for Porelo. Installs into /usr/libexec/porelo/adapters/forgejo as 'adapter', where Porelo finds it.</description>
                             <!-- Without this a snapshot gets a timestamp release, and the rpm and the deb disagree. -->
                             <forceRelease>true</forceRelease>
                             <architecture>x86_64</architecture>
@@ -274,7 +274,14 @@
                             </signature>
                             <entries>
                                 <entry>
-                                    <name>${builds.install.dir}/forgejo</name>
+                                    <name>${adapter.install.dir}</name>
+                                    <directory>true</directory>
+                                    <mode>0755</mode>
+                                    <user>root</user>
+                                    <group>root</group>
+                                </entry>
+                                <entry>
+                                    <name>${adapter.install.dir}/adapter</name>
                                     <file>${project.build.directory}/porelo-adapter-forgejo</file>
                                     <mode>0755</mode>
                                     <user>root</user>

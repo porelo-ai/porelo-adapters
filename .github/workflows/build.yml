@@ -117,6 +117,9 @@ jobs:
                   for forge in github forgejo; do
                       adapters/$forge/target/porelo-adapter-$forge describe >"$RUNNER_TEMP/describe-$forge.json"
                       cat "$RUNNER_TEMP/describe-$forge.json"
+                      # Porelo runs only adapters/<name>/adapter, <name> the one the describe answers.
+                      dpkg-deb -c adapters/$forge/target/*.deb | awk '{print $6}' | grep -qx "./usr/libexec/porelo/adapters/$forge/adapter"
+                      rpm -qlp adapters/$forge/target/*.rpm | grep -qx "/usr/libexec/porelo/adapters/$forge/adapter"
                   done
                   python3 -I - "$RUNNER_TEMP" <<'PY'
                   import json, pathlib, sys

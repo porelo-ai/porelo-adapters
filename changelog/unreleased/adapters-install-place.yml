@@ -1,0 +1,2 @@
+title: Both packages install their adapter at /usr/libexec/porelo/adapters/<name>/adapter, where Porelo finds an adapter by the name its describe answers.
+type: changed

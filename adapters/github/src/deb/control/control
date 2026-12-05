@@ -14,5 +14,5 @@ Depends: porelo, libc6 (>= [[package.glibc.floor]]), zlib1g (>= 1:[[package.zlib
 Description: Porelo's build reader for GitHub Actions
  Reads a task's builds on GitHub Actions for Porelo: which runs a pushed commit
  started, how they ended, and the logs of the jobs that failed. Installs into
- /usr/libexec/porelo/builds as 'github', where porelo finds the reader a project
- names with 'builds: { forge: github }'. Nothing needs to be registered.
+ /usr/libexec/porelo/adapters/github as 'adapter', where Porelo finds the adapter
+ its describe names. Nothing needs to be registered.

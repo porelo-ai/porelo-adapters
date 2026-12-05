@@ -3,7 +3,7 @@ name: porelo-testing
 description: Porelo test rules: the pyramid, red first, what a test guards, independence, flaky tests, reruns after a failure, document checks before a hand-over. Use when writing, running or judging tests.
 ---
 
-> **BEGIN Shared Skill porelo-testing** · sha256 `1e96ba2f8fd0e2e7` · changed 2026-12-05T16:08Z
+> **BEGIN Shared Skill porelo-testing** · sha256 `c28fbcf2f5c74b32` · changed 2026-12-05T20:41Z
 
 # porelo-testing
 
@@ -75,7 +75,7 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
 - **A change handed over says which test levels actually ran** - unit tests, local VM, rented
   machine - never which ought to have. A change to documents or issues only needs the document
   checks and the tests that read documents, which are kept apart from the product's tests and run
-  alone; no test checks how other tests are tagged.
+  alone; no test checks that tests reading documents are tagged.
 - **A repository with a workflow runs `porelo-release`'s `check-shared`, `check-citations` and, where
   there is a documentation chapter, `check-doc-site`, with the tests that read documents, on every
   push and pull request**, on a GitHub runner; the build skips a change to documents only.
@@ -107,4 +107,4 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
   skipped test by name and each rerun after a failure**; new tests follow the pyramid and name the harm they guard.
   Old tests are not rewritten for the pyramid alone.
 
-> **END Shared Skill porelo-testing** · sha256 `1e96ba2f8fd0e2e7`
+> **END Shared Skill porelo-testing** · sha256 `c28fbcf2f5c74b32`

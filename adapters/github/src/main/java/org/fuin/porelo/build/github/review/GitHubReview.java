@@ -131,7 +131,8 @@ public final class GitHubReview {
      *
      * @param api The REST base URL.
      * @param token The token lent for this call.
-     * @param upstream The repository's URL.
+     * @param upstream The repository, in any form {@link #open} takes: its https address or an ssh
+     *     address on the forge's web host.
      * @param branch The branch's name.
      * @return The pull request's URL, or {@code null} when none is open.
      */
@@ -141,7 +142,7 @@ public final class GitHubReview {
         final URI base = base(api);
         final PullRequestFacts.Address repository;
         try {
-            repository = PullRequestFacts.repository(base, upstream);
+            repository = PullRequestFacts.upstream(base, upstream);
         } catch (IllegalArgumentException ex) {
             throw new InvalidArgument("upstream: " + ex.getMessage());
         }

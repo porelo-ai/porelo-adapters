@@ -134,7 +134,7 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     @Override
     public @Nullable String pullRequestOf(ForgeAccess access, String upstream, String branch) {
-        final Address at = Address.repository(ForgejoInstance.restBase(access.api()), upstream);
+        final Address at = Address.upstream(ForgejoInstance.restBase(access.api()), upstream);
         requireBranch(branch);
         final ForgejoClient client = client(at.api());
         return answering(

@@ -116,17 +116,18 @@ class ForgejoReviewReaderTest {
         assertThat(http.requests).as("nothing is sent").isEmpty();
     }
 
-    @Test
-    void theBranchsPullRequestIsLookedForAtTheInstance() throws IOException {
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "https://forgejo.example.org/core/probe.git",
+                "git@forgejo.example.org:core/probe.git",
+                "ssh://git@forgejo.example.org:2222/core/probe"
+            })
+    void theBranchsPullRequestIsLookedForAtTheInstance(final String upstream) throws IOException {
         final ReplayedForgejo.RecordingHttpClient http =
                 new ReplayedForgejo.RecordingHttpClient(new ReplayedForgejo.Reply(200, "[]"));
 
-        assertThat(
-                        reader(http)
-                                .pullRequestOf(
-                                        ACCESS,
-                                        "https://forgejo.example.org/core/probe.git",
-                                        "feature"))
+        assertThat(reader(http).pullRequestOf(ACCESS, upstream, "feature"))
                 .as("no open pull request in the list answered")
                 .isNull();
         assertThat(http.requests.getFirst().uri().toString())

@@ -1,0 +1,2 @@
+title: Both adapters find the open pull request of an upstream named by its ssh address, as opening one already does.
+type: fixed

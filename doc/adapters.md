@@ -57,9 +57,9 @@ project file's `builds.credential` gives.
 - **What the token reaches**: no scopes are asked, since an App's user token reaches what both the App's
   permissions and the person's own access allow, on the repositories where the App is installed. The App needs the
   permissions of the table above, plus **Contents: Read and write** for Porelo's push.
-- **How long it holds**: Porelo's App at github.com issues user tokens that do not expire; they hold until they
-  are revoked. An Enterprise Server's App with expiring user tokens on issues one for eight hours with a refresh
-  token, which Porelo uses at the token URL.
+- **How long it holds**: as the App's user-to-server token expiration says. With it on, a token holds eight hours
+  and comes with a refresh token, which Porelo uses at the token URL; with it off, a token holds until it is
+  revoked.
 - **`account`** answers whose a token is, by `GET /user`: the account's numeric id and login. A token GitHub does not
   know is answered `CredentialRefused`.
 

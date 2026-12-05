@@ -137,8 +137,9 @@ The cases for signing in and for the account a token stands for, each for GitHub
 | `account-<forge>` | `GET /user` answered with the token's account id and login |
 | `account-refused-<forge>` | a token the forge refuses, answered `CredentialRefused` |
 
-`adapters/github/src/test/record/record-github-user.py` records the GitHub account cases on github.com and puts an
-invented account in place of the real one. `adapters/forgejo/src/test/record/record-forgejo-sign-in.py` records the
+`adapters/github/src/test/record/record-github-sign-in.py` signs in at github.com with the device grant and
+records the GitHub account case; `record-github-user.py` records the refused one with a token GitHub does not know.
+Both put an invented account in place of the real one. `adapters/forgejo/src/test/record/record-forgejo-sign-in.py` records the
 Forgejo ones in a Forgejo 17 pod: it signs in with the browser grant and PKCE as Porelo does, checks that the token
 reaches what the adapter does and no more and that it renews, and records the refusal after the application is
 deleted.

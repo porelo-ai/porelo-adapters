@@ -11,11 +11,8 @@ import java.util.Set;
  */
 public final class DeployKeys {
 
-    /** Keys asked for per page. */
-    static final int PER_PAGE = 100;
-
-    /** The pages read at most: a repository does not hold more than this many keys. */
-    static final int LAST_PAGE = 20;
+    /** The most keys read: a repository does not hold this many. */
+    static final int MOST_KEYS = 2000;
 
     /** What the forge is asked; each call answers or throws an {@link AdminFailure}. */
     public interface Forge {
@@ -58,13 +55,20 @@ public final class DeployKeys {
 
     private final Forge forge;
 
+    private final int perPage;
+
     /**
      * Constructor.
      *
      * @param forge The forge's calls for one repository.
+     * @param perPage Keys asked for per page, at most what the forge gives on one.
      */
-    public DeployKeys(Forge forge) {
+    public DeployKeys(Forge forge, int perPage) {
+        if (perPage < 1 || perPage > MOST_KEYS) {
+            throw new IllegalArgumentException("perPage: not between 1 and " + MOST_KEYS);
+        }
         this.forge = forge;
+        this.perPage = perPage;
     }
 
     /**
@@ -77,10 +81,10 @@ public final class DeployKeys {
     public List<DeployKey> list() {
         final List<DeployKey> all = new ArrayList<>();
         final Set<String> seen = new HashSet<>();
-        for (int page = 1; page <= LAST_PAGE; page++) {
+        for (int page = 1; page <= MOST_KEYS / perPage; page++) {
             // A forge may cap a page below what is asked, and a proxy may strip the headers that
             // say more follows: only an empty page is the end.
-            final List<DeployKey> read = forge.page(page, PER_PAGE);
+            final List<DeployKey> read = forge.page(page, perPage);
             if (read.isEmpty()) {
                 return all;
             }

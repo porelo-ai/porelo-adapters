@@ -208,9 +208,9 @@ before a request.
 The administration service writes with the token, each write sent once; a write whose answer is lost is
 `WriteOutcomeUnknown`, and Porelo reads before it sends again. No key's text and no token appears in a failure.
 
-- **`deploy-keys`** lists a repository's deploy keys, every page; a list that repeats a key or does not end within 20
-  pages is a failure. It adds a key unless the repository holds that key already, which is answered with its id and
-  `added` false, and it removes a key by id; one already gone is done.
+- **`deploy-keys`** lists a repository's deploy keys, every page of 100; a list that repeats a key, or that holds
+  2,000 keys or more, is a failure. It adds a key unless the repository holds that key already, which is answered
+  with its id and `added` false, and it removes a key by id; one already gone is done.
 - **`repository-create`** makes an empty repository in an organization, with no initial commit, private as asked, or
   answers the one already there with `created` false. A name taken a moment ago is read again and answered. GitHub
   takes no default branch at creation: the first branch pushed becomes the default.
@@ -324,7 +324,8 @@ call names the instance by its web address, as a review call does.
 - **`profile`**: a person's profile, shown to a token alone; a call without one is `CredentialRefused` before any
   request. A name or an email address Forgejo does not show is absent.
 - **`keys`**: a person's public Ed25519 keys they sign in with, as `ssh-ed25519 <base64>` without a comment. With a
-  token the API lists them; without one the instance's key page of the person is read. The keys for commit signing
+  token the API lists them, 50 to a page, Forgejo's default maximum, and at most 2,000; without one the
+  instance's key page of the person is read. The keys for commit signing
   are not listed: `keys:signing` is `NotSupported`.
 - **`membership`**: an owner of the organization is `owner`, a person who may read it `member`, any other `none`.
   Without a login the token's own account is asked. A 404, for an organization Forgejo does not know or one the token
@@ -348,7 +349,8 @@ The administration service writes with the token as it does at GitHub, each writ
 `WriteOutcomeUnknown`:
 
 - **`deploy-keys`** lists a repository's deploy keys, adds one unless the repository holds that key already, and
-  removes one by id; one already gone is done.
+  removes one by id; one already gone is done. Its pages ask 50, Forgejo's default maximum, so a list
+  answered without paging headers is never cut short; a list of 2,000 keys or more is a failure, as on GitHub.
 - **`repository-create`** makes an empty repository in an organization, with no initial commit and `main` as its
   default branch, private as asked, or answers the one already there.
 

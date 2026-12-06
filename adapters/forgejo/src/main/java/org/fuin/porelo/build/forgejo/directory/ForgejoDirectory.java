@@ -43,10 +43,13 @@ import org.jspecify.annotations.Nullable;
  */
 public final class ForgejoDirectory implements ForgeDirectory {
 
-    /** A list of keys is read this many to a page, and this many pages: a person holds fewer. */
-    private static final int PAGE = 100;
+    /**
+     * A list of keys is read this many to a page, Forgejo's default maximum, and this many pages: a
+     * person holds fewer.
+     */
+    private static final int PAGE = 50;
 
-    private static final int LAST_PAGE = 20;
+    private static final int LAST_PAGE = 40;
 
     /** Repositories are listed this many to a page. */
     private static final int REPOSITORIES = 50;

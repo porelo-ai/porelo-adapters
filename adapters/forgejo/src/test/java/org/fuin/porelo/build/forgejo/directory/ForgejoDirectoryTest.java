@@ -134,7 +134,12 @@ class ForgejoDirectoryTest {
 
         assertThat(keys).hasSize(120).first().isEqualTo("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI0");
         assertThat(keys).allMatch(line -> line.startsWith("ssh-ed25519 "));
-        assertThat(forge.asked()).containsExactly("userKeys ann page 1", "userKeys ann page 2");
+        assertThat(forge.asked())
+                .as("pages of at most 50, Forgejo's default maximum, until the list ends")
+                .containsExactly(
+                        "userKeys ann page 1 of 50",
+                        "userKeys ann page 2 of 50",
+                        "userKeys ann page 3 of 50");
     }
 
     @Test
@@ -587,7 +592,9 @@ class ForgejoDirectoryTest {
                                                                         KeyKind.AUTHENTICATION))
                                                 .kind())
                                 .isEqualTo(Kind.FAILED));
-        assertThat(forge.asked()).hasSize(20);
+        assertThat(forge.asked())
+                .as("2,000 keys at 50 a page are read before the list is given up")
+                .hasSize(40);
     }
 
     @Test

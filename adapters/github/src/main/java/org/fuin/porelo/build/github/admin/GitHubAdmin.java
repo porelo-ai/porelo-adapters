@@ -139,6 +139,12 @@ public final class GitHubAdmin implements ForgeAdmin {
     /** What one call asks of GitHub, with each failure of the client named. */
     private record Backend(GitHub client, String token) implements Administration.Backend {
 
+        /** GitHub's maximum of a page. */
+        @Override
+        public int keysPerPage() {
+            return 100;
+        }
+
         @Override
         public List<DeployKey> keys(RepositoryAddress at, int page, int perPage) {
             return calling(

@@ -37,7 +37,8 @@ class DeployKeysTest {
                             throw removal;
                         }
                     }
-                });
+                },
+                100);
     }
 
     private static List<DeployKey> one(String id) {
@@ -51,6 +52,52 @@ class DeployKeysTest {
             return failure.kind();
         }
         throw new AssertionError("no failure");
+    }
+
+    /** A forge whose every page holds one new key, recording the page size each asks. */
+    private static DeployKeys.Forge endless(List<Integer> asked) {
+        return new DeployKeys.Forge() {
+            @Override
+            public List<DeployKey> page(int page, int perPage) {
+                asked.add(perPage);
+                return one("" + page);
+            }
+
+            @Override
+            public DeployKey add(String title, String key, boolean readOnly) {
+                throw new AssertionError("nothing is added");
+            }
+
+            @Override
+            public void remove(long id) {
+                throw new AssertionError("nothing is removed");
+            }
+        };
+    }
+
+    @Test
+    void aSmallerPageSizeReadsAsManyKeysOverMorePages() {
+        final List<Integer> asked = new ArrayList<>();
+        final DeployKeys keys = new DeployKeys(endless(asked), 50);
+
+        assertThat(kindOf(keys::list))
+                .as("a list that does not end is failed at the bound")
+                .isEqualTo(AdminFailure.Kind.FAILED);
+        assertThat(asked)
+                .as("every page asks 50, and the bound reaches as many keys as at 100")
+                .hasSize(DeployKeys.MOST_KEYS / 50)
+                .containsOnly(50);
+    }
+
+    @Test
+    void aPageSizeOutsideTheBoundIsRefused() {
+        assertThatThrownBy(() -> new DeployKeys(endless(new ArrayList<>()), 0))
+                .as("no page asks for nothing")
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () -> new DeployKeys(endless(new ArrayList<>()), DeployKeys.MOST_KEYS + 1))
+                .as("no page asks for more than the list's bound")
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

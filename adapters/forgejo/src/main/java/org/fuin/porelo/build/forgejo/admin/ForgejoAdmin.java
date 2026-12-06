@@ -145,6 +145,12 @@ public final class ForgejoAdmin implements ForgeAdmin {
     /** What one call asks of Forgejo, with each failure of the client named. */
     private record Backend(Forgejo client, String token) implements Administration.Backend {
 
+        /** Forgejo's default maximum of a page. */
+        @Override
+        public int keysPerPage() {
+            return 50;
+        }
+
         @Override
         public List<DeployKey> keys(RepositoryAddress at, int page, int perPage) {
             return calling(

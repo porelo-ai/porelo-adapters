@@ -1,0 +1,2 @@
+title: Ask Forgejo for pages of at most 50 keys and deploy keys, its default maximum, so a list answered without paging headers is never cut short.
+type: fixed

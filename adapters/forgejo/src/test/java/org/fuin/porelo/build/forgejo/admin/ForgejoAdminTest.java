@@ -85,7 +85,8 @@ class ForgejoAdminTest {
                 .extracting(k -> k.id() + ":" + k.title() + ":" + k.readOnly())
                 .containsExactly("5:a:true", "6:b:false");
         assertThat(asked(forgejo, "deployKeys"))
-                .containsExactly("acme/widgets 1 100", "acme/widgets 2 100", "acme/widgets 3 100");
+                .as("pages of at most 50, Forgejo's default maximum")
+                .containsExactly("acme/widgets 1 50", "acme/widgets 2 50", "acme/widgets 3 50");
         assertThat(forgejo.calls()).allSatisfy(c -> assertThat(c.deadline()).isNotNull());
     }
 
@@ -108,7 +109,9 @@ class ForgejoAdminTest {
                 .isInstanceOfSatisfying(
                         AdminFailure.class,
                         f -> assertThat(f.kind()).isEqualTo(AdminFailure.Kind.FAILED));
-        assertThat(asked(forgejo, "deployKeys")).hasSize(20);
+        assertThat(asked(forgejo, "deployKeys"))
+                .as("2,000 keys at 50 a page are read before the list is given up")
+                .hasSize(40);
     }
 
     @Test

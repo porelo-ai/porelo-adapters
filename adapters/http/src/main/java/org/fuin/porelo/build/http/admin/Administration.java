@@ -15,6 +15,14 @@ public final class Administration {
     public interface Backend {
 
         /**
+         * How many deploy keys a page is asked for: at most what the forge gives on one, so a page
+         * answered without paging headers is never cut short.
+         *
+         * @return The page size.
+         */
+        int keysPerPage();
+
+        /**
          * Lists a page of a repository's deploy keys.
          *
          * @param at The repository.
@@ -82,7 +90,8 @@ public final class Administration {
                     public void remove(long id) {
                         backend.removeKey(at, id);
                     }
-                });
+                },
+                backend.keysPerPage());
     }
 
     /**

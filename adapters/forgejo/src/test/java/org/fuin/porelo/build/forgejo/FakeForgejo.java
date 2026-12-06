@@ -692,7 +692,7 @@ public final class FakeForgejo implements Forgejo {
     @SuppressWarnings("unchecked")
     public Page<PublicKey> userKeys(
             final String token, final String login, final int page, final int limit) {
-        ask("userKeys", token, "", "", login + " page " + page);
+        ask("userKeys", token, "", "", login + " page " + page + " of " + limit);
         if (script.keyed.get("keys:" + login) instanceof Page<?> fixed) {
             return (Page<PublicKey>) fixed;
         }

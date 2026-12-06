@@ -1,0 +1,2 @@
+title: The contract suite reads every write the faked forge client received, also when its reader takes the line only after the adapter was stopped.
+type: fixed

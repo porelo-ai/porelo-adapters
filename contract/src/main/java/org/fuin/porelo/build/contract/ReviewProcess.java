@@ -121,16 +121,28 @@ final class ReviewProcess {
             }
         } finally {
             stopping.set(true);
-            process.destroy();
-            if (!process.waitFor(machineMillis(), TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly().waitFor();
-            }
+            stop(process);
             ReviewExpectation.secretFree(output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
             said = errors.get(machineMillis(), TimeUnit.MILLISECONDS);
             ReviewExpectation.secretFree(said, token);
         }
         // Returned after the finally, never in it: a return there would swallow a failed check.
         return said;
+    }
+
+    /**
+     * Stops a serving adapter and waits for its end, leaving its output to be read to the end.
+     *
+     * @param process The adapter.
+     * @throws InterruptedException When the wait is interrupted.
+     */
+    static void stop(final Process process) throws InterruptedException {
+        // Through its handle: Process.destroy also closes the pipes and drops what no reader took.
+        process.toHandle().destroy();
+        if (!process.waitFor(machineMillis(), TimeUnit.MILLISECONDS)) {
+            process.toHandle().destroyForcibly();
+            process.waitFor();
+        }
     }
 
     private static long machineMillis() {

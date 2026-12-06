@@ -111,7 +111,9 @@ else is refused before a request.
   when it was opened, in UTC to the second. A part GitHub does not say is left out. In a list, a row whose head
   repository is gone leaves the owner out; a single pull request whose head repository is gone is answered `Failed`,
   since its facts need that repository. A `body` and a close's `comment` are held to the text
-  rules of a posted document, at most 65,536 characters.
+  rules of a posted document, at most 65,536 characters (Unicode scalar values) each, as Review2 states for them
+  and for each message of Post's document; the adapter does not check the 1 MiB Review2 names for a
+  whole document.
 - **The open pull request of a branch**, if there is one, of the repository itself, or of the fork whose owner
   `from` names, matched by owner and branch together, never by the branch alone. Without a title, the subject of the
   branch's newest commit is read in the account's fork of the upstream, found as the fork function finds it; with no
@@ -255,8 +257,8 @@ the review token Porelo lends for the call, at the instance the call names.
 - **Into the default branch**, under whatever name Forgejo gives it: it answers the pull request already open into it
   from that branch of the repository itself, or of the fork `from` names, never the branch alone and never one into
   another branch, without opening a second one; with `from` the create names `<owner>:<branch>`, and a `body` becomes
-  the description under the text rules of a posted document, at most 65,536 characters. A list of open pull
-  requests without its count is read for at most ten pages.
+  the description under the text rules of a posted document, at most 65,536 characters (Unicode scalar values), as
+  Review2 states. A list of open pull requests without its count is read for at most ten pages.
 - **Its title** is the one Porelo gives, or else the first line of the newest commit of the branch, read in the
   account's fork of the upstream, found as the fork function finds it; with no such fork the open is refused.
 - **An opening that may have landed**: when the call's time runs out after the request was sent, or Forgejo

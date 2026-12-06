@@ -124,6 +124,14 @@ record ServiceExpectation(@Nullable String error, Map<String, Object> fields) {
             // The profile requires an identity, not GitHub's choice of hashing algorithm.
             return expected;
         }
+        if ("{{changes}}".equals(expected) && actual instanceof String token) {
+            // A board's change token is the adapter's own random choice; only its shape is
+            // promised.
+            assertThat(token)
+                    .as("a board's change token is short, opaque and fits a cursor")
+                    .matches("[A-Za-z0-9_-]{1,64}");
+            return expected;
+        }
         if ("{{message}}".equals(expected) && actual instanceof String text) {
             assertThat(text).as("Failed explains why the adapter could not answer").isNotBlank();
             return expected;

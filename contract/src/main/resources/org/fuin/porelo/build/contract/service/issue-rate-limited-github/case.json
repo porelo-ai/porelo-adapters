@@ -1,0 +1,14 @@
+{
+  "service": "issues",
+  "method": "Issue",
+  "forge": "github",
+  "parameters": {
+    "reference": "fixture-org/fixture-repo#7"
+  },
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

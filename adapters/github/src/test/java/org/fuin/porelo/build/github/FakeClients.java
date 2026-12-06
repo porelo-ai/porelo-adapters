@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github;
 import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
 
 /**
@@ -16,6 +17,9 @@ public final class FakeClients implements GitHubClients {
 
     /** The GraphQL fake. */
     public final FakeGitHubThreads threads;
+
+    /** The GraphQL fake of issues and projects. */
+    public final FakeGitHubProjects projects;
 
     private final String web;
 
@@ -38,6 +42,7 @@ public final class FakeClients implements GitHubClients {
         this.api = api;
         this.rest = new FakeGitHub(web);
         this.threads = new FakeGitHubThreads(rest.guard);
+        this.projects = new FakeGitHubProjects(rest.guard);
     }
 
     @Override
@@ -65,5 +70,14 @@ public final class FakeClients implements GitHubClients {
             throw new IllegalStateException("a GraphQL client for another instance: " + address);
         }
         return threads;
+    }
+
+    @Override
+    public GitHubProjects projectsForWeb(final String address) {
+        made.add("projects " + address);
+        if (!web.equals(address)) {
+            throw new IllegalStateException("a GraphQL client for another instance: " + address);
+        }
+        return projects;
     }
 }

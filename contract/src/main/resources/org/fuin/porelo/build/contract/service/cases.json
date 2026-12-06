@@ -155,5 +155,10 @@
   "close-pull-request-comment-forgejo",
   "close-pull-request-comment-posted-forgejo",
   "close-pull-request-closed-comment-forgejo",
-  "close-pull-request-comment-lost-answer-forgejo"
+  "close-pull-request-comment-lost-answer-forgejo",
+  "issue-github",
+  "issue-missing-github",
+  "issue-rate-limited-github",
+  "labels-github",
+  "board-github"
 ]

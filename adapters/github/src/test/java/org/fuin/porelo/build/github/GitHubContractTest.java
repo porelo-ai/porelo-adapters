@@ -59,10 +59,18 @@ class GitHubContractTest extends AdapterContract {
                         "installation",
                         "revision"),
                 AdapterDescription.Service.of(
-                        ForgeContracts.ADMIN,
+                        ForgeContracts.ADMIN, List.of("token"), "deploy-keys", "repository-create"),
+                AdapterDescription.Service.of(
+                        ForgeContracts.ISSUES,
                         List.of("token"),
-                        "deploy-keys",
-                        "repository-create"));
+                        "read",
+                        "create",
+                        "edit",
+                        "comment",
+                        "board",
+                        "labels",
+                        "account",
+                        "sign-in"));
     }
 
     /** The answer the case's scene holds. */

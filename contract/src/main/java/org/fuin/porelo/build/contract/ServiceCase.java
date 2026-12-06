@@ -13,8 +13,8 @@ import org.fuin.porelo.wire.adapter.ServiceContract;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One published call of a forge adapter's review, directory or administration service: the forge
- * whose adapter answers it on a faked client, the service and the function of its contract it
+ * One published call of a forge adapter's review, directory, administration or issues service: the
+ * forge whose adapter answers it on a faked client, the service and the function of its contract it
  * exercises, so it runs only for an adapter of that forge whose describe names it.
  *
  * <p>A case names its service in {@code service}, {@code review} when it names none. One that lends
@@ -63,8 +63,26 @@ record ServiceCase(
                     Map.entry("RemoveDeployKey", "deploy-keys"),
                     Map.entry("CreateRepository", "repository-create"));
 
+    /**
+     * The function each issues method needs; kept apart, since Account, SignIn and Comments are
+     * also review methods.
+     */
+    private static final Map<String, String> ISSUE_FUNCTIONS =
+            Map.ofEntries(
+                    Map.entry("Issue", "read"),
+                    Map.entry("Create", "create"),
+                    Map.entry("Edit", "edit"),
+                    Map.entry("Comment", "comment"),
+                    Map.entry("Comments", "comment"),
+                    Map.entry("Board", "board"),
+                    Map.entry("BoardWrite", "board"),
+                    Map.entry("Labels", "labels"),
+                    Map.entry("AddLabel", "labels"),
+                    Map.entry("Account", "account"),
+                    Map.entry("SignIn", "sign-in"));
+
     /** The services a case may name. */
-    private static final List<String> SERVICES = List.of("review", "directory", "admin");
+    private static final List<String> SERVICES = List.of("review", "directory", "admin", "issues");
 
     /** The directory service's methods; the administration service's follow. */
     private static final Set<String> DIRECTORY =
@@ -101,8 +119,9 @@ record ServiceCase(
             }
             final Map<String, Object> definition =
                     object(Json.parseExact(resource(name + "/case.json")));
+            final boolean issues = "issues".equals(definition.get("service"));
             if (!(definition.get("method") instanceof String method)
-                    || !FUNCTIONS.containsKey(method)) {
+                    || !(issues ? ISSUE_FUNCTIONS : FUNCTIONS).containsKey(method)) {
                 throw new IOException("Unknown service method in " + name);
             }
             if (!(definition.get("forge") instanceof String forge)
@@ -127,13 +146,13 @@ record ServiceCase(
             final Object named = definition.getOrDefault("service", "review");
             if (!(named instanceof String service) || !SERVICES.contains(service)) {
                 throw new IOException(
-                        "A case names the review, directory or admin service: " + name);
+                        "A case names the review, directory, admin or issues service: " + name);
             }
             final Object tokenless = definition.getOrDefault("withoutToken", Boolean.FALSE);
             if (!(tokenless instanceof Boolean withoutToken)) {
                 throw new IOException("A case says withoutToken with true or false: " + name);
             }
-            if (!service.equals(serviceOf(method))) {
+            if (!issues && !service.equals(serviceOf(method))) {
                 throw new IOException(
                         "The method " + method + " is no " + service + " method: " + name);
             }
@@ -151,7 +170,9 @@ record ServiceCase(
                             service,
                             iface + "." + method,
                             forge,
-                            function(method, parameters),
+                            issues
+                                    ? ISSUE_FUNCTIONS.getOrDefault(method, "")
+                                    : function(method, parameters),
                             parameters,
                             withoutToken,
                             writes,

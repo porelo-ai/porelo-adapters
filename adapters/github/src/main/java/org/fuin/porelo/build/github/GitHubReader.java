@@ -4,19 +4,34 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
+import org.fuin.porelo.build.api.BoardChange;
+import org.fuin.porelo.build.api.BoardOutcome;
+import org.fuin.porelo.build.api.BoardSide;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
+import org.fuin.porelo.build.api.CommentPage;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.IssueChanges;
+import org.fuin.porelo.build.api.IssueComment;
+import org.fuin.porelo.build.api.IssueLabel;
+import org.fuin.porelo.build.api.IssuePage;
+import org.fuin.porelo.build.api.IssuesReader;
+import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.build.github.admin.GitHubAdmin;
 import org.fuin.porelo.build.github.directory.GitHubDirectory;
+import org.fuin.porelo.build.github.issues.BoardChanges;
+import org.fuin.porelo.build.github.issues.GitHubIssues;
+import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.review.GitHubPullRequests;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
@@ -36,7 +51,7 @@ import org.jspecify.annotations.Nullable;
  * the forge client of {@code porelo-forge-clients}, which keeps the token from a log's blob host.
  */
 public final class GitHubReader
-        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing {
+        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing, IssuesReader {
 
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
@@ -79,7 +94,18 @@ public final class GitHubReader
                             ForgeContracts.ADMIN,
                             List.of("token"),
                             "deploy-keys",
-                            "repository-create"));
+                            "repository-create"),
+                    AdapterDescription.Service.of(
+                            ForgeContracts.ISSUES,
+                            List.of("token"),
+                            "read",
+                            "create",
+                            "edit",
+                            "comment",
+                            "board",
+                            "labels",
+                            "account",
+                            "sign-in"));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code
@@ -101,6 +127,12 @@ public final class GitHubReader
 
     private final GitHubAdmin admin;
 
+    private final Pace pace;
+
+    private final BoardChanges changes;
+
+    private final GitHubIssues issues;
+
     /**
      * Constructor.
      *
@@ -112,6 +144,27 @@ public final class GitHubReader
             final Function<LimitFactors, GitHubClients> clients,
             final Clock clock,
             final LimitFactors limits) {
+        this(clients, clock, limits, new Pace(clock, limits));
+    }
+
+    private GitHubReader(
+            final Function<LimitFactors, GitHubClients> clients,
+            final Clock clock,
+            final LimitFactors limits,
+            final Pace pace) {
+        this(clients, clock, limits, pace, new BoardChanges(pace));
+    }
+
+    /**
+     * Keeps what the pace holds and the board's change tokens of the process across a change of
+     * limits, the pace's waits following the new factors.
+     */
+    private GitHubReader(
+            final Function<LimitFactors, GitHubClients> clients,
+            final Clock clock,
+            final LimitFactors limits,
+            final Pace pace,
+            final BoardChanges changes) {
         this.clientsFor = clients;
         this.clock = clock;
         final Duration call = limits.services(CALL);
@@ -123,6 +176,13 @@ public final class GitHubReader
         this.pullRequests = new GitHubPullRequests(made::forWeb, call, clock);
         this.directory = new GitHubDirectory(made::forWeb, call, clock);
         this.admin = new GitHubAdmin(made::forWeb, call, clock);
+        this.pace = pace;
+        this.changes = changes;
+        this.issues =
+                new GitHubIssues(
+                        new IssueCall.Maker(made::forWeb, made::projectsForWeb, call, clock),
+                        pace,
+                        changes);
     }
 
     /**
@@ -155,7 +215,7 @@ public final class GitHubReader
     /** Returns this reader with the deadlines Porelo's limits line scales. */
     @Override
     public GitHubReader withLimits(final LimitFactors limits) {
-        return new GitHubReader(clientsFor, clock, limits);
+        return new GitHubReader(clientsFor, clock, limits, pace.withLimits(limits), changes);
     }
 
     /**
@@ -249,5 +309,72 @@ public final class GitHubReader
     @Override
     public Build build(final Target target, final String commit, final Build.Logs logs) {
         return builds.build(target, commit, logs);
+    }
+
+    /** Reads one issue with its own fields. */
+    @Override
+    public TrackerIssue issue(final ForgeAccess access, final String reference) {
+        return issues.issue(access, reference);
+    }
+
+    /** Creates an issue and places it on its board. */
+    @Override
+    public TrackerIssue create(final ForgeAccess access, final String scope, final NewIssue issue) {
+        return issues.create(access, scope, issue);
+    }
+
+    /** Edits an issue at the version read. */
+    @Override
+    public TrackerIssue edit(
+            final ForgeAccess access,
+            final String reference,
+            final IssueChanges changes,
+            final String version) {
+        return issues.edit(access, reference, changes, version);
+    }
+
+    /** Posts a comment to an issue, once. */
+    @Override
+    public IssueComment comment(
+            final ForgeAccess access, final String reference, final String text) {
+        return issues.comment(access, reference, text);
+    }
+
+    /** Returns one page of an issue's comments. */
+    @Override
+    public CommentPage issueComments(
+            final ForgeAccess access, final String reference, final @Nullable String cursor) {
+        return issues.issueComments(access, reference, cursor);
+    }
+
+    /** Returns one page of a project's board, or of a repository's issues not on it. */
+    @Override
+    public IssuePage board(
+            final ForgeAccess access,
+            final String scope,
+            final BoardSide which,
+            final @Nullable String board,
+            final @Nullable String cursor,
+            final @Nullable String since) {
+        return issues.board(access, scope, which, board, cursor, since);
+    }
+
+    /** Writes a board's changes, each answered by its own outcome. */
+    @Override
+    public List<BoardOutcome> boardWrite(
+            final ForgeAccess access, final String scope, final List<BoardChange> changes) {
+        return issues.boardWrite(access, scope, changes);
+    }
+
+    /** Lists a repository's labels. */
+    @Override
+    public List<IssueLabel> labels(final ForgeAccess access, final String scope) {
+        return issues.labels(access, scope);
+    }
+
+    /** Adds a label a repository lacks. */
+    @Override
+    public boolean addLabel(final ForgeAccess access, final String scope, final IssueLabel label) {
+        return issues.addLabel(access, scope, label);
     }
 }

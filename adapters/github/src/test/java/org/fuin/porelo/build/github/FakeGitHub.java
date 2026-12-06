@@ -9,11 +9,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
 import org.fuin.porelo.build.contract.FakedCase;
+import org.fuin.porelo.forge.github.Conditional;
+import org.fuin.porelo.forge.github.CursorPage;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.JobLog;
 import org.fuin.porelo.forge.github.Listing;
 import org.fuin.porelo.forge.github.Page;
+import org.fuin.porelo.forge.github.ProjectItemSummary;
 import org.fuin.porelo.forge.github.model.AppsListReposAccessibleToInstallation200ResponseRepositoriesInner;
 import org.fuin.porelo.forge.github.model.Commit;
 import org.fuin.porelo.forge.github.model.CommitComparison;
@@ -21,10 +24,18 @@ import org.fuin.porelo.forge.github.model.DeployKey;
 import org.fuin.porelo.forge.github.model.FullRepository;
 import org.fuin.porelo.forge.github.model.GitRef;
 import org.fuin.porelo.forge.github.model.GitRefObject;
+import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueComment;
+import org.fuin.porelo.forge.github.model.IssueField;
+import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
+import org.fuin.porelo.forge.github.model.IssuesCreateRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdate200Response;
 import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateLabelRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequest;
 import org.fuin.porelo.forge.github.model.Job;
 import org.fuin.porelo.forge.github.model.KeySimple;
+import org.fuin.porelo.forge.github.model.Label;
 import org.fuin.porelo.forge.github.model.MinimalRepository;
 import org.fuin.porelo.forge.github.model.OrgMembership;
 import org.fuin.porelo.forge.github.model.PullRequest;
@@ -236,7 +247,15 @@ public final class FakeGitHub implements GitHub {
                     "createRepository",
                     "fork",
                     "closePull",
-                    "createIssueComment");
+                    "createIssueComment",
+                    "createIssue",
+                    "updateIssue",
+                    "addSubIssue",
+                    "removeSubIssue",
+                    "reprioritizeSubIssue",
+                    "addBlockedBy",
+                    "removeBlockedBy",
+                    "createLabel");
 
     private void asked(
             final String method,
@@ -504,6 +523,9 @@ public final class FakeGitHub implements GitHub {
     /** The comments on a pull request as an issue, oldest first. */
     public final List<IssueComment> issueComments = new ArrayList<>();
 
+    /** How many comments a page answers whatever was asked, or 0 for as many as were asked. */
+    public int commentsPerPage;
+
     @Override
     public Page<IssueComment> issueComments(
             final String token,
@@ -514,8 +536,9 @@ public final class FakeGitHub implements GitHub {
             final int page,
             final int perPage) {
         asked("issueComments", token, owner, repo, number, page);
+        final int size = commentsPerPage > 0 ? commentsPerPage : perPage;
         final int from = Math.min(issueComments.size(), (page - 1) * perPage);
-        final int to = Math.min(issueComments.size(), from + perPage);
+        final int to = Math.min(issueComments.size(), from + size);
         return new Page<>(issueComments.subList(from, to), to < issueComments.size());
     }
 
@@ -527,7 +550,18 @@ public final class FakeGitHub implements GitHub {
             final long number,
             final IssuesUpdateCommentRequest body) {
         asked("createIssueComment", token, owner, repo, number, body.body());
-        final IssueComment made = Models.of(IssueComment.class, "body", body.body());
+        // Each comment made gets an id and an address of its own, so an answer names the right one.
+        final long id = 7000L + issueComments.size();
+        final IssueComment made =
+                Models.of(
+                        IssueComment.class,
+                        "id",
+                        id,
+                        "htmlUrl",
+                        web.resolve(
+                                owner + "/" + repo + "/issues/" + number + "#issuecomment-" + id),
+                        "body",
+                        body.body());
         issueComments.add(made);
         return made;
     }
@@ -882,5 +916,368 @@ public final class FakeGitHub implements GitHub {
     @Override
     public String toString() {
         return "FakeGitHub" + calls;
+    }
+
+    /** The repository's labels, in GitHub's order; a label created is added. */
+    public final List<Label> labelsHeld = new ArrayList<>();
+
+    @Override
+    public Page<Label> labels(
+            final String token,
+            final String owner,
+            final String repo,
+            final int page,
+            final int perPage) {
+        asked("labels", token, owner, repo, page, perPage);
+        final int from = Math.min(labelsHeld.size(), (page - 1) * perPage);
+        final int to = Math.min(labelsHeld.size(), from + perPage);
+        return new Page<>(labelsHeld.subList(from, to), to < labelsHeld.size());
+    }
+
+    @Override
+    public Label createLabel(
+            final String token,
+            final String owner,
+            final String repo,
+            final IssuesCreateLabelRequest label) {
+        asked("createLabel", token, owner, repo, label.name(), label.color(), label.description());
+        if (labelsHeld.stream().anyMatch(held -> held.name().equalsIgnoreCase(label.name()))) {
+            // GitHub refuses a name it holds already as a validation failure.
+            throw GitHubException.refused(422, "Validation Failed");
+        }
+        final Label made =
+                Models.of(
+                        Label.class,
+                        "name",
+                        label.name(),
+                        "color",
+                        label.color(),
+                        "description",
+                        label.description());
+        labelsHeld.add(made);
+        return made;
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public void deleteLabel(final String a0, final String a1, final String a2, final String a3) {
+        throw new UnsupportedOperationException("deleteLabel is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Label updateLabel(
+            final String a0,
+            final String a1,
+            final String a2,
+            final String a3,
+            final IssuesUpdateLabelRequest a4) {
+        throw new UnsupportedOperationException("updateLabel is not scripted in this fake");
+    }
+
+    /** The organization's issue fields; an owner without them is scripted by failing. */
+    public final List<IssueField> issueFieldsHeld = new ArrayList<>();
+
+    @Override
+    public List<IssueField> issueFields(final String token, final String org) {
+        asked("issueFields", token, "", "", org);
+        return List.copyOf(issueFieldsHeld);
+    }
+
+    /** A repository's open issues, pull requests among them, by {@code owner/repo}. */
+    public final Map<String, List<Issue>> openIssues = new HashMap<>();
+
+    @Override
+    public Page<Issue> issues(
+            final String token,
+            final String owner,
+            final String repo,
+            final @Nullable String state,
+            final @Nullable List<String> labels,
+            final @Nullable Instant since,
+            final int page,
+            final int perPage) {
+        asked("issues", token, owner, repo, state, page, perPage);
+        final List<Issue> all = openIssues.get(owner + "/" + repo);
+        if (all == null) {
+            throw missing();
+        }
+        final int from = Math.min(all.size(), (page - 1) * perPage);
+        final int to = Math.min(all.size(), from + perPage);
+        return new Page<>(all.subList(from, to), to < all.size());
+    }
+
+    /**
+     * One page of a list GitHub answers conditionally, as it holds it now.
+     *
+     * @param etag Its tag; a request sending it is answered 304.
+     * @param items How many entries it holds.
+     */
+    public record TaggedPage(String etag, int items) {}
+
+    /**
+     * The pages of each repository's open issues, by {@code owner/repo}, in order; a page past the
+     * last is answered empty.
+     */
+    public final Map<String, List<TaggedPage>> openIssuePages = new HashMap<>();
+
+    /**
+     * The pages of each organization project's items, by {@code org/number}, in order; the cursor
+     * of page {@code n}, counted from 0, is {@code after-n}.
+     */
+    public final Map<String, List<TaggedPage>> projectItemPages = new HashMap<>();
+
+    /** What every conditional answer says of the rate limit, or null for nothing. */
+    public org.fuin.porelo.forge.github.@Nullable RateLimit conditionalLimit;
+
+    /** The tag GitHub gives an empty page past the last. */
+    public static final String EMPTY_PAGE_TAG = "W/\"empty\"";
+
+    /** The one item every scripted page of project items repeats. */
+    private static final ProjectItemSummary LISTED_ITEM =
+            new ProjectItemSummary(
+                    "PVTI_listed",
+                    Instant.parse("2026-11-20T12:00:00Z"),
+                    false,
+                    "Issue",
+                    null,
+                    List.of());
+
+    /** The one issue every scripted page of a repository's open issues repeats. */
+    private static final Issue LISTED_ISSUE = Models.of(Issue.class, "number", 1);
+
+    /**
+     * Answers a page of a repository's open issues from {@link #openIssuePages}, 304 when the tag
+     * sent is the page's own.
+     */
+    @Override
+    public Conditional<Page<Issue>> issuesIfChanged(
+            final String token,
+            final String owner,
+            final String repo,
+            final @Nullable String state,
+            final @Nullable List<String> labels,
+            final @Nullable Instant since,
+            final int page,
+            final int perPage,
+            final @Nullable String etag) {
+        asked("issuesIfChanged", token, owner, repo, state, page, perPage, etag);
+        final List<TaggedPage> pages = openIssuePages.getOrDefault(owner + "/" + repo, List.of());
+        final TaggedPage now =
+                page - 1 < pages.size() ? pages.get(page - 1) : new TaggedPage(EMPTY_PAGE_TAG, 0);
+        if (now.etag().equals(etag)) {
+            return new Conditional<>(null, etag, false, conditionalLimit, null);
+        }
+        return new Conditional<>(
+                new Page<Issue>(
+                        java.util.Collections.nCopies(now.items(), LISTED_ISSUE),
+                        page < pages.size()),
+                now.etag(),
+                true,
+                conditionalLimit,
+                null);
+    }
+
+    /** Issues GitHub shows, by {@code owner/repo#number}. */
+    public final Map<String, Issue> issuesHeld = new HashMap<>();
+
+    /** The number the next issue created gets; its id is this plus 1000. */
+    public int nextIssue = 41;
+
+    /** The requests {@code createIssue} was sent, in order. */
+    public final List<IssuesCreateRequest> issueRequests = new ArrayList<>();
+
+    @Override
+    public Issue issue(
+            final String token, final String owner, final String repo, final long issueNumber) {
+        asked("issue", token, owner, repo, issueNumber);
+        final Issue held = issuesHeld.get(owner + "/" + repo + "#" + issueNumber);
+        if (held == null) {
+            throw missing();
+        }
+        return held;
+    }
+
+    @Override
+    public Issue createIssue(
+            final String token,
+            final String owner,
+            final String repo,
+            final IssuesCreateRequest body) {
+        asked("createIssue", token, owner, repo, body.title());
+        issueRequests.add(body);
+        final int number = nextIssue++;
+        final Issue made =
+                Models.of(
+                        Issue.class,
+                        "id",
+                        1000L + number,
+                        "nodeId",
+                        "I_" + number,
+                        "number",
+                        number,
+                        "title",
+                        body.title());
+        issuesHeld.put(owner + "/" + repo + "#" + number, made);
+        return made;
+    }
+
+    /** Records the update, its request the call's second argument, and answers the issue. */
+    @Override
+    public IssuesUpdate200Response updateIssue(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final IssuesUpdateRequest body) {
+        asked("updateIssue", token, owner, repo, number, body);
+        return Models.of(IssuesUpdate200Response.class, "number", (int) number);
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Issue parentIssue(final String a0, final String a1, final String a2, final long a3) {
+        throw new UnsupportedOperationException("parentIssue is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Page<Issue> subIssues(
+            final String a0,
+            final String a1,
+            final String a2,
+            final long a3,
+            final int a4,
+            final int a5) {
+        throw new UnsupportedOperationException("subIssues is not scripted in this fake");
+    }
+
+    /** Records the link, the issue's number and the sub-issue's id first among its arguments. */
+    @Override
+    public Issue addSubIssue(
+            final String token,
+            final String owner,
+            final String repo,
+            final long issueNumber,
+            final long subIssueId,
+            final boolean replaceParent) {
+        asked("addSubIssue", token, owner, repo, issueNumber, subIssueId, replaceParent);
+        return Models.of(Issue.class, "number", (int) issueNumber);
+    }
+
+    /** Records the unlinking, the issue's number and the sub-issue's id as its arguments. */
+    @Override
+    public Issue removeSubIssue(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final long subIssueId) {
+        asked("removeSubIssue", token, owner, repo, number, subIssueId);
+        return Models.of(Issue.class, "number", (int) number);
+    }
+
+    /** Records the move: the issue's number, the sub-issue's id, and after and before ids. */
+    @Override
+    public Issue reprioritizeSubIssue(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final long subIssueId,
+            final @Nullable Long afterId,
+            final @Nullable Long beforeId) {
+        asked("reprioritizeSubIssue", token, owner, repo, number, subIssueId, afterId, beforeId);
+        return Models.of(Issue.class, "number", (int) number);
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Page<Issue> blockedBy(
+            final String a0,
+            final String a1,
+            final String a2,
+            final long a3,
+            final int a4,
+            final int a5) {
+        throw new UnsupportedOperationException("blockedBy is not scripted in this fake");
+    }
+
+    /** Records the dependency, the issue's number and the blocking issue's id as its arguments. */
+    @Override
+    public Issue addBlockedBy(
+            final String token,
+            final String owner,
+            final String repo,
+            final long issueNumber,
+            final long blockingIssueId) {
+        asked("addBlockedBy", token, owner, repo, issueNumber, blockingIssueId);
+        return Models.of(Issue.class, "id", blockingIssueId);
+    }
+
+    /** Records the removal, the issue's number and the blocking issue's id as its arguments. */
+    @Override
+    public Issue removeBlockedBy(
+            final String token,
+            final String owner,
+            final String repo,
+            final long number,
+            final long blockingIssueId) {
+        asked("removeBlockedBy", token, owner, repo, number, blockingIssueId);
+        return Models.of(Issue.class, "id", blockingIssueId);
+    }
+
+    /**
+     * Answers a page of an organization project's items from {@link #projectItemPages}, 304 when
+     * the tag sent is the page's own. The call is recorded with no owner, the organization first
+     * among its arguments.
+     */
+    @Override
+    public Conditional<CursorPage<ProjectItemSummary>> projectItemsIfChanged(
+            final String token,
+            final String org,
+            final int projectNumber,
+            final @Nullable String after,
+            final int perPage,
+            final @Nullable String etag) {
+        asked("projectItemsIfChanged", token, "", "", org, projectNumber, after, perPage, etag);
+        final List<TaggedPage> pages =
+                projectItemPages.getOrDefault(org + "/" + projectNumber, List.of());
+        final int index = after == null ? 0 : Integer.parseInt(after.substring("after-".length()));
+        final TaggedPage now =
+                index < pages.size() ? pages.get(index) : new TaggedPage(EMPTY_PAGE_TAG, 0);
+        if (now.etag().equals(etag)) {
+            return new Conditional<>(null, etag, false, conditionalLimit, null);
+        }
+        return new Conditional<>(
+                new CursorPage<>(
+                        java.util.Collections.nCopies(now.items(), LISTED_ITEM),
+                        index + 1 < pages.size() ? "after-" + (index + 1) : null),
+                now.etag(),
+                true,
+                conditionalLimit,
+                null);
+    }
+
+    /**
+     * Answers as {@link #projectItemsIfChanged(String, String, int, String, int, String)} does, the
+     * fields named recorded after the tag; a test changes a page's tag for a changed value.
+     */
+    @Override
+    public Conditional<CursorPage<ProjectItemSummary>> projectItemsIfChanged(
+            final String token,
+            final String org,
+            final int projectNumber,
+            final @Nullable String after,
+            final int perPage,
+            final List<Long> fieldIds,
+            final @Nullable String etag) {
+        final Conditional<CursorPage<ProjectItemSummary>> answer =
+                projectItemsIfChanged(token, org, projectNumber, after, perPage, etag);
+        final Call asked = calls.removeLast();
+        final List<@Nullable Object> arguments = new ArrayList<>(asked.arguments());
+        arguments.add(List.copyOf(fieldIds));
+        calls.add(new Call(asked.method(), asked.token(), "", "", arguments));
+        return answer;
     }
 }

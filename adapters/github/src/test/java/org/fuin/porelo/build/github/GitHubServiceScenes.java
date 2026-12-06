@@ -171,7 +171,9 @@ final class GitHubServiceScenes {
             case "list-pull-requests-rate-limited-github" ->
                     rest.failing.put("pulls", delayed(FailureKind.RATE_LIMITED));
             default -> {
-                return directory(name, rest) || admin(name, rest);
+                return directory(name, rest)
+                        || admin(name, rest)
+                        || org.fuin.porelo.build.github.issues.IssueScenes.apply(name, clients);
             }
         }
         return true;

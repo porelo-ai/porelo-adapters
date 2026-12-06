@@ -16,6 +16,11 @@ What each adapter serves is what its describe names:
 | GitHub | `profile`, `keys`, `membership`, `reach`, `installation`, `revision` | `deploy-keys`, `repository-create` |
 | Forgejo | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
+| Adapter | Issues functions |
+|---|---|
+| GitHub | `read`, `create`, `edit`, `comment`, `board`, `labels`, `account`, `sign-in` |
+| Forgejo | none: it serves no issues service |
+
 Every service of both adapters takes a credential of kind `token`. A function an adapter leaves out, such as
 `approve` and `merge` on both, `repositories` on GitHub and `installation` on Forgejo, is answered `NotSupported`
 before its forge is asked anything. Forgejo also answers `NotSupported` for the function `keys:signing`, since it
@@ -219,6 +224,44 @@ The administration service writes with the token, each write sent once; a write 
 - **`repository-create`** makes an empty repository in an organization, with no initial commit, private as asked, or
   answers the one already there with `created` false. A name taken a moment ago is read again and answered. GitHub
   takes no default branch at creation: the first branch pushed becomes the default.
+
+### Issues and project boards on GitHub
+
+The issues service (`org.fuin.porelo.Issues1`) reads and writes GitHub's issues and the boards of its projects
+(Projects, the second version), with the token lent for each call. The adapter knows nothing of the planner's stories
+or stages: it answers GitHub's issues as the contract's plain issues, and a field's options in GitHub's own words.
+
+- **A reference** is `<owner>/<repository>#<number>`. **A scope** is a repository's https address, or for a board a
+  project's: `https://github.com/orgs/<org>/projects/<number>`. A project owned by a user is answered `NoSuchScope`,
+  since GitHub's client reads an organization's projects only.
+- **`read`** answers an issue with its labels, assignees, type, sub-issues, the issue it waits for, its parent and
+  its own issue fields. Its state is `open`, `completed` or `not planned`, GitHub's closed reasons, and its
+  transitions are the states an `edit` may move it to. Its version changes with every change of the issue itself and
+  is the same whether a `read` or a board page answered it, so an `edit` at a version from a board page conflicts
+  only when the issue changed.
+- **`board`** reads a project's items in pages of at most 100 issues and 1 MiB, the project's fields and their
+  options on the first page; an item that is a draft or a pull request is left out, and a page GitHub finds too
+  costly is asked again smaller. A project's date and iteration fields are listed, but their values are not yet
+  answered. With `unlisted`, it reads a repository's open issues that are not on the project,
+  with each author and how the author stands to the repository. A read's last page answers its change token; given
+  back, a board unchanged since then is answered `unchanged` from GitHub's conditional reads, whose 304 costs no rate.
+- **`create`** creates an issue, places it on the project `board` names and sets its fields there, links its parent
+  and the issues it waits for. Every field and option is checked before the first write; a step that fails after the
+  issue exists is answered `Refused` naming the step and the issue made.
+- **`edit`** replaces each member given whole at the version read: a stale version is answered `Conflict` and a
+  member, field or option GitHub cannot hold `Refused`, both before anything is written. Its fields are the
+  organization's issue fields; a project's fields are written by `board` writes.
+- **`comment`** posts a comment, and reads an issue's comments in pages; **`labels`** lists a repository's labels and
+  adds one it lacks.
+- **`board` writes** take up to 100 changes, each sent once and answered by its own outcome: `add` places an issue
+  on the project, `keep` sets fields of one on it, `remove` takes it off (one already off is done). A field the
+  project lacks is set on the organization's issue field of that name, such as GitHub's Priority; a name neither
+  holds is refused.
+
+Every write is sent once; a write whose answer is lost is `WriteOutcomeUnknown`, and the caller reads before it sends
+again. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
+with GitHub's wait before asking anything, and it spaces the issues and comments it creates as GitHub asks of content
+writes. No token appears in a log line or a failure.
 
 ## Forgejo Actions
 

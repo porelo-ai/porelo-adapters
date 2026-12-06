@@ -63,6 +63,9 @@ The Forgejo adapter answers on one line, shown here wrapped:
 | `github` | `profile`, `keys`, `membership`, `reach`, `installation`, `revision` | `deploy-keys`, `repository-create` |
 | `forgejo` | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
+The `github` adapter also serves the issues service (contract `Issues`, version 1) with `read`, `create`, `edit`,
+`comment`, `board`, `labels`, `account` and `sign-in`; the `forgejo` adapter serves none.
+
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
 
@@ -96,8 +99,8 @@ write a review comment.
 ## How it works
 
 - **Porelo starts the adapter, reads its describe over `org.fuin.porelo.Adapter1` and speaks
-  `org.fuin.porelo.Build3`, `org.fuin.porelo.Review2`, `org.fuin.porelo.Directory1` and
-  `org.fuin.porelo.Admin1` with it**, each as far as its describe names it, over an owner-only Unix socket, through
+  `org.fuin.porelo.Build3`, `org.fuin.porelo.Review2`, `org.fuin.porelo.Directory1`, `org.fuin.porelo.Admin1`
+  and `org.fuin.porelo.Issues1` with it**, each as far as its describe names it, over an owner-only Unix socket, through
   `porelo-build-api`.
 - **It answers the head commit of a branch and what the build of a commit did**: the verdict across its workflow
   runs, the failing job, and the last 64 KiB of that job's log. Beside the build, it serves one person's review of a

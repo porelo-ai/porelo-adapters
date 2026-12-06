@@ -148,6 +148,7 @@ jobs:
                           "build": ("Build", 3, {"read-status", "read-log"}),
                           "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "installation", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
+                          "issues": ("Issues", 1, {"read", "create", "edit", "comment", "board", "labels", "account", "sign-in"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
                       },
                       "forgejo": {

@@ -6,6 +6,7 @@ import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubClient;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.wire.LimitFactors;
 
@@ -35,6 +36,12 @@ final class NetworkClients implements GitHubClients {
 
     @Override
     public GitHubThreads threadsForWeb(final String web) {
+        return GitHubGraphQl.forWeb(URI.create(web), http)
+                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
+    }
+
+    @Override
+    public GitHubProjects projectsForWeb(final String web) {
         return GitHubGraphQl.forWeb(URI.create(web), http)
                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }

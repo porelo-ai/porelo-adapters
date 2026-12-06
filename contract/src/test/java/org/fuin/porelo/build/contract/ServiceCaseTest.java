@@ -171,14 +171,21 @@ class ServiceCaseTest {
                         "close-pull-request-comment-forgejo",
                         "close-pull-request-comment-posted-forgejo",
                         "close-pull-request-closed-comment-forgejo",
-                        "close-pull-request-comment-lost-answer-forgejo");
+                        "close-pull-request-comment-lost-answer-forgejo",
+                        "issue-github",
+                        "issue-missing-github",
+                        "issue-rate-limited-github",
+                        "labels-github",
+                        "board-github");
         assertThat(cases)
                 .as("a case holds no forge exchange: a faked client answers it")
                 .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));
         assertThat(cases)
-                .as("a case names the review, directory or administration service")
+                .as("a case names the review, directory, administration or issues service")
                 .allSatisfy(
-                        test -> assertThat(test.service()).isIn("review", "directory", "admin"));
+                        test ->
+                                assertThat(test.service())
+                                        .isIn("review", "directory", "admin", "issues"));
         assertThat(cases)
                 .as("every function of the new services has a case, for each forge")
                 .extracting(ServiceCase::forge, ServiceCase::function)

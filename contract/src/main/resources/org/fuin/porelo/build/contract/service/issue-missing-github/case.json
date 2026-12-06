@@ -1,0 +1,12 @@
+{
+  "service": "issues",
+  "method": "Issue",
+  "forge": "github",
+  "parameters": {
+    "reference": "fixture-org/fixture-repo#404"
+  },
+  "expected": {
+    "error": "NoSuchIssue",
+    "fields": {}
+  }
+}

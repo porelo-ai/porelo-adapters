@@ -1,0 +1,423 @@
+package org.fuin.porelo.build.github;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.fuin.porelo.forge.github.Batch;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubProjects;
+import org.fuin.porelo.forge.github.GraphQlCost;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * A hand-written fake of the forge client's GraphQL interface of issues and projects: it answers
+ * what a test scripted and records each call asked of it. It knows no query, URL or JSON.
+ */
+public final class FakeGitHubProjects implements GitHubProjects {
+
+    private final FakeGitHub.Guard guard;
+
+    /** The deadlines set with {@link #within}, in order. */
+    public final List<Instant> deadlines = new ArrayList<>();
+
+    /** Every scripted call asked, in order, as the REST fake records its calls. */
+    public final List<FakeGitHub.Call> calls = new ArrayList<>();
+
+    /** Failures to throw, by method; a method listed throws on every call. */
+    public final Map<String, GitHubException> failing = new HashMap<>();
+
+    /** Failures to throw once, by method, before the method answers. */
+    public final Map<String, GitHubException> failingOnce = new HashMap<>();
+
+    /** Methods whose every part GitHub refuses inside an answered batch. */
+    public final Set<String> refusingParts = new HashSet<>();
+
+    /**
+     * Answers a batch method gives once, by method, in place of its own: a part refused for the
+     * rate limit, a count of parts other than asked and the like.
+     */
+    public final Map<String, Batch<String>> batchesOnce = new HashMap<>();
+
+    /**
+     * Returns the calls of one method.
+     *
+     * @param method The method's name.
+     * @return Them, in order.
+     */
+    public List<FakeGitHub.Call> calls(final String method) {
+        return calls.stream().filter(call -> call.method().equals(method)).toList();
+    }
+
+    private void asked(final String method, final String token, final @Nullable Object... args) {
+        calls.add(new FakeGitHub.Call(method, token, "", "", Arrays.asList(args)));
+        reads.add(new Read(method, token, Arrays.asList(args)));
+        guard.check(token, "", "");
+        final GitHubException readOnce = readFailingOnce.remove(method);
+        if (readOnce != null) {
+            throw readOnce;
+        }
+        final GitHubException once = failingOnce.remove(method);
+        if (once != null) {
+            throw once;
+        }
+        final GitHubException always = failing.get(method);
+        if (always != null) {
+            throw always;
+        }
+    }
+
+    private Batch<String> answered(final String method, final List<String> saved) {
+        final Batch<String> scripted = batchesOnce.remove(method);
+        if (scripted != null) {
+            return scripted;
+        }
+        final List<Batch.Outcome<String>> outcomes = new ArrayList<>();
+        for (final String value : saved) {
+            outcomes.add(
+                    refusingParts.contains(method)
+                            ? Batch.Outcome.refused("refused by the fake")
+                            : Batch.Outcome.of(value));
+        }
+        return new Batch<>(outcomes, null, Duration.ofSeconds(1));
+    }
+
+    private static <T> Batch<T> batch(final List<Batch.Outcome<T>> outcomes) {
+        return new Batch<>(outcomes, null, Duration.ofSeconds(1));
+    }
+
+    /**
+     * One read of issues and projects asked of the fake.
+     *
+     * @param method The interface's method.
+     * @param token The token it carried.
+     * @param arguments The further arguments, in order.
+     */
+    public record Read(String method, String token, List<@Nullable Object> arguments) {}
+
+    /** Every read of issues and projects asked, in order. */
+    public final List<Read> reads = new ArrayList<>();
+
+    /** Failures to throw once, by method, before the method answers a read. */
+    public final Map<String, GitHubException> readFailingOnce = new HashMap<>();
+
+    /** What a read costs, as GitHub tells it. */
+    public static final GraphQlCost COST = new GraphQlCost(1, 4999, Instant.EPOCH);
+
+    /** The projects' fields, one page each, by {@code org/number}. */
+    public final Map<String, GitHubGraphQl.ProjectFields> projects = new HashMap<>();
+
+    /** The projects' items, by {@code org/number}; paged by the size asked. */
+    public final Map<String, List<GitHubGraphQl.ProjectItem>> items = new HashMap<>();
+
+    /** The most items a page may ask before GitHub finds it too costly. */
+    public int mostItemsPerPage = GitHubGraphQl.MAX_ITEMS;
+
+    /**
+     * A cursor every page of items answers with more to follow, as a GitHub that loops; null for
+     * none.
+     */
+    public @Nullable String stuckCursor;
+
+    /** The most issues a read by id may ask before GitHub finds it too costly. */
+    public int mostIssuesPerRead = GitHubGraphQl.MAX_ISSUES;
+
+    /** Issues read by id, by {@code projectId issueId}; one missing reads as null. */
+    public final Map<String, GitHubGraphQl.IssueOnBoard> onBoard = new HashMap<>();
+
+    /** The rest of issues' labels, by {@code issueId after}. */
+    public final Map<String, GitHubGraphQl.ListPage<String>> labelPages = new HashMap<>();
+
+    /** The rest of issues' sub-issues, by {@code issueId after}. */
+    public final Map<String, GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef>> subIssuePages =
+            new HashMap<>();
+
+    /** The rest of the issues' blockers, by {@code issueId after}. */
+    public final Map<String, GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef>> blockerPages =
+            new HashMap<>();
+
+    /** The rest of items' values, by {@code itemId after}. */
+    public final Map<String, GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue>> valuePages =
+            new HashMap<>();
+
+    /**
+     * Returns the reads of one method.
+     *
+     * @param method The method's name.
+     * @return Them, in order.
+     */
+    public List<Read> reads(final String method) {
+        return reads.stream().filter(read -> read.method().equals(method)).toList();
+    }
+
+    private static GitHubException missing() {
+        return GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param guard What every call must carry, shared with the scene's REST fake.
+     */
+    public FakeGitHubProjects(final FakeGitHub.Guard guard) {
+        this.guard = guard;
+    }
+
+    /** {@return the guard every call must pass} */
+    public FakeGitHub.Guard guard() {
+        return guard;
+    }
+
+    @Override
+    public GitHubProjects within(final Instant deadline) {
+        deadlines.add(deadline);
+        return this;
+    }
+
+    @Override
+    public GitHubProjects withMostAnswerBytes(final int mostAnswerBytes) {
+        return this;
+    }
+
+    /**
+     * The pages of the project's fields, in order: the first answers no cursor, each further one
+     * the cursor {@code p<index>}; a project named in {@link #projects} answers its one page.
+     */
+    public final List<GitHubGraphQl.ProjectFields> fieldPages = new ArrayList<>();
+
+    @Override
+    public GitHubGraphQl.ProjectFields projectFields(
+            final String token,
+            final String org,
+            final int projectNumber,
+            final @Nullable String after) {
+        asked("projectFields", token, org, projectNumber, after);
+        final GitHubGraphQl.ProjectFields named = projects.get(org + "/" + projectNumber);
+        if (named != null) {
+            return named;
+        }
+        final int index = after == null ? 0 : Integer.parseInt(after.substring(1));
+        if (index >= fieldPages.size()) {
+            throw GitHubException.of(FailureKind.NOT_FOUND, "Could not resolve to a project", null);
+        }
+        return fieldPages.get(index);
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public GitHubGraphQl.ProjectItems projectItems(
+            final String a0, final String a1, final int a2, final String a3) {
+        throw new UnsupportedOperationException("projectItems is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public GitHubGraphQl.ProjectItems projectItems(
+            final String a0, final String a1, final int a2, final String a3, final int a4) {
+        throw new UnsupportedOperationException("projectItems is not scripted in this fake");
+    }
+
+    @Override
+    public GitHubGraphQl.ProjectItems projectItems(
+            final String token,
+            final String org,
+            final int number,
+            final @Nullable String after,
+            final int first,
+            final GitHubGraphQl.ItemLimits limits) {
+        asked("projectItems", token, org, number, after, first);
+        if (first > mostItemsPerPage) {
+            throw GitHubException.of(
+                    FailureKind.REFUSED, "Resource limits for this query exceeded", null);
+        }
+        final List<GitHubGraphQl.ProjectItem> all = items.get(org + "/" + number);
+        if (all == null) {
+            throw missing();
+        }
+        final int from =
+                after == null || !after.startsWith("i") ? 0 : Integer.parseInt(after.substring(1));
+        final int to = Math.min(all.size(), from + first);
+        final boolean more = to < all.size() || stuckCursor != null;
+        final String next = stuckCursor != null ? stuckCursor : "i" + to;
+        return new GitHubGraphQl.ProjectItems(
+                all.subList(from, to),
+                new GitHubGraphQl.PageInfo(more, more ? next : null),
+                COST,
+                all.size());
+    }
+
+    @Override
+    public GitHubGraphQl.IssueBoard issueBoard(
+            final String token, final List<String> issueIds, final String projectId) {
+        asked("issueBoard", token, List.copyOf(issueIds), projectId);
+        if (issueIds.size() > mostIssuesPerRead) {
+            throw GitHubException.of(
+                    FailureKind.REFUSED, "Resource limits for this query exceeded", null);
+        }
+        final List<GitHubGraphQl.@Nullable IssueOnBoard> read = new ArrayList<>();
+        for (final String id : issueIds) {
+            final GitHubGraphQl.IssueOnBoard onThisBoard = onBoard.get(projectId + " " + id);
+            read.add(onThisBoard != null ? onThisBoard : onBoard.get(id));
+        }
+        return new GitHubGraphQl.IssueBoard(read, COST);
+    }
+
+    /** Answers each issue added with the item id {@code PVTI_<issue id>}. */
+    @Override
+    public Batch<String> addProjectItems(
+            final String token, final String projectId, final List<String> contentIds) {
+        asked("addProjectItems", token, projectId, List.copyOf(contentIds));
+        return answered("addProjectItems", contentIds.stream().map(id -> "PVTI_" + id).toList());
+    }
+
+    /** Answers each item deleted with its own id, unless the parts are scripted otherwise. */
+    @Override
+    public Batch<String> deleteProjectItems(
+            final String token, final String projectId, final List<String> itemIds) {
+        asked("deleteProjectItems", token, projectId, List.copyOf(itemIds));
+        return answered("deleteProjectItems", List.copyOf(itemIds));
+    }
+
+    /** The field ids whose values GitHub refuses as a batch's part. */
+    public final Set<String> refusedFieldIds = new HashSet<>();
+
+    /** Whether a batch of field values is answered without the outcome of its last value. */
+    public boolean droppingLastFieldOutcome;
+
+    @Override
+    public Batch<String> setFieldValues(
+            final String token,
+            final String projectId,
+            final List<GitHubGraphQl.FieldValue> values) {
+        asked("setFieldValues", token, projectId, List.copyOf(values));
+        final Batch<String> scripted = batchesOnce.remove("setFieldValues");
+        if (scripted != null) {
+            return scripted;
+        }
+        final List<GitHubGraphQl.FieldValue> answered =
+                droppingLastFieldOutcome && !values.isEmpty()
+                        ? values.subList(0, values.size() - 1)
+                        : values;
+        return batch(
+                answered.stream()
+                        .map(
+                                value ->
+                                        refusingParts.contains("setFieldValues")
+                                                        || refusedFieldIds.contains(value.fieldId())
+                                                ? Batch.Outcome.<String>refused(
+                                                        "refused by the fake")
+                                                : Batch.Outcome.of(value.itemId()))
+                        .toList());
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Batch<String> changeItems(
+            final String a0, final String a1, final List<GitHubGraphQl.ItemChange> a2) {
+        throw new UnsupportedOperationException("changeItems is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public GitHubGraphQl.FieldOptions setFieldOptions(
+            final String a0, final String a1, final List<GitHubGraphQl.NewOption> a2) {
+        throw new UnsupportedOperationException("setFieldOptions is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public GitHubGraphQl.StatusChanges statusChanges(
+            final String a0, final String a1, final String a2) {
+        throw new UnsupportedOperationException("statusChanges is not scripted in this fake");
+    }
+
+    @Override
+    public GitHubGraphQl.ListPage<String> issueLabels(
+            final String token, final String id, final @Nullable String after) {
+        asked("issueLabels", token, id, after);
+        final GitHubGraphQl.ListPage<String> page = labelPages.get(id + " " + after);
+        if (page == null) {
+            throw missing();
+        }
+        return page;
+    }
+
+    @Override
+    public GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> issueSubIssues(
+            final String token, final String id, final @Nullable String after) {
+        asked("issueSubIssues", token, id, after);
+        final GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> page =
+                subIssuePages.get(id + " " + after);
+        if (page == null) {
+            throw missing();
+        }
+        return page;
+    }
+
+    @Override
+    public GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> issueBlockedBy(
+            final String token, final String id, final @Nullable String after) {
+        asked("issueBlockedBy", token, id, after);
+        final GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> page =
+                blockerPages.get(id + " " + after);
+        if (page == null) {
+            throw missing();
+        }
+        return page;
+    }
+
+    @Override
+    public GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue> itemValues(
+            final String token, final String id, final @Nullable String after) {
+        asked("itemValues", token, id, after);
+        final GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue> page =
+                valuePages.get(id + " " + after);
+        if (page == null) {
+            throw missing();
+        }
+        return page;
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Batch<GitHubGraphQl.CreatedIssue> createIssues(
+            final String a0, final List<GitHubGraphQl.NewIssue> a1) {
+        throw new UnsupportedOperationException("createIssues is not scripted in this fake");
+    }
+
+    /** Answers each issue closed as saved, unless the parts are scripted otherwise. */
+    @Override
+    public Batch<String> closeIssues(
+            final String token, final List<GitHubGraphQl.IssueClose> closes) {
+        asked("closeIssues", token, closes);
+        return answered(
+                "closeIssues", closes.stream().map(GitHubGraphQl.IssueClose::issueId).toList());
+    }
+
+    /** Answers each issue reopened as saved, unless the parts are scripted otherwise. */
+    @Override
+    public Batch<String> reopenIssues(final String token, final List<String> issueIds) {
+        asked("reopenIssues", token, issueIds);
+        return answered("reopenIssues", List.copyOf(issueIds));
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Batch<String> addComments(final String a0, final List<GitHubGraphQl.NewComment> a1) {
+        throw new UnsupportedOperationException("addComments is not scripted in this fake");
+    }
+
+    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    @Override
+    public Map<String, List<GitHubGraphQl.IssueComment>> issueComments(
+            final String a0, final List<String> a1) {
+        throw new UnsupportedOperationException("issueComments is not scripted in this fake");
+    }
+}

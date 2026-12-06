@@ -1,0 +1,517 @@
+package org.fuin.porelo.build.github.issues;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import org.fuin.porelo.build.api.ForgeIssuesRefused;
+import org.fuin.porelo.forge.github.Batch;
+import org.fuin.porelo.forge.github.Conditional;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GraphQlCost;
+import org.fuin.porelo.forge.github.RateLimit;
+import org.fuin.porelo.wire.LimitFactors;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * The pace of GitHub's rate limit in the adapter process, kept between calls for each token at each
+ * GitHub instance: a spent limit is answered RateLimited with its wait before any further request
+ * of that token there, and writes keep GitHub's spacing for content it creates. Every request of
+ * the issues service goes through it.
+ *
+ * <p>The first {@link #BURST} writes go at once, each later one {@link #SPACING} after the last,
+ * the burst filling again by one for each spacing the pace stands idle; the writes that create
+ * content stay at most {@link #CREATES} in any {@link #CREATE_WINDOW}. A write is sent once: one
+ * whose turn comes later than {@link #MOST_WAIT} allows answers RateLimited unsent, and one whose
+ * turn comes at or after the call's deadline answers Unreachable unsent. The lock covers only what
+ * the pace keeps, never a request to GitHub.
+ *
+ * <p>A token is known to the pace only by its salted hash, the salt drawn anew in each process, so
+ * what the pace keeps never holds a token.
+ */
+public class Pace {
+
+    /** The wait when GitHub names none, before the factor {@code retries}. */
+    static final Duration WITHOUT_A_WORD = Duration.ofMinutes(1);
+
+    /** The longest hold, GitHub's rate-limit window, whatever an answer names. */
+    static final Duration MOST_HOLD = Duration.ofHours(1);
+
+    /** The writes that go at once after the pace stood idle. */
+    static final int BURST = 5;
+
+    /** The least time between two later writes. */
+    static final Duration SPACING = Duration.ofSeconds(1);
+
+    /** The most writes creating content GitHub takes in any {@link #CREATE_WINDOW}. */
+    static final int CREATES = 80;
+
+    /** The sliding time GitHub counts the content created in. */
+    static final Duration CREATE_WINDOW = Duration.ofSeconds(60);
+
+    /** The longest a write waits for its turn, before the factor {@code retries}. */
+    static final Duration MOST_WAIT = Duration.ofSeconds(60);
+
+    /** The most tokens and instances kept; the one used least lately is forgotten first. */
+    static final int MOST_KEPT = 256;
+
+    /** Waits; a test's waits move its clock instead. */
+    @FunctionalInterface
+    public interface Sleeper {
+
+        /**
+         * Waits this long.
+         *
+         * @param wait How long.
+         * @throws InterruptedException When the call is stopped while it waits.
+         */
+        void sleep(Duration wait) throws InterruptedException;
+    }
+
+    /** What the pace keeps of one token at one instance; guarded by the shared lock. */
+    private static final class Limit {
+
+        /** Until when every request is answered RateLimited, or null while none is held. */
+        private @Nullable Instant heldUntil;
+
+        /** Counts the holds set, so an answer to a request begun before a hold does not end it. */
+        private long holds;
+
+        /** The requests GitHub last said are left, or null before an answer said so. */
+        private @Nullable Long remaining;
+
+        /** The turn the next write takes once the burst is spent, or null before the first. */
+        private @Nullable Instant next;
+
+        /** When each write creating content within the last window went or goes, in order. */
+        private final Deque<Instant> created = new ArrayDeque<>();
+
+        /** Until when no write creating content goes, after GitHub refused one for its rate. */
+        private @Nullable Instant createsHeld;
+    }
+
+    /** What every pace made from one shares, whatever its factors; itself the lock. */
+    private static final class Shared {
+
+        private final Clock clock;
+
+        private final Sleeper sleeper;
+
+        private final Duration spacing;
+
+        private final byte[] salt = new byte[32];
+
+        private final Map<String, Limit> limits =
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    protected boolean removeEldestEntry(final Map.Entry<String, Limit> eldest) {
+                        return size() > MOST_KEPT;
+                    }
+                };
+
+        Shared(final Clock clock, final Sleeper sleeper, final Duration spacing) {
+            this.clock = clock;
+            this.sleeper = sleeper;
+            this.spacing = spacing;
+            new SecureRandom().nextBytes(salt);
+        }
+    }
+
+    private final Shared shared;
+
+    private final Duration withoutAWord;
+
+    private final Duration mostWait;
+
+    /** Makes the pace on the system's clock with the factors at 1.0. */
+    public Pace() {
+        this(Clock.systemUTC(), LimitFactors.DEFAULT);
+    }
+
+    /**
+     * Makes the pace whose waits follow the factor {@code retries}.
+     *
+     * @param clock What time it is.
+     * @param limits The factors.
+     */
+    public Pace(final Clock clock, final LimitFactors limits) {
+        this(clock, limits, Thread::sleep);
+    }
+
+    /**
+     * Makes the pace with its own way to wait.
+     *
+     * @param clock What time it is.
+     * @param limits The factors.
+     * @param sleeper Waits for a write's turn.
+     */
+    public Pace(final Clock clock, final LimitFactors limits, final Sleeper sleeper) {
+        this(clock, limits, sleeper, SPACING);
+    }
+
+    /** Makes the pace with a spacing of its own, as a test of the window alone makes it. */
+    Pace(
+            final Clock clock,
+            final LimitFactors limits,
+            final Sleeper sleeper,
+            final Duration spacing) {
+        this(new Shared(clock, sleeper, spacing), limits);
+    }
+
+    private Pace(final Shared shared, final LimitFactors limits) {
+        this.shared = shared;
+        this.withoutAWord = limits.retryPause(WITHOUT_A_WORD);
+        this.mostWait = limits.retryPause(MOST_WAIT);
+    }
+
+    /**
+     * Returns the pace with other factors, keeping every hold, turn and count of this one.
+     *
+     * @param limits The factors.
+     * @return The pace.
+     */
+    public Pace withLimits(final LimitFactors limits) {
+        return new Pace(shared, limits);
+    }
+
+    /**
+     * Sends one read of a call.
+     *
+     * @param call The call, whose instance and token the pace is kept for.
+     * @param read The request.
+     * @param <T> What it answers.
+     * @return Its answer.
+     * @throws ForgeIssuesRefused RateLimited before the request while GitHub's limit of the call's
+     *     token is known spent, or when GitHub refused it for its rate, the wait remembered for
+     *     every request of that token after it.
+     * @throws GitHubException Any other failure of GitHub's, as the client threw it.
+     */
+    public <T> T read(final IssueCall call, final Supplier<T> read) {
+        return read(key(call.web(), call.token()), read);
+    }
+
+    private <T> T read(final String key, final Supplier<T> read) {
+        final Limit limit;
+        final long began;
+        synchronized (shared) {
+            limit = limit(key);
+            final Duration held = heldFor(limit);
+            if (held != null) {
+                throw rateLimited(held);
+            }
+            began = limit.holds;
+        }
+        final T answer;
+        try {
+            answer = read.get();
+        } catch (final GitHubException e) {
+            throw limited(limit, e, false);
+        }
+        answered(limit, answer, began);
+        return answer;
+    }
+
+    /**
+     * Sends one write of a call, once, whose turn must come before the call's deadline.
+     *
+     * @param call The call, whose instance and token the pace is kept for.
+     * @param write The request.
+     * @param creates Whether it creates content (an issue, a comment), which GitHub spaces apart.
+     * @param <T> What it answers.
+     * @return Its answer.
+     * @throws ForgeIssuesRefused RateLimited, the write unsent, while GitHub's limit is known spent
+     *     or when its turn comes later than {@link #MOST_WAIT} after its factor allows; RateLimited
+     *     when GitHub refused it for its rate; Unreachable, the write unsent, when its turn comes
+     *     at or after the call's deadline, the deadline passed while it waited, or the call was
+     *     stopped while it waited.
+     * @throws GitHubException Any other failure of GitHub's, as the client threw it.
+     */
+    public <T> T write(final IssueCall call, final Supplier<T> write, final boolean creates) {
+        final Instant deadline = call.deadline();
+        final Limit limit;
+        final long began;
+        final Duration wait;
+        synchronized (shared) {
+            limit = limit(key(call.web(), call.token()));
+            final Duration held = heldFor(limit);
+            if (held != null) {
+                throw rateLimited(held);
+            }
+            final Instant now = shared.clock.instant();
+            final Instant last = limit.next;
+            final Instant due = last == null || last.isBefore(now) ? now : last;
+            Instant turn = due.minus(shared.spacing.multipliedBy(BURST - 1L));
+            if (turn.isBefore(now)) {
+                turn = now;
+            }
+            final Instant at = creates ? createTurn(limit, now, turn) : turn;
+            wait = Duration.between(now, at);
+            if (!at.isBefore(deadline)) {
+                // Sleeping past the call's time would send a write nobody waits for any more.
+                throw IssueCall.unreachable();
+            }
+            if (wait.compareTo(mostWait) > 0) {
+                throw rateLimited(wait);
+            }
+            // The create window delays this write alone, never the turns of the others.
+            limit.next = due.plus(shared.spacing);
+            if (creates) {
+                limit.created.addLast(at);
+            }
+            began = limit.holds;
+        }
+        if (wait.isPositive()) {
+            try {
+                shared.sleeper.sleep(wait);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                final ForgeIssuesRefused stopped = IssueCall.unreachable();
+                stopped.initCause(e);
+                throw stopped;
+            }
+            synchronized (shared) {
+                // A hold set while this write slept covers it as well.
+                final Duration held = heldFor(limit);
+                if (held != null) {
+                    throw rateLimited(held);
+                }
+                if (!shared.clock.instant().isBefore(deadline)) {
+                    throw IssueCall.unreachable();
+                }
+            }
+        }
+        final T answer;
+        try {
+            answer = write.get();
+        } catch (final GitHubException e) {
+            throw limited(limit, e, creates);
+        }
+        answered(limit, answer, began);
+        return answer;
+    }
+
+    /** Answers the key of a token at an instance: never the token, only its salted hash. */
+    private String key(final String web, final String token) {
+        try {
+            final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(shared.salt);
+            digest.update(token.getBytes(StandardCharsets.UTF_8));
+            return web + " " + HexFormat.of().formatHex(digest.digest());
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing from the runtime", e);
+        }
+    }
+
+    /** Answers what is kept of a key, making it on first use; the caller holds the lock. */
+    private Limit limit(final String key) {
+        return shared.limits.computeIfAbsent(key, made -> new Limit());
+    }
+
+    /**
+     * The moment the next write creating content goes, from its turn on: the first at which those
+     * counted in the window before it leave room, never before a hold after a refusal ends.
+     */
+    private static Instant createTurn(final Limit limit, final Instant now, final Instant turn) {
+        final Instant forgotten = now.minus(CREATE_WINDOW);
+        limit.created.removeIf(sent -> !sent.isAfter(forgotten));
+        Instant at = turn;
+        final Instant held = limit.createsHeld;
+        if (held != null && held.isAfter(at)) {
+            at = held;
+        }
+        if (!limit.created.isEmpty() && limit.created.getLast().isAfter(at)) {
+            at = limit.created.getLast();
+        }
+        while (true) {
+            final Instant from = at.minus(CREATE_WINDOW);
+            final List<Instant> counted = new ArrayList<>();
+            for (final Instant sent : limit.created) {
+                if (sent.isAfter(from) && !sent.isAfter(at)) {
+                    counted.add(sent);
+                }
+            }
+            final int over = counted.size() + 1 - CREATES;
+            if (over <= 0) {
+                return at;
+            }
+            at = counted.get(over - 1).plus(CREATE_WINDOW);
+        }
+    }
+
+    /**
+     * Notes what an answer said of the rate limit, by its headers or by GitHub's GraphQL cost:
+     * requests left end a hold, none left holds until GitHub's window starts anew (or for the wait
+     * without a word when the answer names no reset), and a batch with a part refused for the rate
+     * holds for the wait it names, as a refusal of a whole request does. An answer to a request
+     * begun before the latest hold is older than it and ends no hold.
+     */
+    private void answered(final Limit limit, final @Nullable Object answer, final long began) {
+        synchronized (shared) {
+            if (answer instanceof Batch<?> batch && batch.rateLimited()) {
+                spent(limit, batch.delay());
+                return;
+            }
+            if (limit.holds != began) {
+                return;
+            }
+            @Nullable Long left = null;
+            @Nullable Instant reset = null;
+            final @Nullable RateLimit headers =
+                    answer instanceof Conditional<?> conditional
+                            ? conditional.rateLimit()
+                            : answer instanceof Batch<?> batch ? batch.rateLimit() : null;
+            final @Nullable GraphQlCost cost = cost(answer);
+            if (headers != null) {
+                left = headers.remaining();
+                reset = headers.reset();
+            } else if (cost != null) {
+                left = (long) cost.remaining();
+                reset = cost.resetAt();
+            }
+            if (left != null) {
+                limit.remaining = left;
+            }
+            if (left != null && left == 0) {
+                if (reset == null) {
+                    spent(limit, null);
+                    return;
+                }
+                final Duration until = Duration.between(shared.clock.instant(), reset);
+                if (until.isPositive()) {
+                    spent(limit, until);
+                    return;
+                }
+            }
+            limit.heldUntil = null;
+        }
+    }
+
+    /** Answers the GraphQL cost a read's answer carries, or null for an answer of none. */
+    private static @Nullable GraphQlCost cost(final @Nullable Object answer) {
+        if (answer instanceof GitHubGraphQl.ProjectFields fields) {
+            return fields.cost();
+        }
+        if (answer instanceof GitHubGraphQl.ProjectItems items) {
+            return items.cost();
+        }
+        if (answer instanceof GitHubGraphQl.IssueBoard board) {
+            return board.cost();
+        }
+        if (answer instanceof GitHubGraphQl.ListPage<?> page) {
+            return page.cost();
+        }
+        if (answer instanceof GitHubGraphQl.StatusChanges changes) {
+            return changes.cost();
+        }
+        return null;
+    }
+
+    /**
+     * Answers a failure: GitHub's refusal for its rate holds every request of the token for the
+     * wait it named and is answered RateLimited with GitHub's failure as its cause; any other is
+     * thrown as it is.
+     */
+    private RuntimeException limited(
+            final Limit limit, final GitHubException failure, final boolean creates) {
+        if (failure.kind() != FailureKind.RATE_LIMITED) {
+            return failure;
+        }
+        final ForgeIssuesRefused refused;
+        synchronized (shared) {
+            if (creates) {
+                // GitHub counts content the pace never saw, so only a whole window leaves room.
+                final Instant until = shared.clock.instant().plus(CREATE_WINDOW);
+                final Instant before = limit.createsHeld;
+                if (before == null || until.isAfter(before)) {
+                    limit.createsHeld = until;
+                }
+            }
+            refused = rateLimited(spent(limit, failure.delay()));
+        }
+        refused.initCause(failure);
+        return refused;
+    }
+
+    /**
+     * Holds every request of a key for the wait from now and answers the time the hold has left.
+     */
+    private Duration spent(final Limit limit, final @Nullable Duration wait) {
+        final Instant now = shared.clock.instant();
+        // A wait of nothing is no wait GitHub named, and an endless one would hold for good.
+        final Duration named =
+                wait == null || wait.isNegative() || wait.isZero() ? withoutAWord : wait;
+        final Instant until = now.plus(named.compareTo(MOST_HOLD) > 0 ? MOST_HOLD : named);
+        limit.holds++;
+        final Instant before = limit.heldUntil;
+        if (before == null || until.isAfter(before)) {
+            limit.heldUntil = until;
+            return Duration.between(now, until);
+        }
+        return Duration.between(now, before);
+    }
+
+    /** The time left of a key's hold, or null when none holds; the caller holds the lock. */
+    private @Nullable Duration heldFor(final Limit limit) {
+        final Instant until = limit.heldUntil;
+        if (until == null) {
+            return null;
+        }
+        final Duration left = Duration.between(shared.clock.instant(), until);
+        if (!left.isPositive()) {
+            limit.heldUntil = null;
+            return null;
+        }
+        return left;
+    }
+
+    /**
+     * Returns the time left of the hold of a call's token, or null when none holds.
+     *
+     * @param call The call.
+     * @return The time left.
+     */
+    @Nullable Duration held(final IssueCall call) {
+        synchronized (shared) {
+            return heldFor(limit(key(call.web(), call.token())));
+        }
+    }
+
+    /**
+     * Returns the requests GitHub last said are left to a call's token.
+     *
+     * @param call The call.
+     * @return The requests, or null before an answer said so.
+     */
+    @Nullable Long remaining(final IssueCall call) {
+        synchronized (shared) {
+            return limit(key(call.web(), call.token())).remaining;
+        }
+    }
+
+    /**
+     * Answers RateLimited for a wait, its seconds rounded up and at least one.
+     *
+     * @param wait The wait.
+     * @return The error.
+     */
+    static ForgeIssuesRefused rateLimited(final Duration wait) {
+        final long whole = wait.toSeconds();
+        return ForgeIssuesRefused.rateLimited(
+                Math.max(1, wait.toNanosPart() > 0 ? whole + 1 : whole));
+    }
+}

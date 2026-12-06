@@ -107,6 +107,26 @@ class ServiceExpectationTest {
     }
 
     @Test
+    void aBoardsChangeTokenIsHeldToItsShapeAlone() throws Exception {
+        final ServiceExpectation expected =
+                new ServiceExpectation(null, Map.of("changes", "{{changes}}"));
+        expected.compareAnswer(
+                "changes",
+                Map.of("changes", "uQoJlQ_mrST7EqLHEZs9xg"),
+                "test-token",
+                UnaryOperator.identity());
+        assertThatThrownBy(
+                        () ->
+                                expected.compareAnswer(
+                                        "changes",
+                                        Map.of("changes", "not|a token"),
+                                        "test-token",
+                                        UnaryOperator.identity()))
+                .as("a change token that would break a cursor is no change token")
+                .isInstanceOf(AssertionError.class);
+    }
+
+    @Test
     void anUnexpectedErrorFieldCannotBeSilentlyDiscarded() throws Exception {
         final ServiceCase test = test("post-lost-answer");
         assertThatThrownBy(

@@ -1,0 +1,19 @@
+{
+  "service": "issues",
+  "method": "Labels",
+  "forge": "github",
+  "parameters": {
+    "scope": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "answer": {
+      "labels": [
+        {
+          "name": "bug",
+          "color": "d73a4a",
+          "description": "Something is wrong"
+        }
+      ]
+    }
+  }
+}

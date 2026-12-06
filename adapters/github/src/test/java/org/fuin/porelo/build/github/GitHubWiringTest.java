@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
+import java.util.List;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.DirectoryReader;
@@ -11,6 +12,7 @@ import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeAdminRefused;
 import org.fuin.porelo.build.api.ForgeDirectoryRefused;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.IssuesReader;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.wire.LimitFactors;
@@ -144,5 +146,21 @@ class GitHubWiringTest {
         assertThat(shipped.describe().serves("directory", "repositories")).isFalse();
         assertThat(shipped.describe().serves("admin", "deploy-keys")).isTrue();
         assertThat(shipped.describe().serves("review", "fork")).isTrue();
+    }
+
+    /** The issues service is served by the reader Porelo starts, every function of it named. */
+    @Test
+    void theDescribeNamesTheIssuesServiceTheReaderServes() {
+        assertThat(shipped)
+                .as("BuildServer serves the issues service of an IssuesReader")
+                .isInstanceOf(IssuesReader.class);
+        for (final String function :
+                List.of(
+                        "read", "create", "edit", "comment", "board", "labels", "account",
+                        "sign-in")) {
+            assertThat(shipped.describe().serves("issues", function))
+                    .as("the describe names the issues function %s", function)
+                    .isTrue();
+        }
     }
 }

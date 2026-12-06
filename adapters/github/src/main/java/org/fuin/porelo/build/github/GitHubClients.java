@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.github;
 
 import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.wire.LimitFactors;
 
@@ -36,6 +37,15 @@ public interface GitHubClients {
      * @throws IllegalArgumentException When the address is no instance's web address.
      */
     GitHubThreads threadsForWeb(String web);
+
+    /**
+     * Returns the GraphQL client of issues and projects for an instance's web address.
+     *
+     * @param web The instance's web root, such as {@code https://github.com/}.
+     * @return The client.
+     * @throws IllegalArgumentException When the address is no instance's web address.
+     */
+    GitHubProjects projectsForWeb(String web);
 
     /**
      * Returns the clients of {@code porelo-forge-clients}, sending through one HTTP client that

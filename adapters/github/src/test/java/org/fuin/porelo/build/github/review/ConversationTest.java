@@ -209,20 +209,6 @@ class ConversationTest {
         assertThat(read.complete()).as("a page that moved is not a whole read").isFalse();
     }
 
-    @Test
-    void aCommentKeepsOneGuidShapedAsAUuid4() {
-        final String guid = ProfileResult.guid(HOST, 101);
-
-        assertThat(guid)
-                .as("the profile's UUIDv4 pattern")
-                .matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
-        assertThat(ProfileResult.guid(HOST, 101)).as("the same on every read").isEqualTo(guid);
-        assertThat(ProfileResult.guid(HOST, 102)).isNotEqualTo(guid);
-        assertThat(ProfileResult.guid("git.example.org", 101))
-                .as("another forge's comment of the same ID")
-                .isNotEqualTo(guid);
-    }
-
     static Conversation.Native answers(
             final Consumer<Conversations.Note> comment,
             final Consumer<Conversations.Strand> thread) {

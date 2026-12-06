@@ -1,4 +1,4 @@
-package org.fuin.porelo.build.github.review;
+package org.fuin.porelo.build.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -12,18 +12,20 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import org.fuin.porelo.build.review.ProfileResult;
-import org.fuin.porelo.build.review.ReviewPage;
 import org.junit.jupiter.api.Test;
 
+/** Paging a review document, for any forge. */
 class ReviewPageTest {
 
-    static final JsonSchema PROFILE_2 = schema();
+    private static final String HOST = "forge.example";
 
-    static final ReviewPage.Run RUN =
+    private static final JsonSchema PROFILE_2 = schema();
+
+    private static final ReviewPage.Run RUN =
             new ReviewPage.Run(
                     "https://github.com/example-org/example-repo",
                     "https://github.com/example-org/example-repo/pull/17",
@@ -147,13 +149,19 @@ class ReviewPageTest {
     /** Copies of the first converted result, each its own guid, with the given text. */
     private static List<ObjectNode> copies(int count, String text) {
         final ObjectNode one =
-                Conversation.read(ConversationTest.HOST, ConversationTest.answers(c -> {}, t -> {}))
-                        .results()
-                        .get(0);
+                Objects.requireNonNull(
+                        ProfileResult.of(
+                                HOST,
+                                new ProfileResult.Comment(
+                                        1, "x", 7, "fixture-reviewer", Instant.EPOCH),
+                                new ProfileResult.Anchor("doc/a.md", 1, 2, "new"),
+                                "1",
+                                false,
+                                false));
         final List<ObjectNode> out = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             final ObjectNode copy = one.deepCopy();
-            copy.put("guid", ProfileResult.guid(ConversationTest.HOST, i + 1));
+            copy.put("guid", ProfileResult.guid(HOST, i + 1));
             ((ObjectNode) copy.get("message")).put("text", text);
             out.add(copy);
         }

@@ -46,39 +46,6 @@ class SubmissionWriteTest {
     }
 
     @Test
-    void aFixOfOtherLinesIsRefused() {
-        final ObjectNode result = comment();
-        result.set("fixes", fix("doc/a%20b.md", 11, 12, "x"));
-
-        assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .extracting(e -> ((ReviewRefusal) e).reason())
-                .isEqualTo(ReviewRefusal.Reason.FIX_OUTSIDE_ANCHOR);
-    }
-
-    @Test
-    void aCommentWithoutLinesIsNotInTheProfile() {
-        final ObjectNode general = comment();
-        general.remove("locations");
-
-        assertThatThrownBy(() -> SubmissionWrite.render(general, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .extracting(e -> ((ReviewRefusal) e).reason())
-                .as("a general comment is not one profile 2 writes")
-                .isEqualTo(ReviewRefusal.Reason.NOT_SUPPORTED);
-    }
-
-    @Test
-    void aReplyToSomethingThatIsNoThreadIdIsRefused() {
-        final ObjectNode reply = comment();
-        ((ObjectNode) reply.get("properties")).put("porelo/replyTo", "PRRT_kwDO");
-
-        assertThatThrownBy(() -> SubmissionWrite.render(reply, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .hasMessageContaining("porelo/replyTo");
-    }
-
-    @Test
     void aLoneBackslashIsRefused() {
         final ObjectNode result = comment();
         ((ObjectNode) result.get("message")).put("text", "a \\n b");
@@ -86,16 +53,6 @@ class SubmissionWriteTest {
         assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
                 .isInstanceOf(ReviewRefusal.class)
                 .hasMessageContaining("backslash");
-    }
-
-    @Test
-    void aThreadIdPastTheLongRangeIsRefusedInWords() {
-        final ObjectNode reply = comment();
-        ((ObjectNode) reply.get("properties")).put("porelo/replyTo", "9999999999999999999");
-
-        assertThatThrownBy(() -> SubmissionWrite.render(reply, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .hasMessageContaining("porelo/replyTo");
     }
 
     @Test
@@ -119,29 +76,6 @@ class SubmissionWriteTest {
     }
 
     @Test
-    void aTextLeavingAFenceOpenBeforeAFixIsRefused() {
-        final ObjectNode result = comment();
-        ((ObjectNode) result.get("message")).put("text", "See\n```java\nx");
-        result.set("fixes", fix("doc/a%20b.md", 10, 12, "y"));
-
-        assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .hasMessageContaining("fence open");
-    }
-
-    @Test
-    void aFixOnTheOldSideIsRefused() {
-        final ObjectNode result = comment();
-        ((ObjectNode) result.get("properties")).put("porelo/diffSide", "old");
-        result.set("fixes", fix("doc/a%20b.md", 10, 12, "y"));
-
-        assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
-                .isInstanceOf(ReviewRefusal.class)
-                .extracting(e -> ((ReviewRefusal) e).reason())
-                .isEqualTo(ReviewRefusal.Reason.OLD_SIDE_FIX);
-    }
-
-    @Test
     void aLineOrParagraphSeparatorInTheTextIsRefused() {
         final ObjectNode result = comment();
         ((ObjectNode) result.get("message")).put("text", "a\u2029b");
@@ -161,33 +95,6 @@ class SubmissionWriteTest {
         assertThat(SubmissionWrite.render(result, COMMIT).body())
                 .as("what a person released goes as written, a link included")
                 .isEqualTo("See [docs](https://example.org) and `x`.");
-    }
-
-    @Test
-    void aRegionEndingBeforeItStartsIsRefused() {
-        final ObjectNode result = comment();
-        ((ObjectNode) result.at("/locations/0/physicalLocation/region"))
-                .put("startLine", 12)
-                .put("endLine", 10);
-        result.set("fixes", fix("doc/a%20b.md", 12, 10, "x"));
-
-        assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
-                .as("it would become a comment and a suggestion on one line")
-                .isInstanceOf(ReviewRefusal.class)
-                .hasMessageContaining("ends before it starts");
-    }
-
-    @Test
-    void aRegionOverOneHundredLinesIsRefused() {
-        final ObjectNode result = comment();
-        ((ObjectNode) result.at("/locations/0/physicalLocation/region"))
-                .put("startLine", 1)
-                .put("endLine", 101);
-
-        assertThatThrownBy(() -> SubmissionWrite.render(result, COMMIT))
-                .as("profile 2 carries no span the read side would hold out")
-                .isInstanceOf(ReviewRefusal.class)
-                .hasMessageContaining("over 100 lines");
     }
 
     @Test

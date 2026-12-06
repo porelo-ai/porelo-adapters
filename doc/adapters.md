@@ -21,6 +21,10 @@ Every service of both adapters takes a credential of kind `token`. A function an
 before its forge is asked anything. Forgejo also answers `NotSupported` for the function `keys:signing`, since it
 lists no signing keys; the describe names `keys`, and the answer is decided per call.
 
+A forge's successful answer of more than 32 MiB is refused before any of it is parsed, so a forge cannot make an
+adapter hold an answer of any size. A job log is read by a call of its own, which the client reads to its end keeping
+its last 1 MiB, of which the adapter keeps 64 KiB.
+
 ## GitHub Actions
 
 ### What it answers

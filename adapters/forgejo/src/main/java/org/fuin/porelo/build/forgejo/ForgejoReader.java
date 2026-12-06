@@ -115,12 +115,14 @@ public final class ForgejoReader
             return new Clients() {
                 @Override
                 public Forgejo api(final String api) {
-                    return ForgejoClient.forApi(URI.create(api), http);
+                    return ForgejoClient.forApi(URI.create(api), http)
+                            .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
                 }
 
                 @Override
                 public Forgejo web(final String web) {
-                    return ForgejoClient.forWeb(URI.create(web), http);
+                    return ForgejoClient.forWeb(URI.create(web), http)
+                            .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
                 }
             };
         }

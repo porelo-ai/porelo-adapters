@@ -23,16 +23,19 @@ final class NetworkClients implements GitHubClients {
 
     @Override
     public GitHub forApi(final String api) {
-        return GitHubClient.forApi(URI.create(api), http);
+        return GitHubClient.forApi(URI.create(api), http)
+                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 
     @Override
     public GitHub forWeb(final String web) {
-        return GitHubClient.forWeb(URI.create(web), http);
+        return GitHubClient.forWeb(URI.create(web), http)
+                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 
     @Override
     public GitHubThreads threadsForWeb(final String web) {
-        return GitHubGraphQl.forWeb(URI.create(web), http);
+        return GitHubGraphQl.forWeb(URI.create(web), http)
+                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 }

@@ -11,6 +11,12 @@ import org.fuin.porelo.wire.LimitFactors;
  */
 public final class Transport {
 
+    /**
+     * The most bytes a forge's successful answer may have before it is parsed; one larger is
+     * refused, so a forge cannot make the adapter hold an answer of any size in memory.
+     */
+    public static final int MOST_ANSWER_BYTES = 32 * 1024 * 1024;
+
     /** How long a connection may take to open, before {@code limits.services}. */
     public static final Duration CONNECT = Duration.ofSeconds(15);
 

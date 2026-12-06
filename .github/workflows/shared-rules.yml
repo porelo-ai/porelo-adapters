@@ -1,6 +1,6 @@
 # Checks the documents: AGENTS.md's shared block against its hash, no citation of an issue that goes stale, a
-# documentation chapter somebody can find their way through, the tests that read documents, and every issue head and
-# the index against each other and their schema. Of its own because the build ignores a change to Markdown alone,
+# documentation chapter somebody can find their way through, every workflow pin and outside fetch, and every
+# changelog entry against its schema. Of its own because the build ignores a change to Markdown alone,
 # which is exactly the change this is for, and it leases no machine.
 name: Shared rules check
 
@@ -47,8 +47,9 @@ jobs:
               env:
                   PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
 
-            # The root's validate runs check-actions, check-shared, check-citations, check-readmes and check-doc-site, with porelo-release
-            # from Central; the tests tagged documents follow it, so a change to a page runs every test that reads one.
+            # The root's validate runs check-actions, check-fetches, check-shared, check-citations, check-readmes,
+            # check-doc-site and the changelog lint, with porelo-release from Central; the profile runs no test, since
+            # no test reads a document.
             - name: The documents
               env:
                   PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}

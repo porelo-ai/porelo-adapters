@@ -3,7 +3,7 @@ name: porelo-code
 description: Porelo rules for code and builds: downloads, input, comments, dot files, Maven, modules, READMEs, publishing, parent pom, NullAway, Javadoc, pins, snapshots, native images, licenses. Use when changing code, a pom, a workflow or a release.
 ---
 
-> **BEGIN Shared Skill porelo-code** · sha256 `10669225ddb26050` · changed 2026-12-02T15:41Z
+> **BEGIN Shared Skill porelo-code** · sha256 `862c3e40e631267d` · changed 2026-12-06T18:06Z
 
 # porelo-code
 
@@ -55,7 +55,8 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
   build fetches with, which a repository copies whole and unchanged from porelo-buildtools, since those steps run
   before there is Java; `check-shared` refuses a copy that differs. The other is porelo-planner's native
   executable, which a CI step downloads from Artifactory, pinned by version and sha256, and runs to check
-  the repository's issues, stories, commits and pushes: a pinned download, never a copy kept in it.
+  the repository's issues and stories: a pinned download, never a copy kept in it. Commits are checked by
+  porelo-release's `check-commits`.
 - **Maven modules that belong together - the layers of one program, its packages - are submodules of
   one module of packaging `pom` named for what they share**, so the root lists parts, not pieces.
   Grouping changes only `parent` and `relativePath`, never a `groupId` or `artifactId`.
@@ -145,4 +146,4 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **A change to a shell script runs `./mvnw spotless:check` before Push ready** in every repository whose build
   checks shell scripts with shfmt through spotless, as `porelo-parent` does; CI fails on it.
 
-> **END Shared Skill porelo-code** · sha256 `10669225ddb26050`
+> **END Shared Skill porelo-code** · sha256 `862c3e40e631267d`

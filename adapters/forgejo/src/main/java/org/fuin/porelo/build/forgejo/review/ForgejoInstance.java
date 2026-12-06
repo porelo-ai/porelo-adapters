@@ -53,8 +53,14 @@ public final class ForgejoInstance {
         return scheme + "://" + host + port + path;
     }
 
-    /** Whether a host is the loopback interface, where a host's own Forgejo answers. */
-    private static boolean loopback(String host) {
+    /**
+     * Whether a host is the loopback interface, where a host's own Forgejo answers: the one place a
+     * token may travel over http, since it never leaves the machine.
+     *
+     * @param host The host, in lower case, an IPv6 address in brackets.
+     * @return Whether it is {@code 127.0.0.1}, {@code [::1]} or {@code localhost}.
+     */
+    public static boolean loopback(String host) {
         return List.of("127.0.0.1", "[::1]", "localhost").contains(host);
     }
 }

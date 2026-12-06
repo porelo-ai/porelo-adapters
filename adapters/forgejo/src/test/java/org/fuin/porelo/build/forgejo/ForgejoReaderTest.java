@@ -53,6 +53,51 @@ class ForgejoReaderTest {
         return reader.build(TARGET, SHA, logs);
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "http://forge.example/api/v1",
+                "http://127.0.0.2/api/v1",
+                "http://localhost.example/api/v1",
+                "HTTP://forge.example/api/v1",
+                "http://127.0.0.1@forge.example/api/v1",
+                "http://localhost.:80/api/v1",
+                "http://[0:0:0:0:0:0:0:1]/api/v1",
+                "http://%6c%6fcalhost/api/v1",
+                "http://forge.example\\@127.0.0.1/api/v1",
+                " http://forge.example/api/v1"
+            })
+    void anApiOverHttpAtAnyOtherHostThanTheLoopbackIsRefusedBeforeAnyRequest(final String api) {
+        assertThatThrownBy(() -> reader.head(new Target(TARGET.upstream(), api, TOKEN), "main"))
+                .as("the token never travels in the clear to another host")
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("loopback")
+                .hasMessageNotContaining(TOKEN);
+        assertThat(forge.addresses()).as("no client is made for it").isEmpty();
+        assertThat(forge.calls()).as("nothing is asked").isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "http://127.0.0.1:3000/api/v1",
+                "http://[::1]:3000/api/v1",
+                "http://LocalHost:3000/api/v1",
+                "https://forge.example/api/v1"
+            })
+    void anApiOverHttpOnTheLoopbackOrOverHttpsAnywhereIsRead(final String api) {
+        final ForgejoReader any =
+                new ForgejoReader(
+                        given -> forge.clients(api),
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        LimitFactors.DEFAULT);
+        forge.branch("main", branch(SHA, "Fix"));
+
+        assertThat(any.head(new Target(TARGET.upstream(), api, TOKEN), "main"))
+                .as("the loopback interface and https take the token as before")
+                .isEqualTo(SHA);
+    }
+
     @Test
     void theHeadComesFromTheBranchCommitIdAndTheBranchIsAskedAsNamed() {
         // Using Actions to find a head would miss a push without a workflow.

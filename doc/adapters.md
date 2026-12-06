@@ -225,7 +225,10 @@ The administration service writes with the token, each write sent once; a write 
 - **A Forgejo on this machine**, such as porelo-host's
   [local forge](https://github.com/porelo-ai/porelo-host/blob/main/doc/local-forge.md), may also be named as
   `api: http://127.0.0.1:<port>/api/v1` on the host's loopback interface; Porelo's
-  [ways of working](https://github.com/porelo-ai/porelo/blob/main/doc/way-of-working.md) say when to use one.
+  [ways of working](https://github.com/porelo-ai/porelo/blob/main/doc/way-of-working.md) say when to use one. An
+  http API is taken only at `127.0.0.1`, `[::1]` or `localhost`, the hosts the review service takes over http; any
+  other host needs https, and an http API there, or an address that does not parse, is refused before any request,
+  so the token never travels in the clear.
 - **The token** is held in Porelo's vault and passed to the adapter in each call, which hands it to the Forgejo
   client for that call's API requests.
 - **Redirects are refused**; credentials never travel to a redirect destination.

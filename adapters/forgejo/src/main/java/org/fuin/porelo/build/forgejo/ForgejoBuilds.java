@@ -5,16 +5,20 @@ import static org.fuin.porelo.build.forgejo.ForgejoBuildCalls.repository;
 import static org.fuin.porelo.build.forgejo.ForgejoBuildCalls.text;
 import static org.fuin.porelo.build.forgejo.ForgejoBuildCalls.unreachable;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.forgejo.ForgejoBuildCalls.Repository;
+import org.fuin.porelo.build.forgejo.review.ForgejoInstance;
 import org.fuin.porelo.build.http.BuildFields;
 import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.Forgejo;
@@ -182,11 +186,32 @@ final class ForgejoBuilds {
         return distinct;
     }
 
+    /**
+     * Whether the API would carry the token over http to a host other than the loopback one, or is
+     * no address at all.
+     */
+    private static boolean inTheClear(final String api) {
+        final URI address;
+        try {
+            address = new URI(api);
+        } catch (URISyntaxException ex) {
+            // Another parser might read a host here that this one does not: refused, not guessed.
+            return true;
+        }
+        final String host = address.getHost();
+        return "http".equalsIgnoreCase(address.getScheme())
+                && (host == null || !ForgejoInstance.loopback(host.toLowerCase(Locale.ROOT)));
+    }
+
     /** The client of the target's instance, its every request ending within this one call. */
     private Forgejo oneCall(final Target target) {
         if (target.api().isBlank())
             throw new IllegalArgumentException(
                     "Target.api is required: Forgejo has no public default API");
+        if (inTheClear(target.api()))
+            throw new IllegalArgumentException(
+                    "Target.api must be an address, and over http name the loopback interface"
+                            + " (127.0.0.1, [::1] or localhost); any other host needs https");
         final Forgejo forgejo;
         try {
             forgejo = clients.api(target.api());

@@ -2,6 +2,7 @@ package org.fuin.porelo.build.github.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.fuin.porelo.build.github.FakeGitHub.forkRow;
 
 import java.net.URI;
 import java.time.Clock;
@@ -9,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
@@ -18,6 +20,7 @@ import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.build.review.PullListing;
 import org.fuin.porelo.build.review.PullState;
 import org.fuin.porelo.forge.github.model.FullRepository;
+import org.fuin.porelo.forge.github.model.MinimalRepository;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullRequestBase;
 import org.fuin.porelo.forge.github.model.PullRequestSimple;
@@ -220,7 +223,7 @@ class GitHubPullOriginTest {
     @Test
     void aTitleOfAForksBranchIsTheSubjectOfTheNewestCommitReadInTheFork() {
         opening();
-        rest.models.put("forker/fixture-repo", forkNamed("forker/fixture-repo"));
+        rest.forksOf.put("fixture-org/fixture-repo", List.of(forkRow("forker/fixture-repo")));
 
         reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null);
 
@@ -230,19 +233,39 @@ class GitHubPullOriginTest {
     }
 
     @Test
-    void aForkUnderAnotherNameIsNotGuessedAtWhenNoTitleIsGiven() {
+    void aForkUnderAnotherNameIsFoundAmongTheUpstreamsForksWhenNoTitleIsGiven() {
         opening();
-        rest.models.put("forker/renamed", forkNamed("forker/renamed"));
+        rest.forksOf.put(
+                "fixture-org/fixture-repo",
+                List.of(forkRow("someone/fixture-repo"), forkRow("forker/renamed")));
 
-        assertThatThrownBy(() -> reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null))
-                .isInstanceOf(ForgeReviewRefused.class);
-        assertThat(rest.calls("compare")).isEmpty();
-        assertThat(rest.calls("createPull")).isEmpty();
+        reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null);
+
+        assertThat(rest.calls("compare").get(0))
+                .as("the subject is read in the fork under its new name")
+                .satisfies(
+                        call -> {
+                            assertThat(call.owner()).as("the fork's owner").isEqualTo("forker");
+                            assertThat(call.repo()).as("the fork's new name").isEqualTo("renamed");
+                        });
+        assertThat(rest.createdRequest.head())
+                .as("the fork is opened from its owner's branch, whatever the fork is named")
+                .isEqualTo("forker:feature/x");
     }
 
     @Test
-    void aRepositoryOfTheUpstreamsNameThatIsNoForkOfItIsNotReadForTheSubject() {
+    void anAccountWithNoForkAmongTheUpstreamsForksIsRefused() {
         opening();
+        rest.forksOf.put(
+                "fixture-org/fixture-repo",
+                List.of(
+                        forkRow("someone/fixture-repo"),
+                        Models.of(
+                                MinimalRepository.class,
+                                "fullName",
+                                "forker/fixture-repo",
+                                "fork",
+                                false)));
         rest.models.put(
                 "forker/fixture-repo",
                 Models.of(
@@ -256,21 +279,48 @@ class GitHubPullOriginTest {
 
         assertThatThrownBy(() -> reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null))
                 .isInstanceOf(ForgeReviewRefused.class);
-        assertThat(rest.calls("compare")).isEmpty();
+        assertThat(rest.calls("compare"))
+                .as("a repository that merely bears the upstream's name is not read")
+                .isEmpty();
+        assertThat(rest.calls("createPull")).as("nothing is opened").isEmpty();
     }
 
-    /** A repository that is a fork of the upstream, under a name. */
-    private static FullRepository forkNamed(final String fullName) {
-        return Models.of(
-                FullRepository.class,
-                "fullName",
-                fullName,
-                "defaultBranch",
-                "main",
-                "fork",
-                true,
-                "parent",
-                Models.of(Repository.class, "fullName", "fixture-org/fixture-repo"));
+    @Test
+    void aForkOnTheLastRowOfTheLastPageReadIsFound() {
+        opening();
+        final List<MinimalRepository> many = new ArrayList<>();
+        for (int each = 1; each < GitHubReview.FORK_PAGES * GitHubReview.FORKS_PER_PAGE; each++) {
+            many.add(forkRow("someone" + each + "/fixture-repo"));
+        }
+        many.add(forkRow("forker/fixture-repo"));
+        rest.forksOf.put("fixture-org/fixture-repo", many);
+
+        reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null);
+
+        assertThat(rest.calls("forks"))
+                .as("every page of the bound is read, the last one whole")
+                .hasSize(GitHubReview.FORK_PAGES);
+        assertThat(rest.calls("compare").get(0).owner())
+                .as("the fork on the bound's last row is read")
+                .isEqualTo("forker");
+    }
+
+    @Test
+    void anUpstreamWithMoreForksThanOneCallReadsIsRefused() {
+        opening();
+        final List<MinimalRepository> many = new ArrayList<>();
+        for (int each = 0; each < GitHubReview.FORK_PAGES * GitHubReview.FORKS_PER_PAGE; each++) {
+            many.add(forkRow("someone" + each + "/fixture-repo"));
+        }
+        many.add(forkRow("forker/fixture-repo"));
+        rest.forksOf.put("fixture-org/fixture-repo", many);
+
+        assertThatThrownBy(() -> reader().open(ACCESS, UPSTREAM, "feature/x", null, "forker", null))
+                .as("a fork beyond the bound is never guessed at")
+                .isInstanceOf(ForgeReviewRefused.class);
+        assertThat(rest.calls("forks"))
+                .as("the bound is the pages read")
+                .hasSize(GitHubReview.FORK_PAGES);
     }
 
     @Test

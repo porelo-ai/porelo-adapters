@@ -116,8 +116,10 @@ else is refused before a request.
   whole document.
 - **The open pull request of a branch**, if there is one, of the repository itself, or of the fork whose owner
   `from` names, matched by owner and branch together, never by the branch alone. Without a title, the subject of the
-  branch's newest commit is read in the account's fork of the upstream, found as the fork function finds it; with no
-  such fork the open is refused.
+  branch's newest commit is read in the account's fork of the upstream, under whatever name it bears now: found among
+  the upstream's direct forks, at most five pages of 100, as the fork whose owner is the account. With no such fork,
+  or one beyond those pages, the open is refused `Unreachable`; a repository of the upstream's name that is no fork
+  of it, or a fork of another fork, is never read.
 - **The task's pull request opened** (function `open`), under the account the token stands for, into the
   repository's default branch, or else the one already open from that branch is answered without a second one. With
   `from` the branch is the fork owner's: the create names `<owner>:<branch>`. A `body` becomes the description; it
@@ -260,7 +262,9 @@ the review token Porelo lends for the call, at the instance the call names.
   the description under the text rules of a posted document, at most 65,536 characters (Unicode scalar values), as
   Review2 states. A list of open pull requests without its count is read for at most ten pages.
 - **Its title** is the one Porelo gives, or else the first line of the newest commit of the branch, read in the
-  account's fork of the upstream, found as the fork function finds it; with no such fork the open is refused.
+  account's fork of the upstream, under whatever name it bears now: found among the upstream's forks, at most five
+  pages of 50, as the fork whose owner is the account and whose parent is the upstream. With no such fork, or one
+  beyond those pages, the open is refused `Unreachable`.
 - **An opening that may have landed**: when the call's time runs out after the request was sent, or Forgejo
   answers it with anything but a refused credential, a missing repository or a rate limit, the answer is
   `Unreachable`; the next call finds the pull request open and answers it.

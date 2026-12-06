@@ -25,6 +25,7 @@ import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
 import org.fuin.porelo.forge.github.model.Job;
 import org.fuin.porelo.forge.github.model.KeySimple;
+import org.fuin.porelo.forge.github.model.MinimalRepository;
 import org.fuin.porelo.forge.github.model.OrgMembership;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullRequestReview;
@@ -189,6 +190,12 @@ public final class FakeGitHub implements GitHub {
      * #repositories}.
      */
     public final Map<String, FullRepository> models = new HashMap<>();
+
+    /** The direct forks each repository lists, by {@code owner/repo}, newest first. */
+    public final Map<String, List<MinimalRepository>> forksOf = new HashMap<>();
+
+    /** The most bytes of a successful answer each client was given, in the order asked. */
+    public final List<Integer> mostAnswerBytes = new ArrayList<>();
 
     /** What a fork answers, or {@code null} for a repository the fake cannot fork. */
     public @Nullable FullRepository forked;
@@ -357,6 +364,43 @@ public final class FakeGitHub implements GitHub {
     public GitHub within(final Instant deadline) {
         deadlines.add(deadline);
         return this;
+    }
+
+    @Override
+    public GitHub withMostAnswerBytes(final int most) {
+        mostAnswerBytes.add(most);
+        return this;
+    }
+
+    @Override
+    public Page<MinimalRepository> forks(
+            final String token,
+            final String owner,
+            final String repo,
+            final int page,
+            final int perPage) {
+        asked("forks", token, owner, repo, "page " + page);
+        final List<MinimalRepository> all = forksOf.getOrDefault(owner + "/" + repo, List.of());
+        final int from = Math.min(all.size(), (page - 1) * perPage);
+        final int to = Math.min(all.size(), from + perPage);
+        return new Page<>(all.subList(from, to), to < all.size());
+    }
+
+    /**
+     * A row of a repository's forks, as GitHub lists them: owner, name, and that it is a fork.
+     *
+     * @param fullName The fork's {@code owner/name}.
+     * @return The row.
+     */
+    public static MinimalRepository forkRow(final String fullName) {
+        return Models.of(
+                MinimalRepository.class,
+                "fullName",
+                fullName,
+                "name",
+                fullName.substring(fullName.indexOf('/') + 1),
+                "fork",
+                true);
     }
 
     @Override

@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -66,6 +67,9 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     /** At most this many pages of reviews or pull requests one call reads. */
     static final int PAGES = 10;
+
+    /** The most pages of an upstream's forks one open reads for the account's fork. */
+    static final int FORK_PAGES = 5;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -333,15 +337,10 @@ public final class ForgejoReviewReader implements ReviewReader {
             Forgejo client, String token, Address at, @Nullable String from, String branch) {
         final Branch found;
         try {
-            if (from != null) {
-                // Only the account's fork of the upstream is read, never a repository that merely
-                // bears the upstream's name.
-                final Repository fork = client.repository(token, from, at.repo());
-                if (!ForgejoPullRequests.isForkOf(fork, from, at.owner() + "/" + at.repo())) {
-                    throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
-                }
-            }
-            found = client.branch(token, from == null ? at.owner() : from, at.repo(), branch);
+            found =
+                    from == null
+                            ? client.branch(token, at.owner(), at.repo(), branch)
+                            : client.branch(token, from, forkOf(client, token, at, from), branch);
         } catch (ForgejoException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND) {
                 throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
@@ -354,6 +353,33 @@ public final class ForgejoReviewReader implements ReviewReader {
         final int end = message.indexOf('\n');
         final String first = (end < 0 ? message : message.substring(0, end)).strip();
         return first.isEmpty() ? branch : first;
+    }
+
+    /**
+     * The name of the account's fork of the upstream, under whatever name it bears now: found among
+     * the upstream's forks and held to being the account's fork of it, so a repository that merely
+     * bears the upstream's name, or a fork of a sibling fork, is never read.
+     *
+     * @throws ForgeReviewRefused When the account holds no fork of the upstream, or the upstream
+     *     lists more forks than one call reads.
+     * @throws ForgejoException When Forgejo fails the listing.
+     */
+    private static String forkOf(Forgejo client, String token, Address at, String from) {
+        final String upstream = at.owner() + "/" + at.repo();
+        for (int page = 1; page <= FORK_PAGES; page++) {
+            final Page<Repository> forks =
+                    client.forks(token, at.owner(), at.repo(), page, PER_PAGE);
+            for (final Repository fork : forks.items()) {
+                if (ForgejoPullRequests.isForkOf(fork, from, upstream)) {
+                    final String full = Objects.requireNonNull(fork.fullName());
+                    return full.substring(full.indexOf('/') + 1);
+                }
+            }
+            if (!forks.more()) {
+                throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+            }
+        }
+        throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
     }
 
     @Override

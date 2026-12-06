@@ -1,0 +1,18 @@
+{
+  "method": "OpenPullRequest",
+  "forge": "forgejo",
+  "parameters": {
+    "upstream": "{{web}}/core/probe",
+    "branch": "porelo/t",
+    "from": "forker"
+  },
+  "writes": [
+    "createPull forker:porelo/t"
+  ],
+  "expected": {
+    "answer": {
+      "url": "{{web}}/core/probe/pulls/1",
+      "opened": true
+    }
+  }
+}

@@ -1,5 +1,6 @@
 package org.fuin.porelo.build.forgejo;
 
+import static org.fuin.porelo.build.forgejo.FakeForgejo.branch;
 import static org.fuin.porelo.build.forgejo.FakeForgejo.make;
 import static org.fuin.porelo.build.forgejo.FakeForgejo.numbered;
 import static org.fuin.porelo.build.forgejo.FakeForgejo.repository;
@@ -78,6 +79,21 @@ final class ForgejoServiceScenes {
                             .pulls(List.of(fromFork(3, "someone-else")))
                             .expect("createPull", "forker:porelo/t into main titled Fix the login")
                             .created(numbered(1L));
+            case "pull-request-opened-renamed-fork-forgejo" ->
+                    forge.repository(repository(PROBE, "main"))
+                            .pulls(List.of(fromFork(3, "someone-else")))
+                            .forks(
+                                    List.of(
+                                            FakeForgejo.forkOf("someone-else/probe", PROBE),
+                                            FakeForgejo.forkOf("forker/probe-renamed", PROBE)))
+                            .branch("porelo/t", branch(SHA, "Fix the login"))
+                            .expect("createPull", "forker:porelo/t into main titled Fix the login")
+                            .created(numbered(1L));
+            case "pull-request-unforked-forgejo" ->
+                    forge.only(PROBE)
+                            .repository(repository(PROBE, "main"))
+                            .pulls(List.of())
+                            .forks(List.of(FakeForgejo.forkOf("someone-else/probe", PROBE)));
             case "close-pull-request-comment-forgejo" ->
                     commenting(forge).commentPosted(make(Comment.class, "body", SAID));
             case "close-pull-request-comment-lost-answer-forgejo" ->

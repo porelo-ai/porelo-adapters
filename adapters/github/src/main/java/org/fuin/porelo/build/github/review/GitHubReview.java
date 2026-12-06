@@ -4,9 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.SignInGrant;
+import org.fuin.porelo.build.review.ForkCheck;
 import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.ReviewRefusal;
@@ -15,8 +17,9 @@ import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubThreads;
+import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.CommitComparison;
-import org.fuin.porelo.forge.github.model.FullRepository;
+import org.fuin.porelo.forge.github.model.MinimalRepository;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateRequest;
 import org.jspecify.annotations.Nullable;
@@ -29,6 +32,12 @@ import org.jspecify.annotations.Nullable;
  * ends within its own length, however many requests it takes.
  */
 public final class GitHubReview {
+
+    /** The most pages of an upstream's forks one open reads for the account's fork. */
+    static final int FORK_PAGES = 5;
+
+    /** Forks to a page, GitHub's most. */
+    static final int FORKS_PER_PAGE = 100;
 
     /**
      * What opening answered.
@@ -325,23 +334,16 @@ public final class GitHubReview {
             String branch) {
         final CommitComparison compared;
         try {
-            if (from != null) {
-                // Only the account's fork of the upstream is read, never a repository that merely
-                // bears the upstream's name.
-                final FullRepository fork = client.repository(token, from, repository.repo());
-                if (!GitHubFork.isForkOf(
-                        fork, from, repository.owner() + "/" + repository.repo())) {
-                    throw new ReviewFailure(
-                            ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
-                }
-            }
             compared =
-                    client.compare(
-                            token,
-                            from == null ? repository.owner() : from,
-                            repository.repo(),
-                            branch,
-                            branch);
+                    from == null
+                            ? client.compare(
+                                    token, repository.owner(), repository.repo(), branch, branch)
+                            : client.compare(
+                                    token,
+                                    from,
+                                    forkOf(client, token, repository, from),
+                                    branch,
+                                    branch);
         } catch (GitHubException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND || ex.kind() == FailureKind.REFUSED) {
                 // No branch to open a pull request from, as the forge says now.
@@ -354,6 +356,40 @@ public final class GitHubReview {
         final int end = text.indexOf('\n');
         final String first = (end < 0 ? text : text.substring(0, end)).strip();
         return first.isEmpty() ? branch : first;
+    }
+
+    /**
+     * The name of the account's fork of the upstream, under whatever name it bears now: found among
+     * the upstream's direct forks, so a repository that merely bears the upstream's name, or a fork
+     * of a sibling fork, is never read.
+     *
+     * @throws ReviewFailure When the account holds no fork of the upstream, or the upstream lists
+     *     more forks than one call reads.
+     * @throws GitHubException When GitHub fails the listing.
+     */
+    private static String forkOf(
+            GitHub client, String token, PullRequestFacts.Address repository, String from) {
+        final String upstream = repository.owner() + "/" + repository.repo();
+        for (int page = 1; page <= FORK_PAGES; page++) {
+            final Page<MinimalRepository> forks =
+                    client.forks(
+                            token, repository.owner(), repository.repo(), page, FORKS_PER_PAGE);
+            for (final MinimalRepository fork : forks.items()) {
+                // The list holds the upstream's direct forks only, so the upstream is their parent.
+                if (ForkCheck.isForkOf(fork.fullName(), fork.fork(), upstream, from, upstream)) {
+                    final String full = Objects.requireNonNull(fork.fullName());
+                    return full.substring(full.indexOf('/') + 1);
+                }
+            }
+            if (!forks.more()) {
+                throw new ReviewFailure(
+                        ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
+            }
+        }
+        throw new ReviewFailure(
+                ReviewFailure.Kind.UNREACHABLE,
+                "GitHub lists more forks of the upstream than one call reads",
+                null);
     }
 
     /**

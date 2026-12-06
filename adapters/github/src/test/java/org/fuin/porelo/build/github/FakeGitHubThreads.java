@@ -88,6 +88,15 @@ public final class FakeGitHubThreads implements GitHubThreads {
         return this;
     }
 
+    /** The most bytes of a successful answer this client was given, in the order asked. */
+    public final List<Integer> mostAnswerBytes = new ArrayList<>();
+
+    @Override
+    public GitHubThreads withMostAnswerBytes(final int most) {
+        mostAnswerBytes.add(most);
+        return this;
+    }
+
     @Override
     public GitHubGraphQl.ThreadsResponse reviewThreads(
             final String token,

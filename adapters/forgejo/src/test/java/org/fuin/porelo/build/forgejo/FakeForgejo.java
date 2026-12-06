@@ -118,6 +118,7 @@ public final class FakeForgejo implements Forgejo {
         private @Nullable Object createdRepository;
         private @Nullable Object repositoryAfterCreate;
         private final Map<String, Object> keyed = new HashMap<>();
+        private final List<Integer> mostAnswerBytes = new ArrayList<>();
     }
 
     private final URI web;
@@ -201,6 +202,20 @@ public final class FakeForgejo implements Forgejo {
     public FakeForgejo repository(final String fullName, final Object answer) {
         script.repositories.put(fullName, answer);
         return this;
+    }
+
+    /**
+     * Answers the forks of every repository: a list of {@link Repository}, paged as Forgejo pages
+     * it, or a {@link Failure}.
+     */
+    public FakeForgejo forks(final Object answer) {
+        script.keyed.put("forks", answer);
+        return this;
+    }
+
+    /** The most bytes of a successful answer each client was given, in the order asked. */
+    public List<Integer> mostAnswerBytes() {
+        return List.copyOf(script.mostAnswerBytes);
     }
 
     /** Answers the next fork: a {@link Repository} or a {@link Failure}. */
@@ -424,6 +439,23 @@ public final class FakeForgejo implements Forgejo {
     @Override
     public Forgejo within(final Instant until) {
         return new FakeForgejo(web, script, until);
+    }
+
+    @Override
+    public Forgejo withMostAnswerBytes(final int most) {
+        script.mostAnswerBytes.add(most);
+        return this;
+    }
+
+    @Override
+    public Page<Repository> forks(
+            final String token,
+            final String owner,
+            final String repo,
+            final int page,
+            final int limit) {
+        ask("forks", token, owner, repo, "page " + page);
+        return page(list(token, script.keyed.get("forks"), Repository.class), page, limit, false);
     }
 
     @Override
@@ -877,6 +909,22 @@ public final class FakeForgejo implements Forgejo {
                 defaultBranch,
                 "htmlUrl",
                 "https://forge.example/" + fullName);
+    }
+
+    /**
+     * A fork of a repository, as Forgejo lists it: its full name, that it is a fork, its parent.
+     */
+    public static Repository forkOf(final String fullName, final String parent) {
+        return make(
+                Repository.class,
+                "fullName",
+                fullName,
+                "name",
+                fullName.substring(fullName.indexOf('/') + 1),
+                "fork",
+                true,
+                "parent",
+                make(Repository.class, "fullName", parent));
     }
 
     /** An account. */

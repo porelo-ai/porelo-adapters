@@ -68,6 +68,23 @@ final class GitHubServiceScenes {
                 GitHubScenes.opening(rest);
                 rest.nextPull = 1;
             }
+            case "pull-request-opened-renamed-fork-github" -> {
+                GitHubScenes.opening(rest);
+                // The subject is read in the fork, which another repository's name holds.
+                rest.guard.repository = null;
+                rest.forksOf.put(
+                        "porelo-ai-test/foo-2",
+                        List.of(
+                                FakeGitHub.forkRow("someone-else/foo-2"),
+                                FakeGitHub.forkRow("forker/foo-renamed")));
+                rest.nextPull = 1;
+            }
+            case "pull-request-unforked-github" -> {
+                GitHubScenes.opening(rest);
+                rest.forksOf.put(
+                        "porelo-ai-test/foo-2", List.of(FakeGitHub.forkRow("someone-else/foo-2")));
+                rest.repositories.put("forker/foo-2", "main");
+            }
             case "pull-request-of-from-github" -> {
                 GitHubScenes.opening(rest);
                 rest.openFrom.put(

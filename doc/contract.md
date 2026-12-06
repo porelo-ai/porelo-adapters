@@ -112,6 +112,8 @@ The cases for opening a pull request use the branch `porelo/t` and no title, eac
 | `pull-request-open` | the one open from the branch; nothing is opened |
 | `pull-request-refused` | the client's refused credential, answered `CredentialRefused` |
 | `pull-request-opened-fork-<forge>` | opened from the fork `forker` with a title and a body; the create names `forker:porelo/t` |
+| `pull-request-opened-renamed-fork-<forge>` | opened from `forker` with no title: the subject read in the account's fork found among the upstream's forks under its new name |
+| `pull-request-unforked-<forge>` | `forker` holds a repository of the upstream's name but no fork of it: `Unreachable`, nothing read in it and no write |
 | `pull-request-of-from-<forge>` | the open pull request of `porelo/t` from the fork `forker`, found by owner and branch together |
 | `pull-request-origin-<forge>` | a pull request's facts with who opened it, its branch, the owner of the head repository, its base branch and when |
 

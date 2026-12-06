@@ -27,6 +27,11 @@ on:
 permissions:
     contents: read
 
+# The same file runs on GitHub and on a host's forge; there the snapshot repository Maven reads (settings.xml) is the
+# forge's registry, and each Maven step gets the token that reads it.
+env:
+    MAVEN_SNAPSHOTS_URL: ${{ vars.MAVEN_SNAPSHOTS_URL }}
+
 jobs:
     build:
         name: Build, packages and publish
@@ -48,9 +53,21 @@ jobs:
                   persist-credentials: false
                   fetch-depth: 0
 
+            # A forge with no registry or no token for it would fail its first snapshot read with a bare 401.
+            - name: A forge names its registry and its token
+              env:
+                  SERVER_URL: ${{ github.server_url }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+              run: |
+                  [ "$SERVER_URL" != 'https://github.com' ] || exit 0
+                  [ -n "$MAVEN_SNAPSHOTS_URL" ] || { echo "::error::vars.MAVEN_SNAPSHOTS_URL is empty on $SERVER_URL"; exit 1; }
+                  [ -n "$PORELO_PACKAGES_READ_TOKEN" ] || { echo "::error::secrets.PORELO_PACKAGES_READ_TOKEN is empty on $SERVER_URL"; exit 1; }
+
             - name: The pinned GraalVM
               id: pinned-jdk
               uses: ./.github/actions/pinned-jdk
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
 
             # check-package-version reads the built .rpm with rpm, which the image is not promised to have. Then the part of
             # the pinned list it lacks is installed, so a pin never downgrades what the image ships.
@@ -80,6 +97,7 @@ jobs:
             - name: Build, unit tests, the native reader and its packages
               env:
                   RUN_NUMBER: ${{ github.run_number }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   set -eu
                   skip=
@@ -93,6 +111,7 @@ jobs:
               if: github.event_name == 'push'
               env:
                   PUSH_BEFORE: ${{ github.event.before }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   set -eu
                   case "$PUSH_BEFORE" in
@@ -206,6 +225,8 @@ jobs:
             # porelo-release, inactive profiles too - refuses the tag.
             - name: A release depends only on releases
               if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   ./mvnw -B -s settings.xml help:effective-pom -Doutput=target/effective-pom.xml
                   ./mvnw -B -s settings.xml -N exec:exec@check-releases
@@ -215,6 +236,7 @@ jobs:
               env:
                   OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
                   OSS_SONATYPE_TOKEN: ${{ secrets.OSS_SONATYPE_TOKEN }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: ./mvnw -B -s settings.xml -Pcentral-sonatype-release deploy
 
             # Curl alone, so no downloaded tool runs beside the token here; the token reaches it as config on standard input,
@@ -301,9 +323,11 @@ jobs:
                       fi
                   done
 
-            # Fetched here, before any step holds the token: the next one runs these jars and fetches no tool.
+            # Fetched here, before any step holds the publish token: the next one runs these jars and fetches no tool.
             - name: The tool that copies the pins
               if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   set -eu
                   ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath

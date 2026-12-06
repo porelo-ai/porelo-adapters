@@ -18,6 +18,15 @@
             <password>${env.OSS_SONATYPE_TOKEN}</password>
         </server>
 
+        <!-- The forge's registry, read with a token that can only read, since a host's forge answers no anonymous
+             read; on GitHub the variable is empty and the server is never asked for it. -->
+
+        <server>
+            <id>porelo-forge-snapshots</id>
+            <username>porelo-publisher</username>
+            <password>${env.PORELO_PACKAGES_READ_TOKEN}</password>
+        </server>
+
     </servers>
 
     <profiles>

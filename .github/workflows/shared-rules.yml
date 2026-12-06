@@ -15,6 +15,11 @@ on:
 permissions:
     contents: read
 
+# The same file runs on GitHub and on a host's forge; there the snapshot repository Maven reads (settings.xml) is the
+# forge's registry, and each Maven step gets the token that reads it.
+env:
+    MAVEN_SNAPSHOTS_URL: ${{ vars.MAVEN_SNAPSHOTS_URL }}
+
 jobs:
     check:
         runs-on: ubuntu-24.04
@@ -26,13 +31,27 @@ jobs:
                   persist-credentials: false
                   fetch-depth: 0
 
+            # A forge with no registry or no token for it would fail its first snapshot read with a bare 401.
+            - name: A forge names its registry and its token
+              env:
+                  SERVER_URL: ${{ github.server_url }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+              run: |
+                  [ "$SERVER_URL" != 'https://github.com' ] || exit 0
+                  [ -n "$MAVEN_SNAPSHOTS_URL" ] || { echo "::error::vars.MAVEN_SNAPSHOTS_URL is empty on $SERVER_URL"; exit 1; }
+                  [ -n "$PORELO_PACKAGES_READ_TOKEN" ] || { echo "::error::secrets.PORELO_PACKAGES_READ_TOKEN is empty on $SERVER_URL"; exit 1; }
+
             - name: The pinned GraalVM
               id: pinned-jdk
               uses: ./.github/actions/pinned-jdk
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
 
             # The root's validate runs check-actions, check-shared, check-citations, check-readmes and check-doc-site, with porelo-release
             # from Central; the tests tagged documents follow it, so a change to a page runs every test that reads one.
             - name: The documents
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: ./mvnw -B -U -s settings.xml -Pdocuments test
 
             # A pull request's own commits held to the shared rule on commit messages. One from outside - from another
@@ -51,6 +70,7 @@ jobs:
                   PR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
                   PR_AUTHOR: ${{ github.event.pull_request.user.login }}
                   PR_SERVER: ${{ github.server_url }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   set -eu
                   # The checkout holds every commit, both sides of the merge among them, so nothing is fetched again.
@@ -70,6 +90,8 @@ jobs:
             # each day main's commits of the last 26 hours are read, with two hours over the schedule's own day.
             - name: Main's commits of the last day
               if: github.event_name == 'schedule'
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
               run: |
                   set -eu
                   # A repository younger than that is read whole, its first commit too.

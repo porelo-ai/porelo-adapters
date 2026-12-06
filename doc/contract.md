@@ -10,7 +10,7 @@ adapter's own reader built on a fake of its forge client's interface, and the su
 2. Write a faked main in the adapter's test tree. Its `main(String[] args)` reads the case from `FakedCase.name()`,
    builds the adapter's reader on a fake of the forge client that answers that case, and runs it with
    `BuildMain.run(reader, args)`. The fake answers only calls that carry `FakedCase.token()` and name the instance
-   `FakedCase.WEB` (a review call) or `FakedCase.API` (a build call).
+   `FakedCase.WEB` (a review, directory or administration call) or `FakedCase.API` (a build call).
 3. Extend `org.fuin.porelo.build.contract.AdapterContract`; the subclass constructor calls
    `super(MyFakedAdapter.class, "forge-name")`. `declared()` returns the `AdapterDescription` the adapter must
    describe, which a test of its own passes to `AdapterDescribeContract.check`; `expectedBuildAnswer(name)` returns
@@ -76,6 +76,10 @@ values its fake leads to, and the suite holds the answer to them.
   answers `InterfaceNotFound` and `MethodNotFound`.
 
 ## Cases of the review, directory and administration services
+
+The cases of these three services lie in the contract module's resource folder
+`org/fuin/porelo/build/contract/service/`, one folder per case, listed in its `cases.json`; `ServiceCase` reads them,
+`ServiceProcess` runs each against a fresh executable and `ServiceExpectation` compares the answer.
 
 Each published case names its method, the service it belongs to (`review` unless it says `directory` or `admin`),
 the forge whose adapter answers it, its parameters and the expected answer or error; `{{web}}` in them stands for the
@@ -182,7 +186,7 @@ The cases for the administration service, each for GitHub and Forgejo by its suf
 | `create-repository-missing-organization-<forge>` | an organization the forge does not show, `NoSuchOrganization` |
 
 A function an adapter's describe leaves out has no case: the build API's describe contract checks that it is
-answered `NotSupported` before any request, as it does for the build and review functions.
+answered `NotSupported` before any request, as it does for the functions of every service.
 
 What a forge's own answers look like, and how its client reads them, is proved in `porelo-forge-clients` against its
 recordings; the adapters see only the clients' interfaces.

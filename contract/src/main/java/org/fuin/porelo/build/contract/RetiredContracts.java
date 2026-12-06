@@ -42,7 +42,7 @@ final class RetiredContracts {
      */
     static void check(final Path executable, final Path scratch) throws Exception {
         final Path socket = scratch.resolve("s").toAbsolutePath();
-        ReviewProcess.serve(
+        ServiceProcess.serve(
                 executable,
                 scratch,
                 UUID.randomUUID().toString(),

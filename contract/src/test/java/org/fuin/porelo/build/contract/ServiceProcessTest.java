@@ -11,7 +11,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class ReviewProcessTest {
+class ServiceProcessTest {
 
     /**
      * A write line the adapter printed before it was stopped is still read when its reader comes
@@ -38,7 +38,7 @@ class ReviewProcessTest {
         }
         assertThat(printed).as("the adapter stand-in printed its line").exists();
 
-        ReviewProcess.stop(process);
+        ServiceProcess.stop(process);
 
         try (InputStream errors = process.getErrorStream()) {
             assertThat(new String(errors.readAllBytes(), StandardCharsets.UTF_8))

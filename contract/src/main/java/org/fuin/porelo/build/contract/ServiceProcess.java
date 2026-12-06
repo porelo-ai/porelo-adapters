@@ -22,9 +22,9 @@ import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.jspecify.annotations.Nullable;
 
 /** Keeps raw replies observable while starting the same installed executable as Porelo. */
-final class ReviewProcess {
+final class ServiceProcess {
 
-    private ReviewProcess() {}
+    private ServiceProcess() {}
 
     /** What a test does with the adapter's socket while it serves. */
     interface Session {
@@ -42,7 +42,7 @@ final class ReviewProcess {
             final Path executable,
             final String forge,
             final Path scratch,
-            final ReviewCase test,
+            final ServiceCase test,
             final FakedInstance instance)
             throws Exception {
         final String errors =
@@ -122,9 +122,10 @@ final class ReviewProcess {
         } finally {
             stopping.set(true);
             stop(process);
-            ReviewExpectation.secretFree(output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
+            ServiceExpectation.secretFree(
+                    output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
             said = errors.get(machineMillis(), TimeUnit.MILLISECONDS);
-            ReviewExpectation.secretFree(said, token);
+            ServiceExpectation.secretFree(said, token);
         }
         // Returned after the finally, never in it: a return there would swallow a failed check.
         return said;

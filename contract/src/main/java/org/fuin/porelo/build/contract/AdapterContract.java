@@ -18,9 +18,9 @@ import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
 /**
- * The build and review contracts an adapter's describe names, run through installed executables:
- * its describe against what its test declares, every case of a function it serves, and the typed
- * answer of every function it leaves out.
+ * The build, review, directory and administration contracts an adapter's describe names, run
+ * through installed executables: its describe against what its test declares, every case of a
+ * function it serves, and the typed answer of every function it leaves out.
  *
  * <p>A case is answered by the adapter's own reader built on a fake of its forge client: the
  * adapter's test names a faked main that reads the case from {@link FakedCase} and builds its
@@ -104,10 +104,10 @@ public abstract class AdapterContract {
      * @throws java.io.IOException When a published case cannot be read.
      */
     @TestFactory
-    public final Stream<DynamicTest> everyReviewAdapterAnswersTheReviewContract()
+    public final Stream<DynamicTest> everyAdapterAnswersTheServiceContracts()
             throws java.io.IOException {
         final AdapterDescription declared = declared();
-        return ReviewCase.all().stream()
+        return ServiceCase.all().stream()
                 .filter(each -> each.forge().equals(forge))
                 .filter(each -> declared.serves(each.service(), each.function()))
                 .map(
@@ -118,7 +118,7 @@ public abstract class AdapterContract {
                                                 scratch(
                                                         "r-",
                                                         scratch ->
-                                                                ReviewProcess.run(
+                                                                ServiceProcess.run(
                                                                         executable(
                                                                                 scratch,
                                                                                 each.name()),

@@ -14,8 +14,9 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
- * Exercises Forgejo's adapter as an installed executable through its build and review services, its
- * reader built on a fake Forgejo client that answers each published case.
+ * Exercises Forgejo's adapter as an installed executable through its build, review, directory and
+ * administration services, its reader built on a fake Forgejo client that answers each published
+ * case.
  */
 class ForgejoContractTest extends AdapterContract {
     ForgejoContractTest() {

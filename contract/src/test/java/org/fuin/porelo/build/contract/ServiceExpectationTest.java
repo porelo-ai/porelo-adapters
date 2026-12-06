@@ -10,12 +10,12 @@ import org.fuin.porelo.build.api.ReviewProtocol;
 import org.fuin.porelo.wire.Json;
 import org.junit.jupiter.api.Test;
 
-class ReviewExpectationTest {
+class ServiceExpectationTest {
 
     @Test
     void everyPublishedPagePassesProfileTwoAndTheCompleteJsonComparison() throws Exception {
         int pages = 0;
-        for (final ReviewCase test : ReviewCase.all()) {
+        for (final ServiceCase test : ServiceCase.all()) {
             if (test.expected().fields().containsKey("document")) {
                 pages++;
                 test.expected()
@@ -23,7 +23,7 @@ class ReviewExpectationTest {
                                 test.name(),
                                 page(test),
                                 "test-token",
-                                ReviewExpectationTest::origin);
+                                ServiceExpectationTest::origin);
             }
         }
         assertThat(pages)
@@ -33,7 +33,7 @@ class ReviewExpectationTest {
 
     @Test
     void anotherAnchorOrAccountCannotPassAsTheRecordedPage() throws Exception {
-        final ReviewCase test = test("comments-lines");
+        final ServiceCase test = test("comments-lines");
         for (final String changed : new String[] {"startLine", "porelo/forgeAccountId"}) {
             final Map<String, Object> page = page(test);
             final String document = (String) page.get("document");
@@ -51,7 +51,7 @@ class ReviewExpectationTest {
                                                     test.name(),
                                                     page,
                                                     "test-token",
-                                                    ReviewExpectationTest::origin))
+                                                    ServiceExpectationTest::origin))
                     .as("a fabricated %s changes the meaning of the conversation", changed)
                     .isInstanceOf(AssertionError.class)
                     .hasMessageContaining("complete wire answer");
@@ -60,7 +60,7 @@ class ReviewExpectationTest {
 
     @Test
     void aCompleteClaimCannotConcealAHeldComment() throws Exception {
-        final ReviewCase test = test("comments-held-bidi");
+        final ServiceCase test = test("comments-held-bidi");
         final Map<String, Object> page = page(test);
         page.put(
                 "document", ((String) page.get("document")).replace("\"partial\"", "\"complete\""));
@@ -71,7 +71,7 @@ class ReviewExpectationTest {
                                                 test.name(),
                                                 page,
                                                 "test-token",
-                                                ReviewExpectationTest::origin))
+                                                ServiceExpectationTest::origin))
                 .as("an incomplete conversation must not release a review as complete")
                 .isInstanceOf(AssertionError.class)
                 .hasMessageContaining("complete wire answer");
@@ -80,8 +80,8 @@ class ReviewExpectationTest {
     @Test
     void aLeakedTokenIsRejectedWithoutPrintingIt() {
         final String token = "lent-only-in-memory";
-        final ReviewExpectation expected =
-                new ReviewExpectation(
+        final ServiceExpectation expected =
+                new ServiceExpectation(
                         ReviewProtocol.INTERFACE + ".Failed", Map.of("message", "{{message}}"));
         assertThatThrownBy(
                         () ->
@@ -95,7 +95,7 @@ class ReviewExpectationTest {
                 .hasMessageNotContaining(token);
         assertThatThrownBy(
                         () ->
-                                new ReviewExpectation(null, Map.of("thread", "101"))
+                                new ServiceExpectation(null, Map.of("thread", "101"))
                                         .compareAnswer(
                                                 "leak",
                                                 Map.of("thread", token),
@@ -108,7 +108,7 @@ class ReviewExpectationTest {
 
     @Test
     void anUnexpectedErrorFieldCannotBeSilentlyDiscarded() throws Exception {
-        final ReviewCase test = test("post-lost-answer");
+        final ServiceCase test = test("post-lost-answer");
         assertThatThrownBy(
                         () ->
                                 test.expected()
@@ -124,7 +124,7 @@ class ReviewExpectationTest {
 
     @Test
     void aTokenEncodedInsideAProfileDocumentIsRejectedBeforeAnyDiffCanPrintIt() throws Exception {
-        final ReviewCase test = test("comments-lines");
+        final ServiceCase test = test("comments-lines");
         final Map<String, Object> page = page(test);
         final String token = "lent-only-in-memory";
         page.put(
@@ -138,20 +138,20 @@ class ReviewExpectationTest {
                                                 test.name(),
                                                 page,
                                                 token,
-                                                ReviewExpectationTest::origin))
+                                                ServiceExpectationTest::origin))
                 .as("nested JSON escapes cannot bypass the token guard or reveal it in a diff")
                 .isInstanceOf(AssertionError.class)
                 .hasMessageNotContaining(token);
     }
 
-    private static ReviewCase test(final String name) throws Exception {
-        return ReviewCase.all().stream()
+    private static ServiceCase test(final String name) throws Exception {
+        return ServiceCase.all().stream()
                 .filter(test -> test.name().equals(name))
                 .findFirst()
                 .orElseThrow();
     }
 
-    private static Map<String, Object> page(final ReviewCase test) {
+    private static Map<String, Object> page(final ServiceCase test) {
         String document = origin(Json.write(test.expected().fields().get("document")));
         int id = 0;
         while (document.contains("{{uuid}}")) {

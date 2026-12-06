@@ -22,7 +22,7 @@ import org.jspecify.annotations.Nullable;
  * sends a write names in {@code writes} the forge-client calls the write makes, in order, and the
  * suite holds the adapter to exactly those; a case without it leaves the writes unchecked.
  */
-record ReviewCase(
+record ServiceCase(
         String name,
         String service,
         String method,
@@ -31,11 +31,11 @@ record ReviewCase(
         Map<String, Object> parameters,
         boolean withoutToken,
         @Nullable List<String> writes,
-        ReviewExpectation expected) {
+        ServiceExpectation expected) {
 
-    private static final String RESOURCES = "/org/fuin/porelo/build/contract/review/";
+    private static final String RESOURCES = "/org/fuin/porelo/build/contract/service/";
 
-    /** The function each review method needs; a post's depends on its document. */
+    /** The function each service method needs; a post's depends on its document. */
     private static final Map<String, String> FUNCTIONS =
             Map.ofEntries(
                     Map.entry("PullRequest", "read"),
@@ -89,26 +89,26 @@ record ReviewCase(
                 : ADMIN.contains(method) ? "admin" : "review";
     }
 
-    static List<ReviewCase> all() throws IOException {
+    static List<ServiceCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
         if (!(parsed instanceof List<?> names) || names.isEmpty()) {
-            throw new IOException("The review contract needs a nonempty case list");
+            throw new IOException("The service contract needs a nonempty case list");
         }
-        final java.util.ArrayList<ReviewCase> cases = new java.util.ArrayList<>();
+        final java.util.ArrayList<ServiceCase> cases = new java.util.ArrayList<>();
         for (final Object entry : names) {
             if (!(entry instanceof String name) || !name.matches("[a-z][a-z-]+")) {
-                throw new IOException("Invalid review case name");
+                throw new IOException("Invalid service case name");
             }
             final Map<String, Object> definition =
                     object(Json.parseExact(resource(name + "/case.json")));
             if (!(definition.get("method") instanceof String method)
                     || !FUNCTIONS.containsKey(method)) {
-                throw new IOException("Unknown review method in " + name);
+                throw new IOException("Unknown service method in " + name);
             }
             if (!(definition.get("forge") instanceof String forge)
                     || !forge.matches("[a-z][a-z0-9-]*")) {
                 throw new IOException(
-                        "A review case names the forge whose adapter answers it: " + name);
+                        "A service case names the forge whose adapter answers it: " + name);
             }
             final Map<String, Object> parameters = object(definition.get("parameters"));
             final Set<String> optional = Set.of("service", "withoutToken", "writes");
@@ -146,7 +146,7 @@ record ReviewCase(
                             .orElseThrow(() -> new IOException("Unknown service " + service))
                             .varlinkInterface();
             cases.add(
-                    new ReviewCase(
+                    new ServiceCase(
                             name,
                             service,
                             iface + "." + method,
@@ -155,7 +155,7 @@ record ReviewCase(
                             parameters,
                             withoutToken,
                             writes,
-                            ReviewExpectation.read(object(definition.get("expected")), iface)));
+                            ServiceExpectation.read(object(definition.get("expected")), iface)));
         }
         return List.copyOf(cases);
     }
@@ -203,7 +203,8 @@ record ReviewCase(
             }
             return call;
         }
-        // Every review call names the instance by its address; the adapter derives its API from it.
+        // Every service call names the instance by its address; the adapter derives its API from
+        // it.
         call.put("api", forge.web());
         if (!withoutToken) {
             call.put("token", forge.token());
@@ -213,13 +214,13 @@ record ReviewCase(
 
     static Map<String, Object> object(final @Nullable Object value) throws IOException {
         if (!(value instanceof Map<?, ?> map)) {
-            throw new IOException("Expected a review contract object");
+            throw new IOException("Expected a service contract object");
         }
         final Map<String, Object> result = new LinkedHashMap<>();
         for (final Map.Entry<?, ?> entry : map.entrySet()) {
             final Object field = entry.getValue();
             if (!(entry.getKey() instanceof String key) || field == null) {
-                throw new IOException("Expected named, non-null review fields");
+                throw new IOException("Expected named, non-null service fields");
             }
             result.put(key, field);
         }
@@ -227,9 +228,9 @@ record ReviewCase(
     }
 
     private static String resource(final String name) throws IOException {
-        try (InputStream in = ReviewCase.class.getResourceAsStream(RESOURCES + name)) {
+        try (InputStream in = ServiceCase.class.getResourceAsStream(RESOURCES + name)) {
             if (in == null) {
-                throw new IOException("Missing review contract resource: " + name);
+                throw new IOException("Missing service contract resource: " + name);
             }
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }

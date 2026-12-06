@@ -19,22 +19,22 @@ import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.jspecify.annotations.Nullable;
 
 /** Compares the actual wire reply before any installed reader can scrub or reshape it. */
-record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
+record ServiceExpectation(@Nullable String error, Map<String, Object> fields) {
 
-    static ReviewExpectation read(final Map<String, Object> definition, final String iface)
+    static ServiceExpectation read(final Map<String, Object> definition, final String iface)
             throws IOException {
         if (definition.keySet().equals(Set.of("answer"))) {
-            return new ReviewExpectation(null, ReviewCase.object(definition.get("answer")));
+            return new ServiceExpectation(null, ServiceCase.object(definition.get("answer")));
         }
         if (definition.keySet().equals(Set.of("error", "fields"))
                 && definition.get("error") instanceof String name) {
-            return new ReviewExpectation(
-                    iface + "." + name, ReviewCase.object(definition.get("fields")));
+            return new ServiceExpectation(
+                    iface + "." + name, ServiceCase.object(definition.get("fields")));
         }
-        throw new IOException("Expected either a review answer or an error with fields");
+        throw new IOException("Expected either a service answer or an error with fields");
     }
 
-    void compare(final ReviewCase test, final VarlinkClient client, final FakedInstance forge)
+    void compare(final ServiceCase test, final VarlinkClient client, final FakedInstance forge)
             throws Exception {
         Map<String, Object> answer;
         try {
@@ -54,7 +54,7 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
             final String token) {
         secretFree(String.valueOf(actualError), token);
         secretFree(Json.write(parameters), token);
-        assertThat(actualError).as("%s answers a named review error", name).isNotNull();
+        assertThat(actualError).as("%s answers a named service error", name).isNotNull();
         assertThat(actualError)
                 .as("%s error name, parameters %s", name, parameters)
                 .isEqualTo(error);
@@ -73,7 +73,7 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
         assertThat(error).as("%s must answer its expected refusal", name).isNull();
         final Map<String, Object> answer = new LinkedHashMap<>(actual);
         if (answer.get("document") instanceof String document) {
-            final Map<String, Object> parsed = ReviewCase.object(Json.parseExact(document));
+            final Map<String, Object> parsed = ServiceCase.object(Json.parseExact(document));
             secretFree(Json.write(parsed), token);
             ProfileCheck.check(
                     ProfileCheck.Channel.ADAPTER,
@@ -81,7 +81,7 @@ record ReviewExpectation(@Nullable String error, Map<String, Object> fields) {
             answer.put("document", parsed);
         }
         final Map<String, Object> expected =
-                ReviewCase.object(Json.parseExact(substitute.apply(Json.write(fields))));
+                ServiceCase.object(Json.parseExact(substitute.apply(Json.write(fields))));
         assertThat(normalized(answer, expected, new HashSet<>()))
                 .as("%s complete wire answer and profile document", name)
                 .isEqualTo(expected);

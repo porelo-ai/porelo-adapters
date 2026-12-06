@@ -6,14 +6,14 @@ import static org.assertj.core.api.Assertions.tuple;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-class ReviewCaseTest {
+class ServiceCaseTest {
 
     @Test
-    void everyPublishedReviewGuardIsRegistered() throws Exception {
-        final List<ReviewCase> cases = ReviewCase.all();
+    void everyPublishedServiceCaseIsRegistered() throws Exception {
+        final List<ServiceCase> cases = ServiceCase.all();
         assertThat(cases)
                 .as("publishing a case must also register the guard for consuming adapters")
-                .extracting(ReviewCase::name)
+                .extracting(ServiceCase::name)
                 .containsExactly(
                         "comments-lines",
                         "comments-pending",
@@ -175,7 +175,7 @@ class ReviewCaseTest {
                         test -> assertThat(test.service()).isIn("review", "directory", "admin"));
         assertThat(cases)
                 .as("every function of the new services has a case, for each forge")
-                .extracting(ReviewCase::forge, ReviewCase::function)
+                .extracting(ServiceCase::forge, ServiceCase::function)
                 .contains(
                         tuple("github", "list"),
                         tuple("github", "close"),

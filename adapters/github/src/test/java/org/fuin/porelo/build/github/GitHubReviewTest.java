@@ -301,6 +301,66 @@ class GitHubReviewTest {
     }
 
     @Test
+    void aThreadsReadGraphQlAloneRefusesIsARefusedCredential() {
+        final GitHubException refused = GraphQlRefusals.of(TOKEN, "FORBIDDEN");
+        assertThat(refused.status())
+                .as("GitHub answered 200, so the status alone names no refusal")
+                .isEqualTo(200);
+        threads.failing.put("reviewThreads", refused);
+
+        assertThatThrownBy(() -> reader().comments(ACCESS, PULL, null))
+                .as("a token GraphQL refuses, though REST let it through, may not read")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        thrown ->
+                                assertThat(thrown.reason())
+                                        .as("the reason")
+                                        .isEqualTo(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED))
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void aThreadsReadGraphQlFindsNothingForIsNoSuchPullRequest() {
+        threads.failing.put("reviewThreads", GraphQlRefusals.of(TOKEN, "NOT_FOUND"));
+
+        assertThatThrownBy(() -> reader().comments(ACCESS, PULL, null))
+                .as("GitHub's GraphQL names no such pull request")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        thrown ->
+                                assertThat(thrown.reason())
+                                        .as("the reason")
+                                        .isEqualTo(ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST))
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void theFirstGraphQlErrorTypeTheContractHasAWordForNamesTheRefusal() {
+        threads.failing.put(
+                "reviewThreads",
+                GraphQlRefusals.of(TOKEN, "SOMETHING_NEW", "FORBIDDEN", "NOT_FOUND"));
+
+        assertThatThrownBy(() -> reader().comments(ACCESS, PULL, null))
+                .as("an unknown type is passed over, the first known one counts")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        thrown ->
+                                assertThat(thrown.reason())
+                                        .as("the reason")
+                                        .isEqualTo(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED));
+    }
+
+    @Test
+    void aGraphQlErrorOfATypeTheContractHasNoWordForStaysAFailure() {
+        threads.failing.put("reviewThreads", GraphQlRefusals.of(TOKEN, "SOMETHING_NEW"));
+
+        assertThatThrownBy(() -> reader().comments(ACCESS, PULL, null))
+                .as("no contract error is guessed")
+                .isNotInstanceOf(ForgeReviewRefused.class)
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
     void aRateLimitSaysWhenToAskAgainAndTheClientsDefaultWhenGitHubSaysNothing() {
         github.failing.put("pull", failure(FailureKind.RATE_LIMITED, Duration.ofMillis(41_500)));
         assertThatThrownBy(() -> reader().pullRequest(ACCESS, PULL))

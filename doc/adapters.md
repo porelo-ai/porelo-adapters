@@ -139,6 +139,9 @@ else is refused before a request.
   GitHub afterwards, under the account the token stands for, whoever opened it. A thread already resolved is done
   without a write, a thread the pull request does not hold is `NoSuchThread`, and a lost answer is
   `WriteOutcomeUnknown`.
+- **A conversation read GraphQL alone refuses**: GitHub answers a query it refuses with a 200 and errors of its own,
+  which a token REST accepts can meet. The first error of a type the contract has a word for names the answer:
+  `FORBIDDEN` is `CredentialRefused`, `NOT_FOUND` is `NoSuchPullRequest`; any other is `Failed`.
 
 - **A repository's pull requests** (function `list`), one state at a time, newest created first, optionally of one author
   (compared as GitHub compares logins), 30 to a page. The cursor is the number of GitHub's next page, and a page the

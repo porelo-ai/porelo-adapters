@@ -125,13 +125,17 @@ jobs:
                   import json, pathlib, sys
                   expected = {
                       "github": {
-                          "review": ("Review", 2, {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in"}),
+                          "review": ("Review", 2, {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in", "list", "close", "fork"}),
                           "build": ("Build", 3, {"read-status", "read-log"}),
+                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "installation", "revision"}),
+                          "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "git": {"https://<host>/", "ssh://git@<host>/"},
                       },
                       "forgejo": {
-                          "review": ("Review", 2, {"read", "open", "thread-open", "account", "sign-in"}),
+                          "review": ("Review", 2, {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
                           "build": ("Build", 3, {"read-status", "read-log"}),
+                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "repositories", "revision"}),
+                          "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "git": {"https://<host>/"},
                       },
                   }
@@ -139,8 +143,9 @@ jobs:
                       said = json.loads(pathlib.Path(sys.argv[1], f"describe-{forge}.json").read_text())
                       assert said["adapter"] == forge, (forge, said["adapter"])
                       services = {s["name"]: s for s in said["services"]}
-                      assert set(services) == {"review", "build"}, (forge, set(services))
-                      for name in ("review", "build"):
+                      names = set(wanted) - {"git"}
+                      assert set(services) == names, (forge, set(services))
+                      for name in sorted(names):
                           contract, version, functions = wanted[name]
                           service = services[name]
                           got = (service["contract"], service["version"], set(service["functions"]))

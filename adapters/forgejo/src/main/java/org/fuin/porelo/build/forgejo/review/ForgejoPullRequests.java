@@ -313,13 +313,27 @@ public final class ForgejoPullRequests implements PullRequestCalls {
                 source);
     }
 
-    /** The account's repository of the upstream's name when it is a fork of it, else none. */
+    /**
+     * The account's fork of the upstream under whatever name it bears now, found among the
+     * upstream's forks; else none, once no repository of the upstream's name stands in the way of a
+     * new fork.
+     */
     private static @Nullable Repository existing(
             Forgejo client,
             String token,
             String login,
             ForgejoReviewReader.Address at,
             String source) {
+        final Repository listed;
+        try {
+            listed = ForgejoForks.of(client, token, at.owner(), at.repo(), login);
+        } catch (ForgejoForks.TooMany ex) {
+            throw new PullRequestsFailure(
+                    PullRequestsFailure.Kind.FAILED, ForgejoForks.TooMany.MESSAGE);
+        }
+        if (listed != null) {
+            return listed;
+        }
         final Repository found;
         try {
             found = client.repository(token, login, at.repo());

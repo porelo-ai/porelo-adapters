@@ -346,9 +346,7 @@ class ForgejoPullOriginTest {
     @Test
     void aForkOnTheLastRowOfTheLastPageReadIsFound() {
         final List<Repository> many = new ArrayList<>();
-        for (int each = 1;
-                each < ForgejoReviewReader.FORK_PAGES * ForgejoReviewReader.PER_PAGE;
-                each++) {
+        for (int each = 1; each < ForgejoForks.PAGES * ForgejoForks.PER_PAGE; each++) {
             many.add(fork("someone" + each, "probe"));
         }
         many.add(fork("forker", "probe"));
@@ -362,7 +360,7 @@ class ForgejoPullOriginTest {
         assertThat(forge.asked())
                 .as("every page of the bound is read, the last one whole")
                 .filteredOn(asked -> asked.startsWith("forks"))
-                .hasSize(ForgejoReviewReader.FORK_PAGES);
+                .hasSize(ForgejoForks.PAGES);
         assertThat(forge.asked())
                 .as("the fork on the bound's last row is opened from")
                 .last()
@@ -372,9 +370,7 @@ class ForgejoPullOriginTest {
     @Test
     void anUpstreamWithMoreForksThanOneCallReadsIsRefused() {
         final List<Repository> many = new ArrayList<>();
-        for (int each = 0;
-                each < ForgejoReviewReader.FORK_PAGES * ForgejoReviewReader.PER_PAGE + 1;
-                each++) {
+        for (int each = 0; each < ForgejoForks.PAGES * ForgejoForks.PER_PAGE + 1; each++) {
             many.add(fork("someone" + each, "probe"));
         }
         many.add(fork("forker", "probe"));
@@ -389,7 +385,7 @@ class ForgejoPullOriginTest {
         assertThat(forge.asked())
                 .as("the bound is the pages read")
                 .filteredOn(asked -> asked.startsWith("forks"))
-                .hasSize(ForgejoReviewReader.FORK_PAGES);
+                .hasSize(ForgejoForks.PAGES);
     }
 
     /** A repository of an owner that is a fork of the upstream. */

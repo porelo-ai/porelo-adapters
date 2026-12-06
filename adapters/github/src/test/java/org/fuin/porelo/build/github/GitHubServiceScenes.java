@@ -130,6 +130,29 @@ final class GitHubServiceScenes {
                 rest.models.put("fixture-reviewer/fixture-repo", forkOfUpstream());
                 rest.refs.put("fixture-reviewer/fixture-repo/heads/main", SHA);
             }
+            case "fork-renamed-github" -> {
+                rest.guard.repository = null;
+                rest.user = Models.of(PrivateUser.class, "login", "fixture-reviewer", "id", 3L);
+                rest.forksOf.put(
+                        REPOSITORY,
+                        List.of(FakeGitHub.forkRow("fixture-reviewer/fixture-repo-renamed")));
+                rest.models.put(
+                        "fixture-reviewer/fixture-repo-renamed",
+                        Models.of(
+                                FullRepository.class,
+                                "fullName",
+                                "fixture-reviewer/fixture-repo-renamed",
+                                "defaultBranch",
+                                "main",
+                                "fork",
+                                true,
+                                "parent",
+                                Models.of(
+                                        org.fuin.porelo.forge.github.model.Repository.class,
+                                        "fullName",
+                                        REPOSITORY)));
+                rest.refs.put("fixture-reviewer/fixture-repo-renamed/heads/main", SHA);
+            }
             case "close-pull-request-missing-github" -> {
                 // GitHub shows no such pull request.
             }

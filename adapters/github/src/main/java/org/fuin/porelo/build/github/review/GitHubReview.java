@@ -4,11 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.SignInGrant;
-import org.fuin.porelo.build.review.ForkCheck;
 import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.ReviewRefusal;
@@ -17,9 +15,7 @@ import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubThreads;
-import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.CommitComparison;
-import org.fuin.porelo.forge.github.model.MinimalRepository;
 import org.fuin.porelo.forge.github.model.PullRequest;
 import org.fuin.porelo.forge.github.model.PullsCreateRequest;
 import org.jspecify.annotations.Nullable;
@@ -32,12 +28,6 @@ import org.jspecify.annotations.Nullable;
  * ends within its own length, however many requests it takes.
  */
 public final class GitHubReview {
-
-    /** The most pages of an upstream's forks one open reads for the account's fork. */
-    static final int FORK_PAGES = 5;
-
-    /** Forks to a page, GitHub's most. */
-    static final int FORKS_PER_PAGE = 100;
 
     /**
      * What opening answered.
@@ -359,9 +349,7 @@ public final class GitHubReview {
     }
 
     /**
-     * The name of the account's fork of the upstream, under whatever name it bears now: found among
-     * the upstream's direct forks, so a repository that merely bears the upstream's name, or a fork
-     * of a sibling fork, is never read.
+     * The name of the account's fork of the upstream, under whatever name it bears now.
      *
      * @throws ReviewFailure When the account holds no fork of the upstream, or the upstream lists
      *     more forks than one call reads.
@@ -369,27 +357,18 @@ public final class GitHubReview {
      */
     private static String forkOf(
             GitHub client, String token, PullRequestFacts.Address repository, String from) {
-        final String upstream = repository.owner() + "/" + repository.repo();
-        for (int page = 1; page <= FORK_PAGES; page++) {
-            final Page<MinimalRepository> forks =
-                    client.forks(
-                            token, repository.owner(), repository.repo(), page, FORKS_PER_PAGE);
-            for (final MinimalRepository fork : forks.items()) {
-                // The list holds the upstream's direct forks only, so the upstream is their parent.
-                if (ForkCheck.isForkOf(fork.fullName(), fork.fork(), upstream, from, upstream)) {
-                    final String full = Objects.requireNonNull(fork.fullName());
-                    return full.substring(full.indexOf('/') + 1);
-                }
-            }
-            if (!forks.more()) {
-                throw new ReviewFailure(
-                        ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
-            }
+        final String name;
+        try {
+            name = GitHubForks.nameOf(client, token, repository.owner(), repository.repo(), from);
+        } catch (GitHubForks.TooMany ex) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, GitHubForks.TooMany.MESSAGE, null);
         }
-        throw new ReviewFailure(
-                ReviewFailure.Kind.UNREACHABLE,
-                "GitHub lists more forks of the upstream than one call reads",
-                null);
+        if (name == null) {
+            throw new ReviewFailure(
+                    ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
+        }
+        return name;
     }
 
     /**

@@ -398,7 +398,9 @@ class ForgejoPullRequestsTest {
 
         assertThat(service().fork(WEB, TOKEN, UPSTREAM))
                 .isEqualTo(new ForkedRepository(WEB + "fixture-reviewer/probe", true));
-        assertThat(forge.asked()).containsExactly("user", "repository", "fork null/null");
+        assertThat(forge.asked())
+                .as("the upstream's forks are read for a renamed one before the name is")
+                .containsExactly("user", "forks page 1", "repository", "fork null/null");
     }
 
     @Test
@@ -418,6 +420,46 @@ class ForgejoPullRequestsTest {
         assertThat(service().fork(WEB, TOKEN, UPSTREAM))
                 .isEqualTo(new ForkedRepository(WEB + "fixture-reviewer/probe", false));
         assertThat(forge.asked()).doesNotContain("fork null/null");
+    }
+
+    @Test
+    void aRenamedForkFoundAmongTheUpstreamsForksIsAnsweredWithoutForkingAgain() {
+        forge.user(user(3, "fixture-reviewer"))
+                .forks(
+                        List.of(
+                                FakeForgejo.forkOf("someone/probe", "core/probe"),
+                                FakeForgejo.forkOf("fixture-reviewer/renamed", "Core/probe")))
+                .forked(repository("fixture-reviewer/probe-1", "main"));
+
+        assertThat(service().fork(WEB, TOKEN, UPSTREAM))
+                .as("the renamed fork is the account's fork, not made now")
+                .isEqualTo(new ForkedRepository(WEB + "fixture-reviewer/renamed", false));
+        assertThat(forge.asked())
+                .as("neither forked again nor read under the upstream's name")
+                .noneMatch(asked -> asked.startsWith("fork ") || asked.startsWith("repository"));
+    }
+
+    @Test
+    void anUpstreamWithMoreForksThanOneCallReadsFailsAndForksNothing() {
+        final List<org.fuin.porelo.forge.forgejo.model.Repository> many = new ArrayList<>();
+        for (int each = 0; each <= ForgejoForks.PAGES * ForgejoForks.PER_PAGE; each++) {
+            many.add(FakeForgejo.forkOf("someone" + each + "/probe", "core/probe"));
+        }
+        forge.user(user(3, "fixture-reviewer"))
+                .forks(many)
+                .forked(repository("fixture-reviewer/probe", "main"));
+
+        assertThatThrownBy(() -> service().fork(WEB, TOKEN, UPSTREAM))
+                .as("a fork beyond the bound is never forked again blind")
+                .isInstanceOfSatisfying(
+                        PullRequestsFailure.class,
+                        failure ->
+                                assertThat(failure.kind())
+                                        .as("named a failure, not a missing repository")
+                                        .isEqualTo(PullRequestsFailure.Kind.FAILED));
+        assertThat(forge.asked())
+                .as("nothing is forked")
+                .noneMatch(asked -> asked.startsWith("fork "));
     }
 
     @Test

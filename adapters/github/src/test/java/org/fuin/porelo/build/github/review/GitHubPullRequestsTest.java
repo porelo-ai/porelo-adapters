@@ -471,6 +471,51 @@ class GitHubPullRequestsTest {
     }
 
     @Test
+    void aRenamedForkFoundAmongTheUpstreamsForksIsAnsweredWithoutForkingAgain() {
+        account();
+        rest.forksOf.put(
+                "fixture-org/fixture-repo",
+                List.of(
+                        FakeGitHub.forkRow("someone/fixture-repo"),
+                        FakeGitHub.forkRow("fixture-reviewer/renamed")));
+        rest.models.put("fixture-reviewer/renamed", fork("fixture-reviewer/renamed"));
+        rest.forked = fork("fixture-reviewer/fixture-repo-1");
+        rest.refs.put("fixture-reviewer/renamed/heads/main", SHA);
+
+        assertThat(service().fork(WEB, TOKEN, UPSTREAM))
+                .as("the renamed fork is the account's fork, not made now")
+                .isEqualTo(new ForkedRepository(WEB + "fixture-reviewer/renamed", false));
+        assertThat(rest.calls("fork")).as("no second fork").isEmpty();
+        assertThat(rest.calls("repository"))
+                .as("the repository of the upstream's name is not read for it")
+                .noneMatch(
+                        call ->
+                                call.repo().equals("fixture-repo")
+                                        && call.owner().equals("fixture-reviewer"));
+    }
+
+    @Test
+    void anUpstreamWithMoreForksThanOneCallReadsFailsAndForksNothing() {
+        account();
+        final List<org.fuin.porelo.forge.github.model.MinimalRepository> many = new ArrayList<>();
+        for (int each = 0; each <= GitHubForks.PAGES * GitHubForks.PER_PAGE; each++) {
+            many.add(FakeGitHub.forkRow("someone" + each + "/fixture-repo"));
+        }
+        rest.forksOf.put("fixture-org/fixture-repo", many);
+        rest.forked = fork("fixture-reviewer/fixture-repo");
+
+        assertThatThrownBy(() -> service().fork(WEB, TOKEN, UPSTREAM))
+                .as("a fork beyond the bound is never forked again blind")
+                .isInstanceOfSatisfying(
+                        PullRequestsFailure.class,
+                        failure ->
+                                assertThat(failure.kind())
+                                        .as("named a failure, not a missing repository")
+                                        .isEqualTo(PullRequestsFailure.Kind.FAILED));
+        assertThat(rest.calls("fork")).as("nothing is forked").isEmpty();
+    }
+
+    @Test
     void theCallWaitsUntilTheForksDefaultBranchReads() {
         account();
         rest.forked = fork("fixture-reviewer/fixture-repo");

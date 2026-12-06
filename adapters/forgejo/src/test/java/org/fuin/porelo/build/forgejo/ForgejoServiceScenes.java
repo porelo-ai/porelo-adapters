@@ -146,6 +146,12 @@ final class ForgejoServiceScenes {
                             .repository(
                                     "fixture-reviewer/probe",
                                     forkOf("fixture-reviewer/probe", "core/probe"));
+            case "fork-renamed-forgejo" ->
+                    forge.user(user(3, "fixture-reviewer"))
+                            .forks(
+                                    List.of(
+                                            FakeForgejo.forkOf(
+                                                    "fixture-reviewer/probe-renamed", PROBE)));
             case "close-pull-request-missing-forgejo" ->
                     forge.pull(11, new FakeForgejo.Failure(FailureKind.NOT_FOUND));
             case "close-pull-request-already-closed-forgejo" -> forge.pull(11, pull("closed"));

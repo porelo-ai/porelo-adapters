@@ -455,7 +455,12 @@ public final class FakeForgejo implements Forgejo {
             final int page,
             final int limit) {
         ask("forks", token, owner, repo, "page " + page);
-        return page(list(token, script.keyed.get("forks"), Repository.class), page, limit, false);
+        // An upstream nobody scripted forks of has none, as on a forge.
+        return page(
+                list(token, script.keyed.getOrDefault("forks", List.of()), Repository.class),
+                page,
+                limit,
+                false);
     }
 
     @Override

@@ -289,7 +289,7 @@ class GitHubPullOriginTest {
     void aForkOnTheLastRowOfTheLastPageReadIsFound() {
         opening();
         final List<MinimalRepository> many = new ArrayList<>();
-        for (int each = 1; each < GitHubReview.FORK_PAGES * GitHubReview.FORKS_PER_PAGE; each++) {
+        for (int each = 1; each < GitHubForks.PAGES * GitHubForks.PER_PAGE; each++) {
             many.add(forkRow("someone" + each + "/fixture-repo"));
         }
         many.add(forkRow("forker/fixture-repo"));
@@ -299,7 +299,7 @@ class GitHubPullOriginTest {
 
         assertThat(rest.calls("forks"))
                 .as("every page of the bound is read, the last one whole")
-                .hasSize(GitHubReview.FORK_PAGES);
+                .hasSize(GitHubForks.PAGES);
         assertThat(rest.calls("compare").get(0).owner())
                 .as("the fork on the bound's last row is read")
                 .isEqualTo("forker");
@@ -309,7 +309,7 @@ class GitHubPullOriginTest {
     void anUpstreamWithMoreForksThanOneCallReadsIsRefused() {
         opening();
         final List<MinimalRepository> many = new ArrayList<>();
-        for (int each = 0; each < GitHubReview.FORK_PAGES * GitHubReview.FORKS_PER_PAGE; each++) {
+        for (int each = 0; each < GitHubForks.PAGES * GitHubForks.PER_PAGE; each++) {
             many.add(forkRow("someone" + each + "/fixture-repo"));
         }
         many.add(forkRow("forker/fixture-repo"));
@@ -320,7 +320,7 @@ class GitHubPullOriginTest {
                 .isInstanceOf(ForgeReviewRefused.class);
         assertThat(rest.calls("forks"))
                 .as("the bound is the pages read")
-                .hasSize(GitHubReview.FORK_PAGES);
+                .hasSize(GitHubForks.PAGES);
     }
 
     @Test

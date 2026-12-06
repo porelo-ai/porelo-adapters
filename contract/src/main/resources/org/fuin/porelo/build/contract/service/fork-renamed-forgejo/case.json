@@ -1,0 +1,14 @@
+{
+  "method": "Fork",
+  "forge": "forgejo",
+  "parameters": {
+    "upstream": "{{web}}/core/probe"
+  },
+  "writes": [],
+  "expected": {
+    "answer": {
+      "repository": "{{web}}/fixture-reviewer/probe-renamed",
+      "forked": false
+    }
+  }
+}

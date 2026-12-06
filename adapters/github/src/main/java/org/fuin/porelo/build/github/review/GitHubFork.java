@@ -57,8 +57,8 @@ final class GitHubFork {
         }
         final String upstream = source.owner() + "/" + source.repo();
         final FullRepository there = existing(client, token, login, source, upstream);
-        // Found first: GitHub, asked again under another name, was recorded making a second fork
-        // into an organization. What it answers is held to the same rule as a fork found.
+        // Found first, under any name: GitHub, asked again under another name, was recorded making
+        // a second fork into an organization. What it answers is held to the same rule.
         final FullRepository fork = there != null ? there : made(client, token, source);
         final String full = fork.fullName();
         if (!isForkOf(fork, login, upstream) || full == null) {
@@ -120,19 +120,36 @@ final class GitHubFork {
         }
     }
 
-    /** The account's repository of the upstream's name when it is a fork of it, else none. */
+    /**
+     * The account's fork of the upstream under whatever name it bears now, found among the
+     * upstream's forks; else none, once no repository of the upstream's name stands in the way of a
+     * new fork.
+     */
     private static @Nullable FullRepository existing(
             GitHub client,
             String token,
             String login,
             PullRequestFacts.Address source,
             String upstream) {
+        final String name;
+        try {
+            name = GitHubForks.nameOf(client, token, source.owner(), source.repo(), login);
+        } catch (GitHubForks.TooMany ex) {
+            throw new PullRequestsFailure(
+                    PullRequestsFailure.Kind.FAILED, GitHubForks.TooMany.MESSAGE);
+        }
         final FullRepository found;
         try {
-            found = client.repository(token, login, source.repo());
+            found = client.repository(token, login, name == null ? source.repo() : name);
         } catch (GitHubException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND) {
-                return null;
+                if (name == null) {
+                    return null;
+                }
+                // Not the upstream missing: the fork GitHub listed went before it was read.
+                throw new PullRequestsFailure(
+                        PullRequestsFailure.Kind.FAILED,
+                        "the account's fork went while it was read");
             }
             throw ex;
         }

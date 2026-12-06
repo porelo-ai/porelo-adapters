@@ -152,8 +152,10 @@ else is refused before a request.
   posts no second one. Each write is sent once; a lost answer, to the comment or to the close, is
   `WriteOutcomeUnknown`.
 - **A repository forked** (function `fork`) into the account the token stands for, or the fork already there
-  answered with `forked` false. The fork already there is found by reading the account's repository of the
-  upstream's name and holding it to being a fork of the upstream, before GitHub is asked to fork. Forking into an
+  answered with `forked` false. The fork already there is found among the upstream's direct forks, at most five
+  pages of 100, as the one the account owns, under whatever name it bears now, before GitHub is asked to fork; an
+  upstream with more forks than that is a failure, never forked again blind. With none found, a repository of the
+  upstream's name in the account that is no fork of it is a failure too. Forking into an
   organization with an explicit name, GitHub was recorded making a second fork when asked again under another name,
   and refusing when asked under the name the first fork took; what it answers to this adapter's own call, into the
   token's account under the upstream's name, is not recorded. GitHub documents that a fork's contents may not be there
@@ -302,10 +304,12 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
   number of Forgejo's next page, a pull request already closed or merged is done without a write and without a
   comment, a `comment` is posted first unless the token's account already posted the same text, a lost comment or
   close is `WriteOutcomeUnknown`, a lost fork answer is `WriteOutcomeUnknown` too, and an existing fork of the
-  repository in the token's account is answered with `forked` false. The list asks Forgejo for newest created first
-  by name (`sort=newest`), which Forgejo 17 was also recorded giving with no sort. The call does not wait for a new
-  fork's contents; that Forgejo holds them when it answers the fork is not recorded. A repository Forgejo does not show is
-  answered `NoSuchRepository` by the list and the fork.
+  repository in the token's account, found among the upstream's forks (at most five pages of 50) under whatever name
+  it bears now, is answered with `forked` false; an upstream with more forks than that is a failure, and with none
+  found, a repository of the upstream's name in the account that is no fork of it is one too. The list asks Forgejo
+  for newest created first by name (`sort=newest`), which Forgejo 17 was also recorded giving with no sort. The call
+  does not wait for a new fork's contents; that Forgejo holds them when it answers the fork is not recorded. A
+  repository Forgejo does not show is answered `NoSuchRepository` by the list and the fork.
 
 What Forgejo's API cannot do:
 

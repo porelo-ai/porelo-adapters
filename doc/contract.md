@@ -147,6 +147,7 @@ The cases for listing, closing and forking pull requests, each for GitHub and Fo
 | `close-pull-request-comment-lost-answer-<forge>` | the comment's answer lost, answered `WriteOutcomeUnknown`, the close not sent |
 | `fork-<forge>` | a fork made into the token's account, answered with its address and `forked` true |
 | `fork-existing-<forge>` | the account's fork found there, answered with `forked` false and no write |
+| `fork-renamed-<forge>` | the account's fork found among the upstream's forks under another name, answered with its address, `forked` false and no write |
 | `fork-missing-<forge>` | a repository the forge does not show, answered `NoSuchRepository` |
 | `fork-lost-answer-<forge>` | a fork whose answer is lost, answered `WriteOutcomeUnknown` |
 | `fork-rate-limited-<forge>` | a rate limit with a delay of 30 seconds, answered `RateLimited` with `retryAfter` 30 |

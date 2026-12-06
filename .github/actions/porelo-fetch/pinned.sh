@@ -220,6 +220,10 @@ pinned_attempted() { # <seconds> <command>...: the command once, a program, buil
     # programs alone, and its forms differ in what they kill.
     set -m
     (
+        # A group of its own is never the terminal's foreground: with the caller's terminal as input, or one the command
+        # opens itself, a command that sets or reads it would be stopped by SIGTTOU or SIGTTIN for good.
+        [ ! -t 0 ] || exec </dev/null
+        trap '' TTOU TTIN
         set -e
         "$@"
     ) <&0 &

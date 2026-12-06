@@ -264,7 +264,7 @@ class GitHubReaderTest {
                 .satisfies(
                         call ->
                                 assertThat(call.arguments())
-                                        .containsExactly(COMMIT, GitHubReader.MOST_LISTED));
+                                        .containsExactly(COMMIT, GitHubBuilds.MOST_LISTED));
     }
 
     @Test

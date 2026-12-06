@@ -327,20 +327,20 @@ class ForgejoReaderTest {
     void theRunsAreReadUpToTheirMostAndTheLastReadDecides() {
         // A failed run at the end of the list must still decide the verdict.
         final List<ActionRun> runs = new ArrayList<>();
-        for (long id = 1; id <= ForgejoReader.MOST_RUNS_READ; id++) {
+        for (long id = 1; id <= ForgejoBuilds.MOST_RUNS_READ; id++) {
             runs.add(
                     run(
                             id,
                             "check.yml",
-                            id == ForgejoReader.MOST_RUNS_READ ? "failure" : "success"));
+                            id == ForgejoBuilds.MOST_RUNS_READ ? "failure" : "success"));
         }
         forge.runs(SHA, runs)
-                .jobs(ForgejoReader.MOST_RUNS_READ, List.of(job(1L, "test", "failure")));
-        for (long id = 1; id < ForgejoReader.MOST_RUNS_READ; id++) {
+                .jobs(ForgejoBuilds.MOST_RUNS_READ, List.of(job(1L, "test", "failure")));
+        for (long id = 1; id < ForgejoBuilds.MOST_RUNS_READ; id++) {
             forge.jobs(id, List.of(job(id + 1, "test", "success")));
         }
         assertThat(build(Build.Logs.NONE).verdict())
-                .as("the failed run is the last of %s", ForgejoReader.MOST_RUNS_READ)
+                .as("the failed run is the last of %s", ForgejoBuilds.MOST_RUNS_READ)
                 .isEqualTo(Build.FAILURE);
     }
 
@@ -348,7 +348,7 @@ class ForgejoReaderTest {
     void moreRunsThanAreReadHaveNoVerdict() {
         // A run left unread can be the one that failed.
         final List<ActionRun> runs = new ArrayList<>();
-        for (long id = 1; id <= ForgejoReader.MOST_RUNS_READ + 1; id++) {
+        for (long id = 1; id <= ForgejoBuilds.MOST_RUNS_READ + 1; id++) {
             runs.add(run(id, "check.yml", "success"));
         }
         forge.runs(SHA, runs);

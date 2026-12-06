@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 public interface PullRequestCalls {
 
     /**
-     * Lists one page of a repository's pull requests in one state, newest first.
+     * Lists one page of a repository's pull requests in one state, newest created first.
      *
      * @param api The instance's web address.
      * @param token The token lent for this call.

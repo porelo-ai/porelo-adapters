@@ -497,9 +497,15 @@ public final class FakeForgejo implements Forgejo {
             final String owner,
             final String repo,
             final String state,
+            final @Nullable String sort,
             final int page,
             final int limit) {
-        ask("pulls", token, owner, repo, state + " page " + page);
+        ask(
+                "pulls",
+                token,
+                owner,
+                repo,
+                state + (sort == null ? "" : " sort " + sort) + " page " + page);
         final List<PullRequest> all = list(token, script.pulls, PullRequest.class);
         if (script.pullsRepeatedTotal != null) {
             return new Page<>(page(all, 1, limit, false).items(), true, script.pullsRepeatedTotal);

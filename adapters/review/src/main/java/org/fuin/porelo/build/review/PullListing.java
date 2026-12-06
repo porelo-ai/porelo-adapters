@@ -11,7 +11,7 @@ import org.jspecify.annotations.Nullable;
  * the number of the forge's page the next call begins at, and the forge's pages that a state or
  * author filter empties are read on within the call's bounds.
  *
- * @param rows The rows, newest first as the forge lists them.
+ * @param rows The rows, newest created first, in the order the forge lists them.
  * @param cursor Where the next page begins, or {@code null} after the last.
  */
 public record PullListing(List<PullRow> rows, @Nullable String cursor) {

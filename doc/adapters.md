@@ -132,20 +132,25 @@ else is refused before a request.
   without a write, a thread the pull request does not hold is `NoSuchThread`, and a lost answer is
   `WriteOutcomeUnknown`.
 
-- **A repository's pull requests** (function `list`), one state at a time, newest first, optionally of one author
+- **A repository's pull requests** (function `list`), one state at a time, newest created first, optionally of one author
   (compared as GitHub compares logins), 30 to a page. The cursor is the number of GitHub's next page, and a page the
   state or author empties is read on, up to five of GitHub's pages in one call. Each row names the pull request's web
   address, number, title, head commit and state; GitHub lists merged and closed ones together, and the adapter tells
-  them apart by the merge time.
+  them apart by the merge time. The order is GitHub's default for the list, which a recording of two pull requests
+  opened in turn shows as newest created first; the adapter sends no sort of its own.
 - **A pull request closed without merging** (function `close`): one already closed or merged is done without a
   write, and without the comment. A `comment` is posted first as the token's account, under the text rules of a
   posted document, unless that account already posted the same text there, so a call made again after a lost answer
   posts no second one. Each write is sent once; a lost answer, to the comment or to the close, is
   `WriteOutcomeUnknown`.
 - **A repository forked** (function `fork`) into the account the token stands for, or the fork already there
-  answered with `forked` false. GitHub answers a fork before its contents are there, so the call waits, within its
-  length, until the fork's default branch reads. A fork whose answer is lost, or that cannot be read, is
-  `WriteOutcomeUnknown`.
+  answered with `forked` false. The fork already there is found by reading the account's repository of the
+  upstream's name and holding it to being a fork of the upstream, before GitHub is asked to fork. Forking into an
+  organization with an explicit name, GitHub was recorded making a second fork when asked again under another name,
+  and refusing when asked under the name the first fork took; what it answers to this adapter's own call, into the
+  token's account under the upstream's name, is not recorded. GitHub documents that a fork's contents may not be there
+  when it answers, so the call waits, within its length, until the fork's default branch reads; in three recorded
+  runs they read at once. A fork whose answer is lost, or that cannot be read, is `WriteOutcomeUnknown`.
 - **A repository GitHub does not show** is answered `NoSuchRepository` by the list and the fork, as one the token may not see is.
 
 What it never does and what it leaves out:
@@ -287,9 +292,10 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
   number of Forgejo's next page, a pull request already closed or merged is done without a write and without a
   comment, a `comment` is posted first unless the token's account already posted the same text, a lost comment or
   close is `WriteOutcomeUnknown`, a lost fork answer is `WriteOutcomeUnknown` too, and an existing fork of the
-  repository in
-  the token's account is answered with `forked` false. Forgejo's fork is there at once, so the call does not wait. A repository Forgejo does not show is answered
-  `NoSuchRepository` by the list and the fork.
+  repository in the token's account is answered with `forked` false. The list asks Forgejo for newest created first
+  by name (`sort=newest`), which Forgejo 17 was also recorded giving with no sort. The call does not wait for a new
+  fork's contents; that Forgejo holds them when it answers the fork is not recorded. A repository Forgejo does not show is
+  answered `NoSuchRepository` by the list and the fork.
 
 What Forgejo's API cannot do:
 

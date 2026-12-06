@@ -154,6 +154,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                                         at.owner(),
                                         at.repo(),
                                         "open",
+                                        null,
                                         page,
                                         PER_PAGE);
                         for (final PullRequest pull : pulls.items()) {
@@ -263,7 +264,7 @@ public final class ForgejoReviewReader implements ReviewReader {
         final Set<Long> numbers = new HashSet<>();
         for (int page = 1; ; page++) {
             final Page<PullRequest> pulls =
-                    client.pulls(token, at.owner(), at.repo(), "open", page, PER_PAGE);
+                    client.pulls(token, at.owner(), at.repo(), "open", null, page, PER_PAGE);
             if (page == 1) {
                 counted = pulls.total();
             }

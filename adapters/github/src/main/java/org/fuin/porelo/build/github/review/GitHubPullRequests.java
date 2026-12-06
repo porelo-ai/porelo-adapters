@@ -71,7 +71,7 @@ public final class GitHubPullRequests implements PullRequestCalls {
     }
 
     /**
-     * Lists one page of a repository's pull requests in one state, newest first.
+     * Lists one page of a repository's pull requests in one state, newest created first.
      *
      * @param instance The instance's web address.
      * @param token The token lent for this call.
@@ -117,7 +117,7 @@ public final class GitHubPullRequests implements PullRequestCalls {
 
     /**
      * The one place that reads a page of a repository's pull requests of a state, in the order
-     * GitHub lists them: newest first.
+     * GitHub lists them by default, recorded as newest created first.
      */
     private static Page<PullRequestSimple> pulls(
             GitHub client,
@@ -245,8 +245,8 @@ public final class GitHubPullRequests implements PullRequestCalls {
 
     /**
      * Forks the repository into the account the token stands for, or answers the fork already
-     * there. GitHub answers a fork before its contents are there: the call waits, within its
-     * length, until the fork's default branch reads.
+     * there. GitHub documents that a fork's contents may not be there when it answers, so the call
+     * waits, within its length, until the fork's default branch reads.
      *
      * @param instance The instance's web address.
      * @param token The token lent for this call.

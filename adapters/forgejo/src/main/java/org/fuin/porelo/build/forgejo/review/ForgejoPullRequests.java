@@ -35,6 +35,12 @@ import org.jspecify.annotations.Nullable;
  */
 public final class ForgejoPullRequests implements PullRequestCalls {
 
+    /**
+     * Forgejo's sort for newest created first; asked for by name so the order never rests on the
+     * instance's default, though Forgejo 17's default was measured to be the same.
+     */
+    static final String NEWEST = "newest";
+
     private final ForgejoCalls calls;
 
     /**
@@ -49,7 +55,7 @@ public final class ForgejoPullRequests implements PullRequestCalls {
     }
 
     /**
-     * Lists one page of a repository's pull requests in one state, newest first.
+     * Lists one page of a repository's pull requests in one state, newest created first.
      *
      * @param api The instance's web address.
      * @param token The token lent for this call.
@@ -90,6 +96,7 @@ public final class ForgejoPullRequests implements PullRequestCalls {
                                         at.owner(),
                                         at.repo(),
                                         state.forgeList(),
+                                        NEWEST,
                                         page,
                                         PullListing.PER_PAGE);
                         return new PullListing.Fetched(

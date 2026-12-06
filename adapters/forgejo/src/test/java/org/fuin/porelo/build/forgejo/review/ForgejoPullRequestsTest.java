@@ -102,7 +102,9 @@ class ForgejoPullRequestsTest {
                                 new PullRequestOpening(
                                         "Someone", "1", "branch", null, null, null)));
         assertThat(page.cursor()).isNull();
-        assertThat(forge.asked()).containsExactly("pulls open page 1");
+        assertThat(forge.asked())
+                .as("the list asks for newest created first by name, not by the instance's default")
+                .containsExactly("pulls open sort newest page 1");
     }
 
     @Test
@@ -119,7 +121,8 @@ class ForgejoPullRequestsTest {
         assertThat(service().list(WEB, TOKEN, UPSTREAM, PullState.CLOSED, null, null).rows())
                 .extracting(PullRow::number, PullRow::state)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(2L, PullState.CLOSED));
-        assertThat(forge.asked()).allMatch(asked -> asked.equals("pulls closed page 1"));
+        assertThat(forge.asked())
+                .allMatch(asked -> asked.equals("pulls closed sort newest page 1"));
     }
 
     @Test
@@ -166,7 +169,9 @@ class ForgejoPullRequestsTest {
         final PullListing page = service().list(WEB, TOKEN, UPSTREAM, PullState.MERGED, null, null);
 
         assertThat(page.rows()).extracting(PullRow::number).containsExactly(10L);
-        assertThat(forge.asked()).containsExactly("pulls closed page 1", "pulls closed page 2");
+        assertThat(forge.asked())
+                .containsExactly(
+                        "pulls closed sort newest page 1", "pulls closed sort newest page 2");
     }
 
     @ParameterizedTest
@@ -590,8 +595,8 @@ class ForgejoPullRequestsTest {
         assertThat(first.rows()).isEmpty();
         assertThat(first.cursor()).isEqualTo("6");
         assertThat(second.cursor()).isEqualTo("11");
-        assertThat(forge.asked()).hasSize(10).first().isEqualTo("pulls closed page 1");
-        assertThat(forge.asked()).last().isEqualTo("pulls closed page 10");
+        assertThat(forge.asked()).hasSize(10).first().isEqualTo("pulls closed sort newest page 1");
+        assertThat(forge.asked()).last().isEqualTo("pulls closed sort newest page 10");
     }
 
     @Test

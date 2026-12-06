@@ -15,8 +15,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Forks a repository into the account a token stands for, or finds the fork already there, and
- * waits, within the call's length, until the fork's default branch reads: GitHub answers a fork
- * before its contents are there.
+ * waits, within the call's length, until the fork's default branch reads: GitHub documents that a
+ * fork's contents may not be there when it answers.
  */
 final class GitHubFork {
 
@@ -57,8 +57,8 @@ final class GitHubFork {
         }
         final String upstream = source.owner() + "/" + source.repo();
         final FullRepository there = existing(client, token, login, source, upstream);
-        // GitHub answers the account's existing fork of the network, possibly renamed, and checks
-        // nothing of what it answers here: it is held to the same rule as one found.
+        // Found first: GitHub, asked again under another name, was recorded making a second fork
+        // into an organization. What it answers is held to the same rule as a fork found.
         final FullRepository fork = there != null ? there : made(client, token, source);
         final String full = fork.fullName();
         if (!isForkOf(fork, login, upstream) || full == null) {
@@ -163,7 +163,8 @@ final class GitHubFork {
                     return;
                 }
             } catch (GitHubException ex) {
-                // GitHub answers 409 while a new fork is copied, and may not answer for a moment.
+                // GitHub documents a 409 while a new fork is copied, and may not answer for a
+                // moment.
                 if (ex.kind() != FailureKind.NOT_FOUND
                         && ex.kind() != FailureKind.REFUSED
                         && ex.kind() != FailureKind.UNAVAILABLE) {

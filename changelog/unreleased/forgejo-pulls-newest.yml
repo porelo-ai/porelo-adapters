@@ -1,0 +1,2 @@
+title: Ask Forgejo for a repository's pull requests newest created first by name instead of resting on the instance's default order.
+type: changed

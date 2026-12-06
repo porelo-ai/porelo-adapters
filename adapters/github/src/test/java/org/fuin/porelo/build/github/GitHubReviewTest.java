@@ -691,11 +691,12 @@ class GitHubReviewTest {
         assertThat(github.calls("compare")).as("no branch read").isEmpty();
     }
 
-    @Test
-    void aBlankGivenTitleIsNoTitleAndTheCommitsSubjectIsUsed() {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  ", "\t\n"})
+    void aBlankGivenTitleIsNoTitleAndTheCommitsSubjectIsUsed(final String title) {
         opening();
 
-        reader().open(ACCESS, UPSTREAM, "porelo/t", "  ", null, null);
+        reader().open(ACCESS, UPSTREAM, "porelo/t", title, null, null);
 
         assertThat(github.calls("createPull").get(0).arguments().get(0))
                 .as("a title without words is taken as none")

@@ -185,7 +185,8 @@ public final class ForgejoReviewReader implements ReviewReader {
      * @param access The instance and the token.
      * @param upstream The repository the pull request goes into.
      * @param branch The branch to open from.
-     * @param title The title, or {@code null} for the subject of the branch's newest commit.
+     * @param title The title, or {@code null} or blank for the subject of the branch's newest
+     *     commit.
      * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
      *     own branch.
      * @param body The description, or {@code null} for none; it is held to the text rules of a
@@ -216,7 +217,9 @@ public final class ForgejoReviewReader implements ReviewReader {
                         return new org.fuin.porelo.build.api.PullRequest(at.pull(open), false);
                     }
                     final String named =
-                            title != null ? title : subject(client, token, at, from, branch);
+                            title != null && !title.isBlank()
+                                    ? title
+                                    : subject(client, token, at, from, branch);
                     final PullRequest created;
                     try {
                         created =

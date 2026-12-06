@@ -88,8 +88,8 @@ the review token Porelo lends for the call, at the instance the call names.
 - **Into the default branch**, under whatever name GitHub gives it: it answers the pull request already open from
   that branch of the same repository without opening a second one. A create GitHub refuses because one already
   exists reads the open one again and answers it, opened false.
-- **Its title** is the one Porelo gives, or else the first line of the message of the branch's newest commit, or the
-  branch's name when that has no words.
+- **Its title** is the one Porelo gives, unless that is empty or only whitespace, or else the first line of the message
+  of the branch's newest commit, or the branch's name when that has no words.
 - **An opening that may have landed**: when the call's time runs out after the request was sent, or GitHub answers
   it with anything but a refused credential, a missing repository or a rate limit, the answer is `Unreachable`; the
   next call finds the pull request open and answers it.
@@ -273,10 +273,10 @@ the review token Porelo lends for the call, at the instance the call names.
   another branch, without opening a second one; with `from` the create names `<owner>:<branch>`, and a `body` becomes
   the description under the text rules of a posted document, at most 65,536 characters (Unicode scalar values), as
   Review2 states. A list of open pull requests without its count is read for at most ten pages.
-- **Its title** is the one Porelo gives, or else the first line of the newest commit of the branch, read in the
-  account's fork of the upstream, under whatever name it bears now: found among the upstream's forks, at most five
-  pages of 50, as the fork whose owner is the account and whose parent is the upstream. With no such fork, or one
-  beyond those pages, the open is refused `Unreachable`.
+- **Its title** is the one Porelo gives, unless that is empty or only whitespace, or else the first line of the newest
+  commit of the branch, read in the account's fork of the upstream, under whatever name it bears now: found among the
+  upstream's forks, at most five pages of 50, as the fork whose owner is the account and whose parent is the upstream.
+  With no such fork, or one beyond those pages, the open is refused `Unreachable`.
 - **An opening that may have landed**: when the call's time runs out after the request was sent, or Forgejo
   answers it with anything but a refused credential, a missing repository or a rate limit, the answer is
   `Unreachable`; the next call finds the pull request open and answers it.

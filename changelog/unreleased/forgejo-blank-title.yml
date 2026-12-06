@@ -1,0 +1,2 @@
+title: The Forgejo adapter opens a pull request whose given title is empty or only whitespace under the newest commit's subject, as the GitHub adapter does.
+type: fixed

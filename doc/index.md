@@ -55,7 +55,7 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Review functions | Build functions | Git addresses |
 |---|---|---|---|
-| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/` |
+| `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/`, `https://github.com/`, `ssh://git@github.com/` |
 | `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/` |
 
 | Adapter | Directory functions | Administration functions |
@@ -65,6 +65,9 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
+
+The `github` adapter also names `github.com`, so Porelo gives an address there to it alone; the `forgejo` adapter
+covers any host.
 
 An adapter at `porelo/adapters/<name>/adapter` under the account's own data directory is found first, for one account only;
 the packages need none.

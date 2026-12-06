@@ -29,7 +29,11 @@ class GitHubContractTest extends AdapterContract {
     protected AdapterDescription declared() {
         return AdapterDescription.of(
                 "github",
-                List.of("https://<host>/", "ssh://git@<host>/"),
+                List.of(
+                        "https://<host>/",
+                        "ssh://git@<host>/",
+                        "https://github.com/",
+                        "ssh://git@github.com/"),
                 AdapterDescription.Service.of(
                         ForgeContracts.REVIEW,
                         List.of("token"),

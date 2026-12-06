@@ -63,7 +63,13 @@ public final class GitHubReader
     static final AdapterDescription DESCRIPTION =
             AdapterDescription.of(
                     "github",
-                    List.of("https://<host>/", "ssh://git@<host>/"),
+                    // github.com named beside the any-host forms, so an address there is GitHub's
+                    // alone and not tied with another adapter that covers any host.
+                    List.of(
+                            "https://<host>/",
+                            "ssh://git@<host>/",
+                            "https://github.com/",
+                            "ssh://git@github.com/"),
                     AdapterDescription.Service.of(
                             ForgeContracts.REVIEW,
                             List.of("token"),

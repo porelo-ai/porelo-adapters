@@ -55,6 +55,18 @@ class GitHubReaderTest {
     }
 
     @Test
+    void githubComIsNamedBesideAnyHostSoItsAddressesAreGitHubsAlone() {
+        // Porelo gives an address to the adapter that names its host over one that covers any
+        // host, and refuses a tie: the Forgejo adapter also covers https://<host>/.
+        assertThat(reader().describe().gitAddresses())
+                .containsExactly(
+                        "https://<host>/",
+                        "ssh://git@<host>/",
+                        "https://github.com/",
+                        "ssh://git@github.com/");
+    }
+
+    @Test
     void aBranchsHeadIsTheCommitItsRefNames() {
         github.refs.put("example-org/example-repo/heads/porelo/t", COMMIT);
 

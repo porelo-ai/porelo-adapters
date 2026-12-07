@@ -30,6 +30,20 @@ A forge's successful answer of more than 32 MiB is refused before any of it is p
 adapter hold an answer of any size. A job log is read by a call of its own, which the client reads to its end keeping
 its last 1 MiB, of which the adapter keeps 64 KiB.
 
+### What each adapter tells Porelo about its forge
+
+Each adapter declares five facts in its describe, so that Porelo shows and uses them without knowing the forge:
+where the forge keeps CI definitions, which web host an API host answers for, where a person revokes an authorized
+token, the path of its SSH key settings page, and further hosts with the label Porelo shows for them.
+
+| Fact | GitHub | Forgejo |
+|---|---|---|
+| CI paths | `.github/workflows/`, `.github/actions/` | `.forgejo/workflows/`, `.gitea/workflows/`, `.github/workflows/`, `.github/actions/` (Forgejo Actions also runs GitHub's) |
+| API aliases | `github.com` answered by `api.github.com` | none: the API is under the instance's own host |
+| Revocation hints | a phrase for client ids starting `Iv` (Authorized GitHub Apps), one for `Ov` (Authorized OAuth Apps), and one naming both for any other | one phrase for any client id: Applications, Authorized OAuth2 Applications |
+| Key settings page | `settings/keys` | `user/settings/keys` |
+| Known hosts | `githubusercontent.com` labeled `GitHub` | `codeberg.org` labeled `Codeberg` |
+
 ## GitHub Actions
 
 ### What it answers

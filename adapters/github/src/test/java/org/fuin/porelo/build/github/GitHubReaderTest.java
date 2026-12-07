@@ -10,7 +10,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.Target;
@@ -19,6 +21,8 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.model.Job;
 import org.fuin.porelo.forge.github.model.WorkflowRun;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.junit.jupiter.api.Test;
 
 /** The build side of GitHub's adapter, on a fake of the forge client. */
@@ -64,6 +68,51 @@ class GitHubReaderTest {
                         "ssh://git@<host>/",
                         "https://github.com/",
                         "ssh://git@github.com/");
+    }
+
+    @Test
+    void theDescribeDeclaresGitHubsForgeFactsAndTheWireAnswerCarriesThemChecked() {
+        final AdapterDescription answered =
+                AdapterDescription.parse(reader().describe().asMap(), "github").checked(List.of());
+
+        assertThat(answered.facts().ciPaths())
+                .containsExactly(".github/workflows/", ".github/actions/");
+        assertThat(answered.facts().apiAliases())
+                .containsExactly(new ForgeFacts.ApiAlias("github.com", "api.github.com"));
+        assertThat(answered.facts().revocationHints().byClientPrefix())
+                .containsOnlyKeys("Iv", "Ov");
+        assertThat(answered.facts().revocationHints().phrase("Iv1.abc"))
+                .contains(
+                        "on GitHub under Settings \u2192 Applications \u2192 Authorized GitHub Apps");
+        assertThat(answered.facts().revocationHints().phrase("Ov23x"))
+                .contains(
+                        "on GitHub under Settings \u2192 Applications \u2192 Authorized OAuth Apps");
+        assertThat(answered.facts().revocationHints().phrase("other"))
+                .contains(
+                        "on GitHub under Settings \u2192 Applications \u2192 Authorized GitHub Apps, or Authorized OAuth Apps");
+        assertThat(answered.facts().keySettingsPage()).isEqualTo("settings/keys");
+        assertThat(answered.facts().knownHosts())
+                .containsExactly(new ForgeFacts.KnownHost("githubusercontent.com", "GitHub"));
+        assertThat(answered.facts()).isEqualTo(reader().describe().facts());
+    }
+
+    @Test
+    void porelosShapeCheckRefusesAKnownHostInUpperCaseOrACiPathWithDotDot() {
+        final Map<String, Object> upper = new LinkedHashMap<>(reader().describe().asMap());
+        upper.put(
+                "knownHosts", List.of(Map.of("label", "GitHub", "host", "GitHubUserContent.com")));
+        final Map<String, Object> dotDot = new LinkedHashMap<>(reader().describe().asMap());
+        dotDot.put("ciPaths", List.of(".github/workflows/", ".github/../x/"));
+
+        assertThatThrownBy(() -> AdapterDescription.parse(upper, "github").checked(List.of()))
+                .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> AdapterDescription.parse(dotDot, "github").checked(List.of()))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(
+                        AdapterDescription.parse(reader().describe().asMap(), "github")
+                                .checked(List.of())
+                                .facts())
+                .isEqualTo(reader().describe().facts());
     }
 
     @Test

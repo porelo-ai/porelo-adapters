@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
@@ -33,6 +34,7 @@ import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -45,37 +47,54 @@ public final class ForgejoReader
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
             AdapterDescription.of(
-                    "forgejo",
-                    List.of("https://<host>/"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.REVIEW,
-                            List.of("token"),
-                            "read",
-                            "open",
-                            "thread-open",
-                            "account",
-                            "sign-in",
-                            "list",
-                            "close",
-                            "fork"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
-                    // Forgejo has no installations: "installation" is left out. It lists no
-                    // signing keys, which "keys" answers per call as NotSupported("keys:signing").
-                    AdapterDescription.Service.of(
-                            ForgeContracts.DIRECTORY,
-                            List.of("token"),
-                            "profile",
-                            "keys",
-                            "membership",
-                            "reach",
-                            "repositories",
-                            "revision"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.ADMIN,
-                            List.of("token"),
-                            "deploy-keys",
-                            "repository-create"));
+                            "forgejo",
+                            List.of("https://<host>/"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.REVIEW,
+                                    List.of("token"),
+                                    "read",
+                                    "open",
+                                    "thread-open",
+                                    "account",
+                                    "sign-in",
+                                    "list",
+                                    "close",
+                                    "fork"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.BUILD,
+                                    List.of("token"),
+                                    "read-status",
+                                    "read-log"),
+                            // Forgejo has no installations: "installation" is left out. It lists no
+                            // signing keys, which "keys" answers per call as
+                            // NotSupported("keys:signing").
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.DIRECTORY,
+                                    List.of("token"),
+                                    "profile",
+                                    "keys",
+                                    "membership",
+                                    "reach",
+                                    "repositories",
+                                    "revision"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.ADMIN,
+                                    List.of("token"),
+                                    "deploy-keys",
+                                    "repository-create"))
+                    .withFacts(
+                            new ForgeFacts(
+                                    List.of(
+                                            ".forgejo/workflows/",
+                                            ".gitea/workflows/",
+                                            ".github/workflows/",
+                                            ".github/actions/"),
+                                    List.of(),
+                                    new ForgeFacts.RevocationHints(
+                                            Map.of(),
+                                            "in the instance's settings under Applications \u2192 Authorized OAuth2 Applications"),
+                                    "user/settings/keys",
+                                    List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"))));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code

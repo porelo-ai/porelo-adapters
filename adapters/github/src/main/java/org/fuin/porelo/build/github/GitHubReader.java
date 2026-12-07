@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
@@ -46,6 +47,7 @@ import org.fuin.porelo.issues.api.NewIssue;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -59,57 +61,78 @@ public final class GitHubReader
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
             AdapterDescription.of(
-                    "github",
-                    // github.com named beside the any-host forms, so an address there is GitHub's
-                    // alone and not tied with another adapter that covers any host.
-                    List.of(
-                            "https://<host>/",
-                            "ssh://git@<host>/",
-                            "https://github.com/",
-                            "ssh://git@github.com/"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.REVIEW,
-                            List.of("token"),
-                            "read",
-                            "open",
-                            "comment",
-                            "thread-open",
-                            "thread-resolve",
-                            "account",
-                            "sign-in",
-                            "list",
-                            "close",
-                            "fork"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"),
-                    // GitHub's client lists no organization's repositories: "repositories" is left
-                    // out.
-                    AdapterDescription.Service.of(
-                            ForgeContracts.DIRECTORY,
-                            List.of("token"),
-                            "profile",
-                            "keys",
-                            "membership",
-                            "reach",
-                            "installation",
-                            "revision"),
-                    AdapterDescription.Service.of(
-                            ForgeContracts.ADMIN,
-                            List.of("token"),
-                            "deploy-keys",
-                            "repository-create"),
-                    AdapterDescription.Service.of(
-                            IssuesContract.ISSUES,
-                            List.of("token"),
-                            "read",
-                            "create",
-                            "edit",
-                            "comment",
-                            "board",
-                            "labels",
-                            "label-edit",
-                            "account",
-                            "sign-in"));
+                            "github",
+                            // github.com named beside the any-host forms, so an address there is
+                            // GitHub's alone and not tied with another adapter that covers any
+                            // host.
+                            List.of(
+                                    "https://<host>/",
+                                    "ssh://git@<host>/",
+                                    "https://github.com/",
+                                    "ssh://git@github.com/"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.REVIEW,
+                                    List.of("token"),
+                                    "read",
+                                    "open",
+                                    "comment",
+                                    "thread-open",
+                                    "thread-resolve",
+                                    "account",
+                                    "sign-in",
+                                    "list",
+                                    "close",
+                                    "fork"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.BUILD,
+                                    List.of("token"),
+                                    "read-status",
+                                    "read-log"),
+                            // GitHub's client lists no organization's repositories:
+                            // "repositories" is left out.
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.DIRECTORY,
+                                    List.of("token"),
+                                    "profile",
+                                    "keys",
+                                    "membership",
+                                    "reach",
+                                    "installation",
+                                    "revision"),
+                            AdapterDescription.Service.of(
+                                    ForgeContracts.ADMIN,
+                                    List.of("token"),
+                                    "deploy-keys",
+                                    "repository-create"),
+                            AdapterDescription.Service.of(
+                                    IssuesContract.ISSUES,
+                                    List.of("token"),
+                                    "read",
+                                    "create",
+                                    "edit",
+                                    "comment",
+                                    "board",
+                                    "labels",
+                                    "label-edit",
+                                    "account",
+                                    "sign-in"))
+                    .withFacts(
+                            new ForgeFacts(
+                                    List.of(".github/workflows/", ".github/actions/"),
+                                    List.of(
+                                            new ForgeFacts.ApiAlias(
+                                                    "github.com", "api.github.com")),
+                                    new ForgeFacts.RevocationHints(
+                                            Map.of(
+                                                    "Iv",
+                                                    "on GitHub under Settings \u2192 Applications \u2192 Authorized GitHub Apps",
+                                                    "Ov",
+                                                    "on GitHub under Settings \u2192 Applications \u2192 Authorized OAuth Apps"),
+                                            "on GitHub under Settings \u2192 Applications \u2192 Authorized GitHub Apps, or Authorized OAuth Apps"),
+                                    "settings/keys",
+                                    List.of(
+                                            new ForgeFacts.KnownHost(
+                                                    "githubusercontent.com", "GitHub"))));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code

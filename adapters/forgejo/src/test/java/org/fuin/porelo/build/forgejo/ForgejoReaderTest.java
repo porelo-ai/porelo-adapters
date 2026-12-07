@@ -21,6 +21,8 @@ import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.model.ActionRun;
 import org.fuin.porelo.forge.forgejo.model.ActionRunJob;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,6 +53,28 @@ class ForgejoReaderTest {
 
     private Build build(final Build.Logs logs) {
         return reader.build(TARGET, SHA, logs);
+    }
+
+    @Test
+    void theDescribeDeclaresForgejosForgeFactsAndTheWireAnswerCarriesThemChecked() {
+        final AdapterDescription answered =
+                AdapterDescription.parse(reader.describe().asMap(), "forgejo").checked(List.of());
+
+        assertThat(answered.facts().ciPaths())
+                .containsExactly(
+                        ".forgejo/workflows/",
+                        ".gitea/workflows/",
+                        ".github/workflows/",
+                        ".github/actions/");
+        assertThat(answered.facts().apiAliases()).isEmpty();
+        assertThat(answered.facts().revocationHints().byClientPrefix()).isEmpty();
+        assertThat(answered.facts().revocationHints().fallback())
+                .isEqualTo(
+                        "in the instance's settings under Applications \u2192 Authorized OAuth2 Applications");
+        assertThat(answered.facts().keySettingsPage()).isEqualTo("user/settings/keys");
+        assertThat(answered.facts().knownHosts())
+                .containsExactly(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"));
+        assertThat(answered.facts()).isEqualTo(reader.describe().facts());
     }
 
     @ParameterizedTest

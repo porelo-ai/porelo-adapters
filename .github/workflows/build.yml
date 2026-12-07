@@ -151,6 +151,11 @@ jobs:
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "issues": ("Issues", 1, {"read", "create", "edit", "comment", "board", "labels", "label-edit", "account", "sign-in"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
+                          "keySettingsPage": "settings/keys",
+                          "ciPaths": [".github/workflows/", ".github/actions/"],
+                          "apiAliases": [{"web": "github.com", "api": "api.github.com"}],
+                          "knownHosts": [{"label": "GitHub", "host": "githubusercontent.com"}],
+                          "revocationPrefixes": {"Iv", "Ov"},
                       },
                       "forgejo": {
                           "review": ("Review", 2, {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
@@ -158,13 +163,19 @@ jobs:
                           "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "repositories", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "git": {"https://<host>/"},
+                          "keySettingsPage": "user/settings/keys",
+                          "ciPaths": [".forgejo/workflows/", ".gitea/workflows/", ".github/workflows/", ".github/actions/"],
+                          "apiAliases": [],
+                          "knownHosts": [{"label": "Codeberg", "host": "codeberg.org"}],
+                          "revocationPrefixes": set(),
                       },
                   }
                   for forge, wanted in expected.items():
                       said = json.loads(pathlib.Path(sys.argv[1], f"describe-{forge}.json").read_text())
                       assert said["adapter"] == forge, (forge, said["adapter"])
                       services = {s["name"]: s for s in said["services"]}
-                      names = set(wanted) - {"git"}
+                      facts = {"git", "keySettingsPage", "ciPaths", "apiAliases", "knownHosts", "revocationPrefixes"}
+                      names = set(wanted) - facts
                       assert set(services) == names, (forge, set(services))
                       for name in sorted(names):
                           contract, version, functions = wanted[name]
@@ -173,6 +184,14 @@ jobs:
                           assert got == (contract, version, functions), (forge, name, got)
                           assert service["credentialKinds"] == ["token"], (forge, name, service["credentialKinds"])
                       assert set(said["git"]["addresses"]) == wanted["git"], (forge, said["git"])
+                      assert said["keySettingsPage"] == wanted["keySettingsPage"], (forge, said.get("keySettingsPage"))
+                      # What only the forge knows, which Porelo shows and uses without knowing the forge.
+                      assert said["ciPaths"] == wanted["ciPaths"], (forge, said.get("ciPaths"))
+                      assert said.get("apiAliases", []) == wanted["apiAliases"], (forge, said.get("apiAliases"))
+                      assert said["knownHosts"] == wanted["knownHosts"], (forge, said.get("knownHosts"))
+                      hints = said["revocationHints"]
+                      assert set(hints.get("byClientPrefix", {})) == wanted["revocationPrefixes"], (forge, hints)
+                      assert hints["default"], (forge, hints)
                   print("both adapters describe what they serve")
                   PY
 

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.BuildRefused;
 import org.fuin.porelo.build.api.ForgeAccess;
@@ -137,6 +138,26 @@ class ForgejoReviewProcessTest {
                                 assertThat(String.valueOf(e.getMessage())).doesNotContain(TOKEN);
                             });
         }
+    }
+
+    @Test
+    void theDescribeAnswersInTheClearedEnvironmentTheHostStartsItIn() throws Exception {
+        final Path output = scratch.resolve("describe.out");
+        final ProcessBuilder builder =
+                new ProcessBuilder(executable().toString(), "describe")
+                        .redirectErrorStream(true)
+                        .redirectOutput(output.toFile());
+        builder.environment().clear();
+        builder.environment().put("PATH", "/usr/bin:/bin");
+        final Process process = builder.start();
+        assertThat(process.waitFor(2, TimeUnit.MINUTES))
+                .as("the describe ends on its own")
+                .isTrue();
+        final String answer = Files.readString(output);
+        assertThat(process.exitValue())
+                .as("a host describes every adapter without HOME or any other variable: " + answer)
+                .isZero();
+        assertThat(answer).as("the describe names the forge").contains("forgejo");
     }
 
     private InstalledReviewReader reader() throws IOException {

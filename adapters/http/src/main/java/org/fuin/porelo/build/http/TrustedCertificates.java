@@ -11,31 +11,48 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
 import java.util.Map;
-import java.util.Objects;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
+import org.jspecify.annotations.Nullable;
 
 /** Adds the account's certificate authorities to the public TLS roots. */
 final class TrustedCertificates {
+
+    private static final String FILE = "porelo/ca-certificates.pem";
 
     private static final String REMEDY =
             "; put the authority's PEM certificate there, or remove the file";
 
     private TrustedCertificates() {}
 
-    static Path file(final Map<String, String> environment) {
+    static Path file(final Map<String, String> environment, final String accountHome) {
         final String configured = environment.get("XDG_CONFIG_HOME");
-        final Path base;
         if (configured != null && Path.of(configured).isAbsolute()) {
-            base = Path.of(configured);
-        } else {
-            base =
-                    Path.of(Objects.requireNonNull(environment.get("HOME"), "HOME is not set"))
-                            .resolve(".config");
+            return Path.of(configured).resolve(FILE);
         }
-        return base.resolve("porelo/ca-certificates.pem");
+        return home(environment.get("HOME"), accountHome).resolve(".config").resolve(FILE);
+    }
+
+    /**
+     * A host starts adapters in a cleared environment, so the account's own directory stands in.
+     */
+    private static Path home(final @Nullable String variable, final String accountHome) {
+        if (variable != null && Path.of(variable).isAbsolute()) {
+            return Path.of(variable);
+        }
+        if (Path.of(accountHome).isAbsolute()) {
+            return Path.of(accountHome);
+        }
+        throw new IllegalStateException(
+                "no absolute home directory to find "
+                        + FILE
+                        + " in: HOME is "
+                        + (variable == null ? "not set" : "'" + variable + "'")
+                        + " and the account's home directory is '"
+                        + accountHome
+                        + "'");
     }
 
     static SSLContext context(final Path file) {

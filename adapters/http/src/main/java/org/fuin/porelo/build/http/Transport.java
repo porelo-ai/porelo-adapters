@@ -30,7 +30,9 @@ public final class Transport {
      * @throws IllegalStateException When the certificates cannot be read or contain no certificate.
      */
     public static HttpClient trusting(final LimitFactors limits) {
-        return trusting(TrustedCertificates.file(System.getenv()), limits);
+        return trusting(
+                TrustedCertificates.file(System.getenv(), System.getProperty("user.home", "")),
+                limits);
     }
 
     /**

@@ -53,7 +53,9 @@ class TrustedCertificatesTest {
 
     @Test
     void anAbsoluteXdgConfigHomeSelectsTheAuthorityFile() {
-        assertThat(TrustedCertificates.file(Map.of("XDG_CONFIG_HOME", directory.toString())))
+        assertThat(
+                        TrustedCertificates.file(
+                                Map.of("XDG_CONFIG_HOME", directory.toString()), "/elsewhere"))
                 .as("an absolute XDG config path is used without consulting HOME")
                 .isEqualTo(directory.resolve("porelo/ca-certificates.pem"));
     }
@@ -63,19 +65,40 @@ class TrustedCertificatesTest {
     void aRelativeOrEmptyXdgConfigHomeFallsBackToHome(final String configured) {
         assertThat(
                         TrustedCertificates.file(
-                                Map.of(
-                                        "HOME",
-                                        directory.toString(),
-                                        "XDG_CONFIG_HOME",
-                                        configured)))
+                                Map.of("HOME", directory.toString(), "XDG_CONFIG_HOME", configured),
+                                "/elsewhere"))
                 .as("a relative XDG path must not load authorities from the working directory")
                 .isEqualTo(directory.resolve(".config/porelo/ca-certificates.pem"));
     }
 
     @Test
     void anAbsentXdgConfigHomeFallsBackToHome() {
-        assertThat(TrustedCertificates.file(Map.of("HOME", directory.toString())))
+        assertThat(TrustedCertificates.file(Map.of("HOME", directory.toString()), "/elsewhere"))
                 .as("the account's conventional config directory supplies the authorities")
                 .isEqualTo(directory.resolve(".config/porelo/ca-certificates.pem"));
+    }
+
+    @Test
+    void anAbsentHomeTakesTheAccountsHomeDirectory() {
+        assertThat(TrustedCertificates.file(Map.of(), directory.toString()))
+                .as("a host starts adapters in a cleared environment and they must still start")
+                .isEqualTo(directory.resolve(".config/porelo/ca-certificates.pem"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"relative", ".", ""})
+    void aRelativeOrEmptyHomeTakesTheAccountsHomeDirectory(final String home) {
+        assertThat(TrustedCertificates.file(Map.of("HOME", home), directory.toString()))
+                .as("a relative HOME must not load authorities from the working directory")
+                .isEqualTo(directory.resolve(".config/porelo/ca-certificates.pem"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"relative", "?", ""})
+    void noAbsoluteHomeAnywhereStopsTheAdapterSayingWhy(final String account) {
+        assertThatThrownBy(() -> TrustedCertificates.file(Map.of(), account))
+                .as("without an account directory the authorities cannot be found")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no absolute home directory");
     }
 }

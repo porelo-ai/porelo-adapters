@@ -1,8 +1,8 @@
 package org.fuin.porelo.build.github.issues;
 
 import java.time.Duration;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.jspecify.annotations.Nullable;
 
 /** Names a failed GitHub call by the issues service's error, judged by its kind. */

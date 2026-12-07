@@ -70,6 +70,8 @@
     <modules>
         <module>agent-wire</module>
         <module>contract</module>
+        <module>issues-api</module>
+        <module>issues-stub</module>
         <module>adapters</module>
         <module>providers</module>
     </modules>

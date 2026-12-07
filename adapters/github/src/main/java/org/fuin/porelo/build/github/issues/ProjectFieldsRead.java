@@ -4,9 +4,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.jspecify.annotations.Nullable;
 
 /**

@@ -14,7 +14,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterProtocol;
@@ -83,7 +82,7 @@ final class ServiceProcess {
             throws Exception {
         final AdapterDescription described =
                 AdapterDescription.parse(client.call(AdapterProtocol.DESCRIBE, Map.of()), forge)
-                        .checked(ForgeContracts.KNOWN);
+                        .checked(HeldContracts.ALL);
         assertThat(described.adapter()).as("the describe names the adapter").isEqualTo(forge);
         return described;
     }

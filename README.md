@@ -17,6 +17,8 @@ Install the adapter for the forge from Porelo's package repositories, `sudo apt 
 
 The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables, which speak `org.fuin.porelo.Build3`,
 `org.fuin.porelo.Review2`, `org.fuin.porelo.Directory1` and `org.fuin.porelo.Admin1` with Porelo, build against `porelo-build-api` and `porelo-wire` and receive the forge token in each call; the
-[contract suite](contract/README.md) tests them, the [agent wire](agent-wire/README.md) reads a model provider's reported usage for
+[contract suite](contract/README.md) tests them, the [issues API](issues-api/README.md) holds the issues contract an
+issue tracker adapter serves, the [issues stub](issues-stub/README.md) is an issues adapter that answers from a file for
+acceptance runs, the [agent wire](agent-wire/README.md) reads a model provider's reported usage for
 Porelo's agent adapters, and [providers](providers/README.md) packages the model providers' definitions. See the [contributing guide](CONTRIBUTING.md) and the
 [security policy](SECURITY.md).

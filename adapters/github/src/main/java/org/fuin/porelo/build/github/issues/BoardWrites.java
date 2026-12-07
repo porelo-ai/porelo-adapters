@@ -12,11 +12,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.fuin.porelo.build.api.BoardChange;
-import org.fuin.porelo.build.api.BoardOutcome;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
-import org.fuin.porelo.build.api.IssueChanges;
-import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -31,6 +26,11 @@ import org.fuin.porelo.forge.github.model.IssuesUpdateRequestAssigneesInner;
 import org.fuin.porelo.forge.github.model.IssuesUpdateRequestAssigneesInnerOneOf;
 import org.fuin.porelo.forge.github.model.IssuesUpdateRequestIssueFieldValuesInner;
 import org.fuin.porelo.forge.github.model.IssuesUpdateRequestTypeOneOf;
+import org.fuin.porelo.issues.api.BoardChange;
+import org.fuin.porelo.issues.api.BoardOutcome;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
+import org.fuin.porelo.issues.api.IssueChanges;
+import org.fuin.porelo.issues.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
 
 /**

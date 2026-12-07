@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.ServiceContract;
 import org.jspecify.annotations.Nullable;
@@ -75,6 +74,7 @@ record ServiceCase(
                     Map.entry("Comment", "comment"),
                     Map.entry("Comments", "comment"),
                     Map.entry("Board", "board"),
+                    Map.entry("BoardIssues", "board"),
                     Map.entry("BoardWrite", "board"),
                     Map.entry("Labels", "labels"),
                     Map.entry("AddLabel", "labels"),
@@ -163,7 +163,7 @@ record ServiceCase(
             }
             final @Nullable List<String> writes = writes(definition.get("writes"), name);
             final String iface =
-                    ServiceContract.named(ForgeContracts.KNOWN, service)
+                    ServiceContract.named(HeldContracts.ALL, service)
                             .orElseThrow(() -> new IOException("Unknown service " + service))
                             .varlinkInterface();
             cases.add(

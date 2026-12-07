@@ -5,11 +5,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.function.Function;
 import org.fuin.porelo.build.api.ForgeAccess;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.build.github.review.GitHubInstance;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubProjects;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 
 /**
  * One call of the issues service: the instance's web root, the token lent for this call alone and

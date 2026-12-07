@@ -9,6 +9,7 @@ import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.issues.api.IssuesContract;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -61,7 +62,7 @@ class GitHubContractTest extends AdapterContract {
                 AdapterDescription.Service.of(
                         ForgeContracts.ADMIN, List.of("token"), "deploy-keys", "repository-create"),
                 AdapterDescription.Service.of(
-                        ForgeContracts.ISSUES,
+                        IssuesContract.ISSUES,
                         List.of("token"),
                         "read",
                         "create",
@@ -90,7 +91,10 @@ class GitHubContractTest extends AdapterContract {
         final Path scratch = Files.createTempDirectory(Path.of("target"), "d-");
         try {
             AdapterDescribeContract.check(
-                    JavaExecutable.write(scratch, GitHubReader.class), declared(), scratch);
+                    JavaExecutable.write(scratch, GitHubReader.class),
+                    declared(),
+                    scratch,
+                    List.of(IssuesContract.ISSUES));
         } finally {
             try (Stream<Path> paths = Files.walk(scratch)) {
                 for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {

@@ -1,0 +1,2 @@
+title: The GitHub adapter reads up to 100 named issues with their board values in batched GraphQL calls by number.
+type: added

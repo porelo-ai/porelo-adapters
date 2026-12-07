@@ -163,5 +163,6 @@
   "delete-label-github",
   "delete-label-missing-github",
   "update-label-github",
-  "board-github"
+  "board-github",
+  "board-issues-github"
 ]

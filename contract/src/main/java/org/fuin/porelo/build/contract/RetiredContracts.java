@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.wire.adapter.ServiceContract;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.fuin.porelo.wire.varlink.VarlinkException;
@@ -20,7 +19,7 @@ final class RetiredContracts {
 
     /** The interface of the version before each contract Porelo speaks. */
     static final List<String> RETIRED =
-            ForgeContracts.KNOWN.stream()
+            HeldContracts.ALL.stream()
                     .map(
                             known ->
                                     new ServiceContract(

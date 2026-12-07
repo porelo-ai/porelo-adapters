@@ -13,8 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import org.fuin.porelo.build.api.BoardSide;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.CursorPage;
 import org.fuin.porelo.forge.github.GitHubClient;
@@ -22,6 +20,8 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.ProjectItemSummary;
 import org.fuin.porelo.forge.github.model.Issue;
+import org.fuin.porelo.issues.api.BoardSide;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.jspecify.annotations.Nullable;
 
 /**

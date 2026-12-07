@@ -179,7 +179,8 @@ class ServiceCaseTest {
                         "delete-label-github",
                         "delete-label-missing-github",
                         "update-label-github",
-                        "board-github");
+                        "board-github",
+                        "board-issues-github");
         assertThat(cases)
                 .as("a case holds no forge exchange: a faked client answers it")
                 .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));

@@ -9,9 +9,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.jspecify.annotations.Nullable;
 
 /**

@@ -3,14 +3,39 @@ package org.fuin.porelo.build.contract;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import org.fuin.porelo.wire.adapter.AdapterDirectory;
 
 /** Writes an owner-only executable that starts an adapter's main on the test class path. */
 public final class JavaExecutable {
 
     private JavaExecutable() {}
+
+    /**
+     * Installs an executable as the only adapter of a catalog of its own, {@code
+     * <directory>/adapters/<name>/adapter}, so an installed reader finds it by its name as Porelo
+     * does.
+     *
+     * @param directory An existing scratch directory belonging to this test.
+     * @param name The adapter's name.
+     * @param executable The executable to install, copied owner-only.
+     * @return The catalog.
+     * @throws IOException When the copy cannot be written.
+     */
+    public static AdapterDirectory catalog(
+            final Path directory, final String name, final Path executable) throws IOException {
+        final Path catalog = directory.resolve("adapters");
+        final Path home = catalog.resolve(name);
+        Files.createDirectories(home);
+        final Path installed = home.resolve(AdapterDirectory.EXECUTABLE);
+        Files.copy(executable, installed, StandardCopyOption.REPLACE_EXISTING);
+        Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwx------"));
+        return new AdapterDirectory(List.of(catalog));
+    }
 
     /**
      * Writes a launcher, quoting each shell argument independently.

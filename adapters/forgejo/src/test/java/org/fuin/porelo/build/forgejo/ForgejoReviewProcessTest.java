@@ -102,7 +102,10 @@ class ForgejoReviewProcessTest {
     @Test
     void aBuildThatReachesNoForgejoIsUnreachableAndNamesNoToken() throws IOException {
         try (InstalledBuildReader reader =
-                new InstalledBuildReader(executable(), "forgejo", scratch.resolve("b"))) {
+                new InstalledBuildReader(
+                        "forgejo",
+                        JavaExecutable.catalog(scratch.resolve("bc"), "forgejo", executable()),
+                        scratch.resolve("b"))) {
             assertThatThrownBy(
                             () ->
                                     reader.head(
@@ -137,7 +140,10 @@ class ForgejoReviewProcessTest {
     }
 
     private InstalledReviewReader reader() throws IOException {
-        return new InstalledReviewReader(executable(), "forgejo", scratch.resolve("s"));
+        return new InstalledReviewReader(
+                "forgejo",
+                JavaExecutable.catalog(scratch.resolve("sc"), "forgejo", executable()),
+                scratch.resolve("s"));
     }
 
     /**

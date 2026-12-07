@@ -1,6 +1,6 @@
 package org.fuin.porelo.build.github.issues;
 
-import org.fuin.porelo.build.api.TrackerIssue;
+import org.fuin.porelo.issues.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
 
 /**

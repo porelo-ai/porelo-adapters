@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.forge.github.Batch;
@@ -23,6 +22,7 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GraphQlCost;
 import org.fuin.porelo.forge.github.RateLimit;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
 

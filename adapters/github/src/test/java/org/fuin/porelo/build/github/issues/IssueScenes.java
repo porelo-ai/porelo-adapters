@@ -87,6 +87,20 @@ public final class IssueScenes {
                                         END,
                                         1)));
             }
+            case "board-issues-github" -> {
+                clients.projects.projects.put(ORG + "/1", fields());
+                clients.projects.byNumber.put(
+                        REPOSITORY + "#7",
+                        new GitHubGraphQl.IssueOnBoard(
+                                boardIssue("I_7", 7),
+                                "ITEM_I_7",
+                                List.of(
+                                        new GitHubGraphQl.ItemValue(
+                                                "F_status", "O_todo", "Todo", null, null, UPDATED)),
+                                END,
+                                1,
+                                false));
+            }
             default -> {
                 return false;
             }

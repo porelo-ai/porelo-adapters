@@ -159,8 +159,9 @@ public abstract class AdapterContract {
                     final @Nullable Object expected = expectedBuildAnswer(test.name());
                     try (InstalledBuildReader reader =
                             new InstalledBuildReader(
-                                    executable(scratch, test.name()),
                                     forge,
+                                    JavaExecutable.catalog(
+                                            scratch, forge, executable(scratch, test.name())),
                                     scratch.resolve("s"))) {
                         final Target target =
                                 new Target(

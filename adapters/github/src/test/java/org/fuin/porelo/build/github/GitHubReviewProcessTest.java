@@ -98,7 +98,10 @@ class GitHubReviewProcessTest {
     }
 
     private InstalledReviewReader reader() throws IOException {
-        return new InstalledReviewReader(executable(), "github", scratch.resolve("s"));
+        return new InstalledReviewReader(
+                "github",
+                JavaExecutable.catalog(scratch, "github", executable()),
+                scratch.resolve("s"));
     }
 
     /**

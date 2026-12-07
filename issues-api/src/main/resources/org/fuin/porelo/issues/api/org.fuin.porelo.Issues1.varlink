@@ -1,0 +1,221 @@
+# Version 1 of the issues service: what an issue tracker adapter answers Porelo and the planner about issues: one
+# issue read, one created, one edited, a comment posted, a scope's board read one page at a time and written, the
+# account a token stands for and how the tracker grants a token. Nothing of a tracker's own format crosses: a body and
+# a comment are Markdown, a state is the tracker's own workflow name, and a reference is the tracker's own text for one
+# issue, 1 to 64 characters of letters, digits and -_./#:, which Porelo never parses.
+# As in org.fuin.porelo.Review2: the token comes with each call over the owner-only socket, lent for that call alone;
+# an adapter keeps no secret of its own, never logs the token and never puts it in an error. api is the instance's
+# address as the credential names it, never ""; a call whose api the adapter cannot place answers Failed before any
+# request. scope is the tracker's container of issues or its board: a repository's or a project's https address for
+# GitHub (https://github.com/orgs/<org>/projects/<number>, /users/<login>/projects/<number>), a repository's for
+# Forgejo, a project key for Jira. Every write is sent once; a write sent with no answer saying whether it was made is
+# WriteOutcomeUnknown, and the caller reads before it sends again. An adapter names this service, its version and the
+# functions it serves in org.fuin.porelo.Adapter1's Describe; this interface has no Describe of its own, and an
+# adapter may serve it alone, with no build service beside it. Functions: read (Issue; mandatory), create (Create),
+# edit (Edit), comment (Comment, Comments), board (Board, BoardIssues, BoardWrite), labels (Labels, AddLabel),
+# label-edit (DeleteLabel, UpdateLabel), account (Account) and sign-in (SignIn), each but read optional. A call needing
+# a function the adapter does not serve answers NotSupported, before any request to the tracker.
+interface org.fuin.porelo.Issues1
+
+# How the tracker grants a token to a person's sign-in; optional function sign-in. Of the shape of
+# org.fuin.porelo.Review2's SignIn and under its rules, since a tracker that serves no review has no review service to
+# carry it.
+method SignIn(api: string, clientId: ?string)
+    -> (kind: (device, browser), authorizationUrl: string, tokenUrl: string, clientId: ?string, scopes: string)
+
+# The account the lent token stands for at the tracker. Optional function account. A token the tracker takes but
+# shows no account for is answered NoAccount.
+method Account(api: string, token: string) -> (id: string, login: string)
+
+# One issue, by its reference; mandatory function read.
+method Issue(api: string, token: string, reference: string) -> (issue: TrackerIssue)
+
+# An issue as the tracker holds it. url is its https address for a person, title its one line, body its Markdown text
+# of at most 1 MiB (UTF-8), "" when it has none. state is the tracker's own workflow name, and a tracker's distinct
+# closed states are distinct names (open, completed and not planned for GitHub; a status name for Jira); transitions are the states an Edit may move it to from here, in the tracker's order, so a
+# workflow that moves by named transitions is followed by state alone. type is the tracker's issue type, absent where
+# it keeps none. labels and assignees (logins) in the tracker's order. fields are the issue's other values by their
+# name at the tracker or on the scope's board (size, priority, estimate and the like), each as text; a field without a
+# value is left out. parent is the reference of the issue it is a sub-issue of, children those of its sub-issues in
+# the tracker's order, blockedBy those of the issues it waits for. version is an opaque token that changes with every
+# change to the issue, given back to Edit. updated is when it last changed, an RFC 3339 time in UTC ending in Z.
+# author is the login that opened it and authorStanding how that account stands to the scope, each absent where the
+# tracker does not say. archived is whether it is archived on the scope's board, absent where the tracker keeps no
+# board apart or the issue is not on it. closed is when it was last closed, an RFC 3339 time in UTC ending in Z,
+# absent while open. fieldsSet names, for each field in fields, the RFC 3339 time in UTC it was last set, a field left
+# out where the tracker does not say. scope is the container it lives in, written as a scope is written; number is the
+# tracker's own number for it where it has one (GitHub, Forgejo), absent otherwise (Jira).
+type TrackerIssue (
+    reference: string,
+    url: string,
+    title: string,
+    body: string,
+    state: string,
+    transitions: []string,
+    type: ?string,
+    labels: []string,
+    assignees: []string,
+    fields: [string]string,
+    parent: ?string,
+    children: []string,
+    blockedBy: []string,
+    version: string,
+    updated: string,
+    author: ?string,
+    authorStanding: ?(owner, member, collaborator, contributor, none),
+    archived: ?bool,
+    closed: ?string,
+    fieldsSet: [string]string,
+    scope: string,
+    number: ?int
+)
+
+# Creates an issue in the scope and places it on the scope's board with the values given, in one call; optional
+# function create. The adapter creates it, adds it to the scope's board where the tracker keeps one apart, and sets
+# every value given; it answers the issue as read back, with its reference and version. A step that fails after the
+# issue exists answers Refused naming the step and the reference made, so the caller finishes it with Edit or
+# BoardWrite rather than create a second issue.
+method Create(api: string, token: string, scope: string, issue: NewIssue) -> (issue: TrackerIssue)
+
+# An issue to create: title and body are required, the rest set where given. fields as in TrackerIssue. board is the
+# scope of the board to place it on where the tracker keeps boards apart from the scope it is created in (a GitHub
+# project), absent to place it on no board apart from that scope; Jira leaves it absent.
+type NewIssue (
+    title: string,
+    body: string,
+    type: ?string,
+    labels: []string,
+    assignees: []string,
+    fields: [string]string,
+    parent: ?string,
+    blockedBy: []string,
+    board: ?string
+)
+
+# Changes an issue at the version read; optional function edit. Every member given is replaced whole, a member left
+# out stays as it is. state must be one of the issue's transitions. In fields each name given is set, a name given
+# with "" is cleared, and a name left out stays. parent "" takes the issue from its parent. A member or field the
+# tracker cannot hold, or a state that is no transition, is refused with Refused naming it, and nothing is written.
+# An issue changed since version answers Conflict with its version now, and nothing is written. Answers the issue as
+# read back.
+method Edit(api: string, token: string, reference: string, changes: IssueChanges, version: string)
+    -> (issue: TrackerIssue)
+
+# The members of an issue an Edit sets.
+type IssueChanges (
+    title: ?string,
+    body: ?string,
+    state: ?string,
+    type: ?string,
+    labels: ?[]string,
+    assignees: ?[]string,
+    fields: ?[string]string,
+    parent: ?string,
+    children: ?[]string,
+    blockedBy: ?[]string
+)
+
+# Posts a Markdown comment of at most 1 MiB to an issue; optional function comment. Answers the comment's id at the
+# tracker and its https address where the tracker gives one.
+method Comment(api: string, token: string, reference: string, text: string) -> (id: string, url: ?string)
+
+# One page of an issue's comments, oldest first, at most 100 comments and at most 1 MiB, from cursor (absent for the
+# first; at most 256 characters, opaque, absent after the last page); optional function comment. created is an
+# RFC 3339 time in UTC ending in Z, author the login that wrote it, absent where the tracker does not say.
+method Comments(api: string, token: string, reference: string, cursor: ?string)
+    -> (comments: []TrackerComment, cursor: ?string)
+
+type TrackerComment (id: string, body: string, author: ?string, created: string)
+
+# One page of the issues on the scope's board (which board), or of the scope's open issues that are not on its board
+# (which unlisted: scope is then the repository, board the board's scope they are not on, required there and ignored
+# for which board), at most 100 issues and at most 1 MiB, from cursor (absent for the first); optional function board.
+# A first page of which board answers fields, the board's field definitions as the tracker keeps them (a select's
+# options in its order); fields is absent on any other page and where the tracker keeps no board apart. A page cursor walks the pages of one read: it is at most 256 characters, opaque to
+# the caller, and absent after the last page. A read's last page answers changes, the board's change token at that
+# read, at most 256 characters and opaque; given back as since on a first page (cursor absent), a board unchanged
+# since then is answered unchanged true with no issues, no cursor and the same changes, so an adapter answers it from
+# a conditional read where the tracker has one. since is ignored beside a cursor. A page longer than the bounds is the
+# adapter's fault and is refused by Porelo.
+method Board(api: string, token: string, scope: string, which: (board, unlisted), board: ?string, cursor: ?string,
+    since: ?string)
+    -> (issues: []TrackerIssue, cursor: ?string, unchanged: bool, changes: ?string, fields: ?[]BoardField)
+
+# One field of a board: its name, its kind and, for a select, its options.
+type BoardField (name: string, kind: (text, number, select, date, iteration), options: []string)
+
+# Issues of the scope's board by their references, each with its board values as Board answers them; optional
+# function board. scope is the board's scope, as in Board; references are 1 to 100 distinct issue references. issues
+# answers the leading references in the order asked, null where the tracker has no such issue; it may be shorter than
+# asked when the next issue would take the answer past 1 MiB, holds at least one, and the caller asks again for the
+# rest. 0 or more than 100 references, or a repeated one, is Refused(field: "references") before any request.
+method BoardIssues(api: string, token: string, scope: string, references: []string) -> (issues: []?TrackerIssue)
+
+# Writes up to 100 changes to the scope's board; optional function board. Each change is sent once, in order, and
+# answered by its own outcome in the same order; one change's failure does not stop the next.
+method BoardWrite(api: string, token: string, scope: string, changes: []BoardChange) -> (outcomes: []BoardOutcome)
+
+# One change to the board: place adds the issue to the board (or keeps it where it is) or removes it from the board,
+# never from the tracker; fields as in Edit, set where the board keeps them.
+type BoardChange (reference: string, place: (add, keep, remove), fields: [string]string)
+
+# A change's outcome: done, refused (field names what the tracker would not hold), noSuchIssue, or unknown when it was
+# sent and no answer says whether it was made.
+type BoardOutcome (reference: string, outcome: (done, refused, noSuchIssue, unknown), field: ?string)
+
+# The scope's labels, every page read; optional function labels.
+method Labels(api: string, token: string, scope: string) -> (labels: []IssueLabel)
+
+# Adds a label to the scope, or answers the one already there by that name (added false); optional function labels.
+# color is six hexadecimal digits without #, where the tracker keeps colors.
+method AddLabel(api: string, token: string, scope: string, label: IssueLabel) -> (added: bool)
+
+type IssueLabel (name: string, color: ?string, description: ?string)
+
+# Deletes the scope's label of that name, which every issue carrying it loses; deleted false when the scope has no
+# label of that name. Optional function label-edit. Sent once: no answer is WriteOutcomeUnknown.
+method DeleteLabel(api: string, token: string, scope: string, name: string) -> (deleted: bool)
+
+# Updates the scope's label of that name, and every issue carrying it keeps it: each field of changes that is not
+# null replaces the label's, a description of "" clears it; color is six hexadecimal digits without #. Answers the
+# label as the tracker holds it after the write, or null when the scope has no label of that name. A new name the
+# scope already has is Refused(field: "name", reference: null). Optional function label-edit.
+method UpdateLabel(api: string, token: string, scope: string, name: string, changes: LabelChanges)
+    -> (label: ?IssueLabel)
+
+type LabelChanges (name: ?string, color: ?string, description: ?string)
+
+# The tracker limits how often it is asked; retryAfter is in seconds, 0 when it did not say.
+error RateLimited(retryAfter: int)
+
+# The tracker refused the token: expired, revoked, wrong, or without the scope it needs.
+error CredentialRefused()
+
+# The tracker takes the token but shows no account for it.
+error NoAccount()
+
+# The tracker knows no issue of that reference, or the token may not see it.
+error NoSuchIssue()
+
+# The tracker knows no such scope, or the token may not see it.
+error NoSuchScope()
+
+# The tracker did not answer, or answered something that is not an answer.
+error Unreachable()
+
+# The issue changed since the version given; version is the one it has now. Nothing was written.
+error Conflict(version: string)
+
+# The tracker would not hold what was asked: field names the member, field or step (as create names its steps:
+# board, fields, parent, blockedBy). reference is the issue a Create made before the step failed, absent otherwise.
+error Refused(field: string, reference: ?string)
+
+# A write was sent and no answer says whether it was made. The caller reads before it sends it again.
+error WriteOutcomeUnknown()
+
+# The adapter does not serve the function the call needs; function names it as Describe spells it. Nothing was
+# asked of the tracker.
+error NotSupported(function: string)
+
+# The adapter itself failed; message says why, never the token.
+error Failed(message: string)

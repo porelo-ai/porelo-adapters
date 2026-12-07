@@ -18,6 +18,11 @@
     <dependencies>
         <dependency>
             <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-issues-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-adapter-http</artifactId>
             <version>${project.version}</version>
         </dependency>

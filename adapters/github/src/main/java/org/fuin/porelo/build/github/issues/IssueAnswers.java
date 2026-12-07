@@ -13,14 +13,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import org.fuin.porelo.build.api.BoardField;
-import org.fuin.porelo.build.api.IssuePage;
-import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.AuthorAssociation;
 import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueFieldValue;
 import org.fuin.porelo.forge.github.model.SimpleUser;
+import org.fuin.porelo.issues.api.BoardField;
+import org.fuin.porelo.issues.api.IssuePage;
+import org.fuin.porelo.issues.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
 
 /**

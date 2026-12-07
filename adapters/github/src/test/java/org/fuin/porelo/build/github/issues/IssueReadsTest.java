@@ -26,8 +26,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import org.fuin.porelo.build.api.ForgeIssuesRefused;
-import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -38,6 +36,8 @@ import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueFieldValue;
 import org.fuin.porelo.forge.github.model.IssueFieldValueSingleSelectOption;
 import org.fuin.porelo.forge.github.model.SimpleUser;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
+import org.fuin.porelo.issues.api.TrackerIssue;
 import org.junit.jupiter.api.Test;
 
 class IssueReadsTest {

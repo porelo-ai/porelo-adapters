@@ -245,6 +245,8 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   answered. With `unlisted`, it reads a repository's open issues that are not on the project,
   with each author and how the author stands to the repository. A read's last page answers its change token; given
   back, a board unchanged since then is answered `unchanged` from GitHub's conditional reads, whose 304 costs no rate.
+  `BoardIssues` reads up to 100 named issues with their board values in batched GraphQL calls by number, answering
+  null for an issue or number GitHub shows none of, and stops before the answer would pass 1 MiB.
 - **`create`** creates an issue, places it on the project `board` names and sets its fields there, links its parent
   and the issues it waits for. Every field and option is checked before the first write; a step that fails after the
   issue exists is answered `Refused` naming the step and the issue made.

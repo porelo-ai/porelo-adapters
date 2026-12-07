@@ -1,8 +1,10 @@
 package org.fuin.porelo.build.github;
 
 import java.time.Clock;
+import java.util.List;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.contract.FakedCase;
+import org.fuin.porelo.issues.api.IssuesService;
 import org.fuin.porelo.wire.LimitFactors;
 
 /**
@@ -27,9 +29,9 @@ public final class GitHubFakedAdapter {
                 GitHubScenes.scene(
                         FakedCase.name(),
                         lent == null || lent.isEmpty() ? null : FakedCase.token());
-        BuildMain.run(
+        final GitHubReader reader =
                 new GitHubReader(
-                        limits -> scene.clients(), Clock.systemUTC(), LimitFactors.DEFAULT),
-                arguments);
+                        limits -> scene.clients(), Clock.systemUTC(), LimitFactors.DEFAULT);
+        BuildMain.run(reader, arguments, List.of(new IssuesService(reader)));
     }
 }

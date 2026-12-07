@@ -4,29 +4,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
-import org.fuin.porelo.build.api.BoardChange;
-import org.fuin.porelo.build.api.BoardOutcome;
-import org.fuin.porelo.build.api.BoardSide;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
-import org.fuin.porelo.build.api.CommentPage;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
-import org.fuin.porelo.build.api.IssueChanges;
-import org.fuin.porelo.build.api.IssueComment;
-import org.fuin.porelo.build.api.IssueLabel;
-import org.fuin.porelo.build.api.IssuePage;
-import org.fuin.porelo.build.api.IssuesReader;
-import org.fuin.porelo.build.api.LabelChanges;
-import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
-import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.build.github.admin.GitHubAdmin;
 import org.fuin.porelo.build.github.directory.GitHubDirectory;
 import org.fuin.porelo.build.github.issues.BoardChanges;
@@ -42,6 +30,20 @@ import org.fuin.porelo.build.http.directory.DirectoryServing;
 import org.fuin.porelo.build.http.directory.ForgeDirectory;
 import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
+import org.fuin.porelo.issues.api.BoardChange;
+import org.fuin.porelo.issues.api.BoardOutcome;
+import org.fuin.porelo.issues.api.BoardSide;
+import org.fuin.porelo.issues.api.CommentPage;
+import org.fuin.porelo.issues.api.IssueChanges;
+import org.fuin.porelo.issues.api.IssueComment;
+import org.fuin.porelo.issues.api.IssueLabel;
+import org.fuin.porelo.issues.api.IssuePage;
+import org.fuin.porelo.issues.api.IssuesContract;
+import org.fuin.porelo.issues.api.IssuesReader;
+import org.fuin.porelo.issues.api.IssuesService;
+import org.fuin.porelo.issues.api.LabelChanges;
+import org.fuin.porelo.issues.api.NewIssue;
+import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
@@ -97,7 +99,7 @@ public final class GitHubReader
                             "deploy-keys",
                             "repository-create"),
                     AdapterDescription.Service.of(
-                            ForgeContracts.ISSUES,
+                            IssuesContract.ISSUES,
                             List.of("token"),
                             "read",
                             "create",
@@ -226,10 +228,10 @@ public final class GitHubReader
      * @param arguments As every reader takes them.
      */
     public static void main(final String[] arguments) {
-        BuildMain.run(
+        final GitHubReader reader =
                 new GitHubReader(
-                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
-                arguments);
+                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
+        BuildMain.run(reader, arguments, List.of(new IssuesService(reader)));
     }
 
     /** Returns a pull request's facts, as {@link GitHubReviewReader} reads them. */
@@ -359,6 +361,13 @@ public final class GitHubReader
             final @Nullable String cursor,
             final @Nullable String since) {
         return issues.board(access, scope, which, board, cursor, since);
+    }
+
+    /** Returns named issues with their values on a project's board. */
+    @Override
+    public List<@Nullable TrackerIssue> boardIssues(
+            final ForgeAccess access, final String scope, final List<String> references) {
+        return issues.boardIssues(access, scope, references);
     }
 
     /** Writes a board's changes, each answered by its own outcome. */

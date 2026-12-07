@@ -69,6 +69,7 @@ class GitHubContractTest extends AdapterContract {
                         "comment",
                         "board",
                         "labels",
+                        "label-edit",
                         "account",
                         "sign-in"));
     }

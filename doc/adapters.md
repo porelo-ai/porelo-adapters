@@ -18,7 +18,7 @@ What each adapter serves is what its describe names:
 
 | Adapter | Issues functions |
 |---|---|
-| GitHub | `read`, `create`, `edit`, `comment`, `board`, `labels`, `account`, `sign-in` |
+| GitHub | `read`, `create`, `edit`, `comment`, `board`, `labels`, `label-edit`, `account`, `sign-in` |
 | Forgejo | none: it serves no issues service |
 
 Every service of both adapters takes a credential of kind `token`. A function an adapter leaves out, such as
@@ -252,7 +252,9 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   member, field or option GitHub cannot hold `Refused`, both before anything is written. Its fields are the
   organization's issue fields; a project's fields are written by `board` writes.
 - **`comment`** posts a comment, and reads an issue's comments in pages; **`labels`** lists a repository's labels and
-  adds one it lacks.
+  adds one it lacks; **`label-edit`** deletes a label or updates its name, color and description, each found by its
+  name in any case as GitHub finds it. A label the repository lacks is answered as not deleted or as no label, a
+  repository GitHub does not find `NoSuchScope`, and a new name another label holds `Refused` naming `name`.
 - **`board` writes** take up to 100 changes, each sent once and answered by its own outcome: `add` places an issue
   on the project, `keep` sets fields of one on it, `remove` takes it off (one already off is done). A field the
   project lacks is set on the organization's issue field of that name, such as GitHub's Priority; a name neither

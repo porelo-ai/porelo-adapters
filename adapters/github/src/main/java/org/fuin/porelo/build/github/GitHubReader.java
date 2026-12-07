@@ -19,6 +19,7 @@ import org.fuin.porelo.build.api.IssueComment;
 import org.fuin.porelo.build.api.IssueLabel;
 import org.fuin.porelo.build.api.IssuePage;
 import org.fuin.porelo.build.api.IssuesReader;
+import org.fuin.porelo.build.api.LabelChanges;
 import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
@@ -104,6 +105,7 @@ public final class GitHubReader
                             "comment",
                             "board",
                             "labels",
+                            "label-edit",
                             "account",
                             "sign-in"));
 
@@ -376,5 +378,21 @@ public final class GitHubReader
     @Override
     public boolean addLabel(final ForgeAccess access, final String scope, final IssueLabel label) {
         return issues.addLabel(access, scope, label);
+    }
+
+    /** Deletes a repository's label. */
+    @Override
+    public boolean deleteLabel(final ForgeAccess access, final String scope, final String name) {
+        return issues.deleteLabel(access, scope, name);
+    }
+
+    /** Updates a repository's label. */
+    @Override
+    public @Nullable IssueLabel updateLabel(
+            final ForgeAccess access,
+            final String scope,
+            final String name,
+            final LabelChanges changes) {
+        return issues.updateLabel(access, scope, name, changes);
     }
 }

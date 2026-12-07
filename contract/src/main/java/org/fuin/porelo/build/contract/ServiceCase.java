@@ -78,6 +78,8 @@ record ServiceCase(
                     Map.entry("BoardWrite", "board"),
                     Map.entry("Labels", "labels"),
                     Map.entry("AddLabel", "labels"),
+                    Map.entry("DeleteLabel", "label-edit"),
+                    Map.entry("UpdateLabel", "label-edit"),
                     Map.entry("Account", "account"),
                     Map.entry("SignIn", "sign-in"));
 

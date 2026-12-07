@@ -19,6 +19,7 @@ import org.fuin.porelo.build.api.CommentPage;
 import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.build.api.IssueComment;
 import org.fuin.porelo.build.api.IssueLabel;
+import org.fuin.porelo.build.api.LabelChanges;
 import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.TrackerComment;
 import org.fuin.porelo.build.api.TrackerIssue;
@@ -34,14 +35,15 @@ import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
 import org.fuin.porelo.forge.github.model.IssuesCreateRequest;
 import org.fuin.porelo.forge.github.model.IssuesCreateRequestIssueFieldValuesInner;
 import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateLabelRequest;
 import org.fuin.porelo.forge.github.model.Label;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Creates issues, posts and reads comments, lists and adds labels. Every write is sent once: one
- * whose answer is lost is answered WriteOutcomeUnknown and never sent again, since GitHub may have
- * made it.
+ * Creates issues, posts and reads comments, lists, adds, updates and deletes labels. Every write is
+ * sent once: one whose answer is lost is answered WriteOutcomeUnknown and never sent again, since
+ * GitHub may have made it.
  */
 final class IssueWrites {
 
@@ -68,6 +70,9 @@ final class IssueWrites {
 
     /** A label's write, named when GitHub refuses it. */
     static final String LABEL = "label";
+
+    /** A label's new name, named when another label of the repository holds it. */
+    static final String NAME = "name";
 
     /** A label's color, named when it is not one GitHub takes. */
     static final String COLOR = "color";
@@ -376,6 +381,118 @@ final class IssueWrites {
                 }
             }
             throw failed(e, LABEL, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+        }
+    }
+
+    /**
+     * Deletes a repository's label of that name, once; GitHub matches the name in any case.
+     *
+     * @param call The call.
+     * @param repository The repository.
+     * @param name The label's name.
+     * @return Whether it was deleted; false when the repository holds no label of that name.
+     * @throws ForgeIssuesRefused NoSuchScope, WriteOutcomeUnknown when its answer is lost, or the
+     *     error a failure of GitHub's names.
+     */
+    boolean deleteLabel(
+            final IssueCall call, final References.Repository repository, final String name) {
+        try {
+            pace.write(
+                    call,
+                    () -> {
+                        call.rest()
+                                .deleteLabel(
+                                        call.token(), repository.owner(), repository.name(), name);
+                        return Boolean.TRUE;
+                    },
+                    false);
+            return true;
+        } catch (final GitHubException e) {
+            if (e.kind() == FailureKind.NOT_FOUND && !held(call, repository, name, e)) {
+                // The repository answered: it holds no label of that name.
+                return false;
+            }
+            throw failed(e, LABEL, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+        }
+    }
+
+    /**
+     * Updates a repository's label of that name, once, with each change given; GitHub matches the
+     * name in any case, and a description of "" clears it.
+     *
+     * @param call The call.
+     * @param repository The repository.
+     * @param name The label's name.
+     * @param changes The new name, color and description; each null is left as it is.
+     * @return The label as GitHub holds it after the write, or null when the repository holds no
+     *     label of that name.
+     * @throws ForgeIssuesRefused NoSuchScope, Refused naming the color before anything is sent, the
+     *     name when another label holds it or the label when GitHub refuses it for another reason,
+     *     WriteOutcomeUnknown when its answer is lost, or the error a failure of GitHub's names.
+     */
+    @Nullable IssueLabel updateLabel(
+            final IssueCall call,
+            final References.Repository repository,
+            final String name,
+            final LabelChanges changes) {
+        final String color = changes.color();
+        if (color != null && !HEX_COLOR.matcher(color).matches()) {
+            throw ForgeIssuesRefused.refused(COLOR, null);
+        }
+        final Label updated;
+        try {
+            updated =
+                    pace.write(
+                            call,
+                            () ->
+                                    call.rest()
+                                            .updateLabel(
+                                                    call.token(),
+                                                    repository.owner(),
+                                                    repository.name(),
+                                                    name,
+                                                    new IssuesUpdateLabelRequest(
+                                                            changes.name(),
+                                                            color,
+                                                            changes.description(),
+                                                            null)),
+                            false);
+        } catch (final GitHubException e) {
+            if (e.kind() == FailureKind.NOT_FOUND && !held(call, repository, name, e)) {
+                // The repository answered: it holds no label of that name.
+                return null;
+            }
+            final String newName = changes.name();
+            // GitHub refuses a new name another label holds as a validation failure, which the
+            // client keeps no code to tell apart from another refusal.
+            if (e.kind() == FailureKind.REFUSED
+                    && e.status() == 422
+                    && newName != null
+                    && !newName.equalsIgnoreCase(name)
+                    && held(call, repository, newName, e)) {
+                final ForgeIssuesRefused refused = ForgeIssuesRefused.refused(NAME, null);
+                refused.initCause(e);
+                throw refused;
+            }
+            throw failed(e, LABEL, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+        }
+        return new IssueLabel(updated.name(), updated.color(), updated.description());
+    }
+
+    /**
+     * Whether the repository holds a label of that name, read after GitHub failed a label's write;
+     * a failed read answers its own error, GitHub's failure kept beside it.
+     */
+    private boolean held(
+            final IssueCall call,
+            final References.Repository repository,
+            final String name,
+            final GitHubException failure) {
+        try {
+            return held(call, repository, name);
+        } catch (final ForgeIssuesRefused unread) {
+            unread.addSuppressed(failure);
+            throw unread;
         }
     }
 

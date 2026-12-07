@@ -156,7 +156,14 @@ class GitHubWiringTest {
                 .isInstanceOf(IssuesReader.class);
         for (final String function :
                 List.of(
-                        "read", "create", "edit", "comment", "board", "labels", "account",
+                        "read",
+                        "create",
+                        "edit",
+                        "comment",
+                        "board",
+                        "labels",
+                        "label-edit",
+                        "account",
                         "sign-in")) {
             assertThat(shipped.describe().serves("issues", function))
                     .as("the describe names the issues function %s", function)

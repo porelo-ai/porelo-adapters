@@ -54,7 +54,10 @@ public final class IssueScenes {
                                     FailureKind.RATE_LIMITED,
                                     "the fake fails with RATE_LIMITED",
                                     Duration.ofSeconds(30)));
-            case "labels-github" ->
+            case "labels-github",
+                    "delete-label-github",
+                    "delete-label-missing-github",
+                    "update-label-github" ->
                     clients.rest.labelsHeld.add(
                             Models.of(
                                     Label.class,

@@ -1,0 +1,2 @@
+title: "The GitHub adapter deletes a label and updates its name, color and description through the issues service's `label-edit` function."
+type: added

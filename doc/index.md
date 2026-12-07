@@ -64,7 +64,7 @@ The Forgejo adapter answers on one line, shown here wrapped:
 | `forgejo` | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
 The `github` adapter also serves the issues service (contract `Issues`, version 1) with `read`, `create`, `edit`,
-`comment`, `board`, `labels`, `account` and `sign-in`; the `forgejo` adapter serves none.
+`comment`, `board`, `labels`, `label-edit`, `account` and `sign-in`; the `forgejo` adapter serves none.
 
 `https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
 function an adapter leaves out is answered `NotSupported` before its forge is asked anything.

@@ -15,6 +15,7 @@ import org.fuin.porelo.build.api.CommentPage;
 import org.fuin.porelo.build.api.ForgeIssuesRefused;
 import org.fuin.porelo.build.api.IssueComment;
 import org.fuin.porelo.build.api.IssueLabel;
+import org.fuin.porelo.build.api.LabelChanges;
 import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.TrackerIssue;
 import org.fuin.porelo.build.github.FakeGitHub;
@@ -709,6 +710,303 @@ class IssueWritesTest {
                                 assertThat(kept.status())
                                         .as("the refusal's status")
                                         .isEqualTo(422));
+    }
+
+    @Test
+    void aHeldLabelIsDeletedByItsNameInAnyCase() {
+        rest.labelsHeld.add(label("bug"));
+
+        final boolean deleted = writes.deleteLabel(call, REPOSITORY, "Bug");
+
+        assertThat(deleted).as("the label was deleted").isTrue();
+        assertThat(rest.labelsHeld).as("the repository holds it no more").isEmpty();
+        assertThat(rest.calls("deleteLabel")).as("sent once").hasSize(1);
+    }
+
+    @Test
+    void aLabelTheRepositoryLacksIsNotDeleted() {
+        rest.labelsHeld.add(label("bug"));
+
+        final boolean deleted = writes.deleteLabel(call, REPOSITORY, "ready");
+
+        assertThat(deleted).as("no label of that name").isFalse();
+        assertThat(rest.labelsHeld).as("the other label stays").hasSize(1);
+        assertThat(rest.calls("labels"))
+                .as("the labels are read to tell a missing label from a missing repository")
+                .isNotEmpty();
+    }
+
+    @Test
+    void aDeleteInARepositoryGitHubDoesNotFindIsNoSuchScope() {
+        final GitHubException missing =
+                GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null);
+        rest.failing.put("deleteLabel", missing);
+        rest.failing.put("labels", missing);
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () -> writes.deleteLabel(call, REPOSITORY, "bug"));
+
+        assertThat(refused.reason())
+                .as("the repository is missing, not the label")
+                .isEqualTo(ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+    }
+
+    @Test
+    void aDeleteWhoseAnswerIsLostIsWriteOutcomeUnknownAndNotSentAgain() {
+        rest.labelsHeld.add(label("bug"));
+        rest.failing.put(
+                "deleteLabel",
+                GitHubException.of(FailureKind.WRITE_OUTCOME_UNKNOWN, "answer lost", null));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () -> writes.deleteLabel(call, REPOSITORY, "bug"));
+
+        assertThat(refused.reason())
+                .as("GitHub may have deleted it")
+                .isEqualTo(ForgeIssuesRefused.Reason.WRITE_OUTCOME_UNKNOWN);
+        assertThat(rest.calls("deleteLabel")).as("sent once").hasSize(1);
+    }
+
+    @Test
+    void anUpdateChangesOnlyTheFieldsGivenAndAnswersTheLabelAsGitHubHoldsIt() {
+        rest.labelsHeld.add(label("bug"));
+
+        final IssueLabel updated =
+                writes.updateLabel(call, REPOSITORY, "BUG", new LabelChanges(null, "0e8a16", null));
+
+        assertThat(updated)
+                .as("name and description kept, color replaced")
+                .isEqualTo(new IssueLabel("bug", "0e8a16", "plain"));
+        assertThat(rest.calls("updateLabel").get(0).arguments())
+                .as("the label's name, then new name, color and description sent")
+                .containsExactly("BUG", null, "0e8a16", null);
+    }
+
+    @Test
+    void anUpdateWithAnEmptyDescriptionClearsIt() {
+        rest.labelsHeld.add(label("bug"));
+
+        final IssueLabel updated =
+                writes.updateLabel(call, REPOSITORY, "bug", new LabelChanges("defect", null, ""));
+
+        assertThat(updated)
+                .as("renamed, its description cleared")
+                .isEqualTo(new IssueLabel("defect", "ededed", ""));
+        assertThat(rest.calls("updateLabel").get(0).arguments())
+                .as("an empty description is sent, not left out")
+                .containsExactly("bug", "defect", null, "");
+    }
+
+    @Test
+    void anUpdateOfALabelTheRepositoryLacksAnswersNone() {
+        rest.labelsHeld.add(label("bug"));
+
+        final IssueLabel updated =
+                writes.updateLabel(
+                        call, REPOSITORY, "ready", new LabelChanges(null, "0e8a16", null));
+
+        assertThat(updated).as("no label of that name").isNull();
+    }
+
+    @Test
+    void anUpdateInARepositoryGitHubDoesNotFindIsNoSuchScope() {
+        final GitHubException missing =
+                GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null);
+        rest.failing.put("updateLabel", missing);
+        rest.failing.put("labels", missing);
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges(null, "0e8a16", null)));
+
+        assertThat(refused.reason())
+                .as("the repository is missing, not the label")
+                .isEqualTo(ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+    }
+
+    @Test
+    void aNewNameAnotherLabelHoldsIsRefusedNamingTheName() {
+        rest.labelsHeld.add(label("bug"));
+        rest.labelsHeld.add(label("defect"));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges("Defect", null, null)));
+
+        assertThat(refused.reason())
+                .as("the scope holds that name already")
+                .isEqualTo(ForgeIssuesRefused.Reason.REFUSED);
+        assertThat(refused.field()).as("the new name is named").isEqualTo("name");
+        assertThat(refused.reference()).as("no reference").isNull();
+    }
+
+    @Test
+    void anUpdateGitHubRefusesForAnotherReasonIsRefusedNamingTheLabel() {
+        rest.labelsHeld.add(label("bug"));
+        final GitHubException invalid = GitHubException.refused(422, "Validation Failed");
+        rest.failing.put("updateLabel", invalid);
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges("ready", null, null)));
+
+        assertThat(refused.reason())
+                .as("the label is there and its new name free; GitHub refused the write")
+                .isEqualTo(ForgeIssuesRefused.Reason.REFUSED);
+        assertThat(refused.field()).as("the write refused").isEqualTo("label");
+        assertThat(refused.getCause()).as("GitHub's own failure is kept").isSameAs(invalid);
+    }
+
+    @Test
+    void anUpdatedColorGitHubDoesNotTakeIsRefusedBeforeAnythingIsSent() {
+        rest.labelsHeld.add(label("bug"));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges(null, "#0e8a16", null)));
+
+        assertThat(refused.field()).as("the color is named").isEqualTo("color");
+        assertThat(rest.calls("updateLabel")).as("nothing is sent").isEmpty();
+    }
+
+    @Test
+    void aRenameInAnotherCaseOfTheSameLabelIsMade() {
+        rest.labelsHeld.add(label("bug"));
+
+        final IssueLabel updated =
+                writes.updateLabel(call, REPOSITORY, "bug", new LabelChanges("Bug", null, null));
+
+        assertThat(updated).as("renamed").isEqualTo(new IssueLabel("Bug", "ededed", "plain"));
+    }
+
+    @Test
+    void aRenameInAnotherCaseGitHubRefusesIsRefusedNamingTheLabelNotTheName() {
+        rest.labelsHeld.add(label("bug"));
+        rest.failing.put("updateLabel", GitHubException.refused(422, "Validation Failed"));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges("Bug", null, null)));
+
+        assertThat(refused.field())
+                .as("the label itself holds that name; no other one does")
+                .isEqualTo("label");
+    }
+
+    @Test
+    void aLabelReadThatFailsAfterADeleteWasNotFoundKeepsGitHubsAnswerBesideIt() {
+        rest.failing.put(
+                "deleteLabel", GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null));
+        rest.failing.put(
+                "labels",
+                GitHubException.of(
+                        FailureKind.RATE_LIMITED, "rate limited", Duration.ofSeconds(30)));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () -> writes.deleteLabel(call, REPOSITORY, "bug"));
+
+        assertThat(refused.reason())
+                .as("the read that tells a missing label from a missing repository failed")
+                .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
+        assertThat(refused.getSuppressed())
+                .as("GitHub's answer to the delete is kept")
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        GitHubException.class,
+                        kept ->
+                                assertThat(kept.kind())
+                                        .as("its kind")
+                                        .isEqualTo(FailureKind.NOT_FOUND));
+    }
+
+    @Test
+    void aLabelReadThatFailsAfterAnUpdateWasRefusedKeepsGitHubsAnswerBesideIt() {
+        rest.labelsHeld.add(label("bug"));
+        rest.failing.put("updateLabel", GitHubException.refused(422, "Validation Failed"));
+        rest.failing.put(
+                "labels",
+                GitHubException.of(
+                        FailureKind.RATE_LIMITED, "rate limited", Duration.ofSeconds(30)));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges("defect", null, null)));
+
+        assertThat(refused.reason())
+                .as("the read that tells a taken name from another refusal failed")
+                .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
+        assertThat(refused.getSuppressed())
+                .as("GitHub's refusal of the update is kept")
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        GitHubException.class,
+                        kept -> assertThat(kept.status()).as("its status").isEqualTo(422));
+    }
+
+    @Test
+    void anUpdateWhoseAnswerIsLostIsWriteOutcomeUnknownAndNotSentAgain() {
+        rest.labelsHeld.add(label("bug"));
+        rest.failing.put(
+                "updateLabel",
+                GitHubException.of(FailureKind.WRITE_OUTCOME_UNKNOWN, "answer lost", null));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () ->
+                                writes.updateLabel(
+                                        call,
+                                        REPOSITORY,
+                                        "bug",
+                                        new LabelChanges(null, "0e8a16", null)));
+
+        assertThat(refused.reason())
+                .as("GitHub may have updated it")
+                .isEqualTo(ForgeIssuesRefused.Reason.WRITE_OUTCOME_UNKNOWN);
+        assertThat(rest.calls("updateLabel")).as("sent once").hasSize(1);
+        assertThat(rest.calls("labels")).as("nothing read after").isEmpty();
     }
 
     private ForgeIssuesRefused refusal(final NewIssue issue) {

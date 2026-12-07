@@ -11,6 +11,7 @@ import org.fuin.porelo.build.api.IssueComment;
 import org.fuin.porelo.build.api.IssueLabel;
 import org.fuin.porelo.build.api.IssuePage;
 import org.fuin.porelo.build.api.IssuesReader;
+import org.fuin.porelo.build.api.LabelChanges;
 import org.fuin.porelo.build.api.NewIssue;
 import org.fuin.porelo.build.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
@@ -103,5 +104,19 @@ public final class GitHubIssues implements IssuesReader {
     @Override
     public boolean addLabel(final ForgeAccess access, final String scope, final IssueLabel label) {
         return writes.addLabel(calls.start(access), References.repository(scope), label);
+    }
+
+    @Override
+    public boolean deleteLabel(final ForgeAccess access, final String scope, final String name) {
+        return writes.deleteLabel(calls.start(access), References.repository(scope), name);
+    }
+
+    @Override
+    public @Nullable IssueLabel updateLabel(
+            final ForgeAccess access,
+            final String scope,
+            final String name,
+            final LabelChanges changes) {
+        return writes.updateLabel(calls.start(access), References.repository(scope), name, changes);
     }
 }

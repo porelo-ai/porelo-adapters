@@ -255,7 +255,9 @@ public final class FakeGitHub implements GitHub {
                     "reprioritizeSubIssue",
                     "addBlockedBy",
                     "removeBlockedBy",
-                    "createLabel");
+                    "createLabel",
+                    "deleteLabel",
+                    "updateLabel");
 
     private void asked(
             final String method,
@@ -958,21 +960,72 @@ public final class FakeGitHub implements GitHub {
         return made;
     }
 
-    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    /** Deletes the label of that name, in any case; Not Found when the repository holds none. */
     @Override
-    public void deleteLabel(final String a0, final String a1, final String a2, final String a3) {
-        throw new UnsupportedOperationException("deleteLabel is not scripted in this fake");
+    public void deleteLabel(
+            final String token, final String owner, final String repo, final String name) {
+        asked("deleteLabel", token, owner, repo, name);
+        if (!labelsHeld.removeIf(held -> held.name().equalsIgnoreCase(name))) {
+            throw missing();
+        }
     }
 
-    /** Not scripted in this fake yet: the part that needs it scripts it. */
+    /**
+     * Updates the label of that name, in any case, with each field given; Not Found when the
+     * repository holds none, a validation failure for a new name another label holds.
+     */
     @Override
     public Label updateLabel(
-            final String a0,
-            final String a1,
-            final String a2,
-            final String a3,
-            final IssuesUpdateLabelRequest a4) {
-        throw new UnsupportedOperationException("updateLabel is not scripted in this fake");
+            final String token,
+            final String owner,
+            final String repo,
+            final String name,
+            final IssuesUpdateLabelRequest changes) {
+        asked(
+                "updateLabel",
+                token,
+                owner,
+                repo,
+                name,
+                changes.newName(),
+                changes.color(),
+                changes.description());
+        int index = -1;
+        for (int i = 0; i < labelsHeld.size(); i++) {
+            if (labelsHeld.get(i).name().equalsIgnoreCase(name)) {
+                index = i;
+            }
+        }
+        if (index < 0) {
+            throw missing();
+        }
+        final String newName = changes.newName();
+        final int self = index;
+        if (newName != null
+                && java.util.stream.IntStream.range(0, labelsHeld.size())
+                        .anyMatch(
+                                i ->
+                                        i != self
+                                                && labelsHeld
+                                                        .get(i)
+                                                        .name()
+                                                        .equalsIgnoreCase(newName))) {
+            throw GitHubException.refused(422, "Validation Failed");
+        }
+        final Label held = labelsHeld.get(index);
+        final String color = changes.color();
+        final String description = changes.description();
+        final Label updated =
+                Models.of(
+                        Label.class,
+                        "name",
+                        newName == null ? held.name() : newName,
+                        "color",
+                        color == null ? held.color() : color,
+                        "description",
+                        description == null ? held.description() : description);
+        labelsHeld.set(index, updated);
+        return updated;
     }
 
     /** The organization's issue fields; an owner without them is scripted by failing. */

@@ -1,7 +1,7 @@
 # Builds the reader on every change to it: compiled, its unit tests run, its native executable built and packed as a
 # .deb and an .rpm, which put it where Porelo finds it, beside the providers' definitions package. A push to main
-# publishes the packages to the snapshots channel, a tag v<version> to the releases channel; a release depends only on
-# releases. Against porelo-build-api as a snapshot
+# publishes the packages to the snapshots channel and the published Maven artifacts (the contract suite, the agent
+# wire) to Central as snapshots, a tag v<version> both as releases; a release depends only on releases. Against porelo-build-api as a snapshot
 # while it is developed (-U takes the newest), as the shared rules allow.
 name: Build
 
@@ -254,13 +254,23 @@ jobs:
                   ./mvnw -B -s settings.xml help:effective-pom -Doutput=target/effective-pom.xml
                   ./mvnw -B -s settings.xml -N exec:exec@check-releases
 
-            - name: Publish the contract suite to Central
-              if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+            # A tag publishes releases, a push to main snapshots, as porelo-forge-clients does, so a caller of the agent wire
+            # builds against what main holds.
+            - name: Publish the Maven artifacts to Central
+              if: >-
+                  (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+                  || (env.PUBLISH == 'true' && github.ref == 'refs/heads/main')
               env:
                   OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
                   OSS_SONATYPE_TOKEN: ${{ secrets.OSS_SONATYPE_TOKEN }}
+                  MAVEN_GPG_KEY: ${{ secrets.OSS_SONATYPE_GPG_PRIVATE_KEY }}
+                  MAVEN_GPG_PASSPHRASE: ${{ secrets.OSS_SONATYPE_GPG_PASSPHRASE }}
                   PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
-              run: ./mvnw -B -s settings.xml -Pcentral-sonatype-release deploy
+              # Signed with the key from the environment by Bouncy Castle, so no key is imported into the runner's keyring.
+              run: |
+                  set -eu
+                  [ -n "${MAVEN_GPG_KEY:+set}" ] || { echo "::error::secret OSS_SONATYPE_GPG_PRIVATE_KEY is not set"; exit 1; }
+                  ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc deploy
 
             # Curl alone, so no downloaded tool runs beside the token here; the token reaches it as config on standard input,
             # so neither a file nor a command line holds it. A .deb without its properties is stored and never indexed.

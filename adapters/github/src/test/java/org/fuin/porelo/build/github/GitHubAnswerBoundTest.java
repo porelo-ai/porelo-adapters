@@ -49,8 +49,12 @@ class GitHubAnswerBoundTest {
                         for (int each = 0;
                                 each <= Transport.MOST_ANSWER_BYTES / blanks.length;
                                 each++) {
-                            body.write(blanks);
+                            // Counted before the write: the client sees a byte past the bound only
+                            // once this
+                            // write has begun, and whether it completes depends on the socket's
+                            // buffers.
                             sent.addAndGet(blanks.length);
+                            body.write(blanks);
                         }
                         body.write("{}".getBytes(StandardCharsets.US_ASCII));
                     } catch (java.io.IOException closedByTheClient) {
@@ -92,7 +96,8 @@ class GitHubAnswerBoundTest {
                 .as("a GraphQL answer over 32 MiB is refused, not parsed")
                 .hasMessageContaining(EXCEEDS);
         assertThat(sent.get())
-                .as("the server wrote more than the bound, so the bound is what stopped the read")
+                .as(
+                        "the server began writing past the bound, so the bound is what stopped the read")
                 .isGreaterThan(Transport.MOST_ANSWER_BYTES);
     }
 }

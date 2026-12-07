@@ -259,6 +259,11 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   on the project, `keep` sets fields of one on it, `remove` takes it off (one already off is done). A field the
   project lacks is set on the organization's issue field of that name, such as GitHub's Priority; a name neither
   holds is refused.
+- **How an edit reaches GitHub:** the members that change (title, body, type, labels, assignees and the issue's own
+  fields) go in one REST update of the issue. That update replaces every issue field value the issue holds, so the
+  values not changed are sent back as they stand, and a value of a kind the update cannot carry, such as a
+  multi-select's, is refused naming its field before anything is written. A project's field values go in GraphQL
+  mutations of at most 10 values; a parent, a sub-issue and an issue waited for are each linked by one REST call.
 
 Every write is sent once; a write whose answer is lost is `WriteOutcomeUnknown`, and the caller reads before it sends
 again. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`

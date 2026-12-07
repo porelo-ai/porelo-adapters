@@ -1,0 +1,2 @@
+title: "The GitHub adapter reads on past a page of a board or of a repository's open issues that holds no issue to answer, instead of answering it empty while naming a next page."
+type: fixed

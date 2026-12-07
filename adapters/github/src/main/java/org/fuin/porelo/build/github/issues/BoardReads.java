@@ -1,10 +1,12 @@
 package org.fuin.porelo.build.github.issues;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.fuin.porelo.build.api.BoardField;
 import org.fuin.porelo.build.api.BoardSide;
 import org.fuin.porelo.build.api.ForgeIssuesRefused;
@@ -84,13 +86,17 @@ final class BoardReads {
         final ProjectFieldsRead read = ProjectFieldsRead.read(call, project, pace);
         final IssueAnswers.Board fields = IssueAnswers.Board.of(read);
         final List<BoardField> definitions = cursor == null ? IssueAnswers.fields(read) : null;
-        final String after = at.after();
+        @Nullable String after = at.after();
+        // The cursors read on from within this call, so a run of empty pages turning in a circle
+        // ends at once, not at the call's deadline.
+        final Set<String> skipped = new HashSet<>();
         int size = at.size();
         // Only a page GitHub found too costly is asked smaller on later pages; one cut for an
         // issue too large to share a page goes back to this size after it.
         int carried = size;
         while (true) {
             final int first = size;
+            final @Nullable String from = after;
             final GitHubGraphQl.ProjectItems answer;
             try {
                 answer =
@@ -102,7 +108,7 @@ final class BoardReads {
                                                         call.token(),
                                                         project.owner(),
                                                         project.number(),
-                                                        after,
+                                                        from,
                                                         first,
                                                         IssueLists.ITEM_LIMITS));
             } catch (final GitHubException e) {
@@ -119,7 +125,16 @@ final class BoardReads {
                 throw IssueCall.unreachable();
             }
             final List<TrackerIssue> issues = items(call, answer.items(), fields);
-            final String next = next(answer.pageInfo(), after, answer.items().size());
+            final String next = next(answer.pageInfo(), from, answer.items().size());
+            if (issues.isEmpty() && next != null) {
+                // Drafts and pull requests alone: an empty page naming a next one would leave a
+                // reader no place to go on from, so the read goes on here.
+                if (!skipped.add(next)) {
+                    throw IssueCall.unreachable();
+                }
+                after = next;
+                continue;
+            }
             final IssuePage page =
                     new IssuePage(
                             issues,
@@ -213,12 +228,24 @@ final class BoardReads {
                                                     page,
                                                     size),
                             MISSING);
+            if (listed.items().isEmpty() && listed.more()) {
+                // An empty page with more to follow would read on without end.
+                throw IssueCall.unreachable();
+            }
             if (listed.items().size() > size) {
                 // More than asked is no page GitHub sends, and no answer could hold it.
                 throw IssueCall.unreachable();
             }
             final List<TrackerIssue> issues = unlisted(call, listed.items(), projectId);
             final String next = listed.more() ? following(size, page, at.mark()) : null;
+            if (issues.isEmpty() && next != null) {
+                // Every issue of the list's page is on the board or a pull request: an empty page
+                // naming a next one would leave a reader no place to go on from.
+                final Cursor following = Cursor.parse(next, Cursor.UNLISTED);
+                perPage = following.size();
+                number = following.page();
+                continue;
+            }
             final IssuePage answer =
                     new IssuePage(issues, next, false, next == null ? at.mark() : null, null);
             if (IssueAnswers.bytes(answer) > IssueAnswers.MOST_PAGE_BYTES) {

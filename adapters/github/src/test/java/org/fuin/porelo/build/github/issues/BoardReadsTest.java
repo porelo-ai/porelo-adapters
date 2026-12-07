@@ -35,6 +35,7 @@ import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.AuthorAssociation;
 import org.fuin.porelo.forge.github.model.Issue;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class BoardReadsTest {
 
@@ -429,6 +430,69 @@ class BoardReadsTest {
         assertThat(refused.reason())
                 .as("GitHub's 404 for the project")
                 .isEqualTo(ForgeIssuesRefused.Reason.NO_SUCH_SCOPE);
+    }
+
+    @Test
+    @Timeout(10)
+    void anUnlistedListPageWhoseIssuesAreAllOnTheBoardIsReadOnNeverAnsweredEmpty() {
+        final List<Issue> open = new ArrayList<>();
+        for (int number = 1; number <= 150; number++) {
+            open.add(restIssue("I_" + number, number, "alice", null));
+            final Built built = new Built("I_" + number, number);
+            // GitHub lists the first hundred open issues, all of them on the board, as one page.
+            scene.projects.onBoard.put(
+                    PROJECT_ID + " I_" + number,
+                    number <= 100 ? onBoard(built.issue(), List.of()) : offBoard(built.issue()));
+        }
+        scene.rest.openIssues.put(REPOSITORY, open);
+
+        final List<String> references = new ArrayList<>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            final IssuePage page =
+                    board.page(scene.call, SCOPE, BoardSide.UNLISTED, BOARD, cursor, null);
+            cursor = page.cursor();
+            if (cursor != null) {
+                assertThat(page.issues())
+                        .as("a page naming a next one holds an issue, or a reader cannot go on")
+                        .isNotEmpty();
+            }
+            page.issues().forEach(issue -> references.add(issue.reference()));
+            pages++;
+        } while (cursor != null && pages < 10);
+
+        assertThat(references)
+                .as("the issues off the board, each once")
+                .hasSize(50)
+                .doesNotHaveDuplicates()
+                .first()
+                .isEqualTo(REPOSITORY + "#101");
+    }
+
+    @Test
+    @Timeout(10)
+    void aBoardPageOfDraftsAloneIsReadOnNeverAnsweredEmpty() {
+        final List<GitHubGraphQl.ProjectItem> listed = new ArrayList<>();
+        for (int at = 0; at < 100; at++) {
+            listed.add(
+                    new GitHubGraphQl.ProjectItem(
+                            "ITEM_draft_" + at, false, null, List.of(), IssueFixtures.END, 0));
+        }
+        listed.addAll(items(2));
+        scene.projects.items.put(ORG + "/1", listed);
+
+        final IssuePage first = board.page(scene.call, BOARD, BoardSide.BOARD, null, null, null);
+
+        assertThat(first.issues())
+                .as("the read goes on past a page of drafts to the issues after it")
+                .extracting(TrackerIssue::reference)
+                .containsExactly(REPOSITORY + "#1", REPOSITORY + "#2");
+        assertThat(first.cursor()).as("the board's last page").isNull();
+        assertThat(first.fields()).as("still the first page of the read").isNotNull();
+        assertThat(first.changes())
+                .as("the token taken at the read's start, answered on its last page")
+                .isEqualTo("mark-1");
     }
 
     @Test

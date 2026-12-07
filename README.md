@@ -20,5 +20,6 @@ The [adapters](adapters/README.md) group holds the GitHub and Forgejo executable
 [contract suite](contract/README.md) tests them, the [issues API](issues-api/README.md) holds the issues contract an
 issue tracker adapter serves, the [issues stub](issues-stub/README.md) is an issues adapter that answers from a file for
 acceptance runs, the [agent wire](agent-wire/README.md) reads a model provider's reported usage for
-Porelo's agent adapters, and [providers](providers/README.md) packages the model providers' definitions. See the [contributing guide](CONTRIBUTING.md) and the
+Porelo's agent adapters, [providers](providers/README.md) packages the model providers' definitions, and the
+[acceptance](acceptance/README.md) module runs both adapters against a real pull request. See the [contributing guide](CONTRIBUTING.md) and the
 [security policy](SECURITY.md).

@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.fuin.porelo</groupId>
+        <artifactId>porelo-adapters</artifactId>
+        <version>0.5.1-SNAPSHOT</version>
+    </parent>
+    <artifactId>porelo-adapters-acceptance</artifactId>
+    <name>Porelo Adapters Acceptance</name>
+    <description>The scenarios that run the installed adapters against a real pull request on GitHub and on Forgejo</description>
+    <properties>
+        <!-- Nothing here is published: a test harness, so the parent's default (no deploy) stands and nothing is installed. -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <skipPublishing>true</skipPublishing>
+        <maven.install.skip>true</maven.install.skip>
+        <!-- Where the suite reports; a second pass names its own, or it writes over the first's. -->
+        <porelo.acceptance.report>pretty, html:target/acceptance.html, json:target/acceptance.json, timeline:target/acceptance-timeline, org.fuin.porelo.adapters.acceptance.GitHubReport</porelo.acceptance.report>
+        <!-- The machine the scenarios drive Porelo on, named on the command line. -->
+        <porelo.acceptance.host/>
+        <porelo.acceptance.user/>
+        <porelo.acceptance.as/>
+        <porelo.acceptance.key/>
+        <!-- Each scenario needs a test identity on a forge, so each is selected by its tag alone; the default selects
+             none. -->
+        <cucumber.filter.tags>not @github and not @forgejo</cucumber.filter.tags>
+    </properties>
+    <dependencies>
+        <!-- The kit brings Cucumber, the ssh client, Porelo's machines and wire, and the assertions with it. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-acceptance-kit</artifactId>
+            <version>${porelo.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+    <build>
+        <plugins>
+            <!-- Surefire runs the unit tests alone: the cucumber engine, found on its own, would also run a feature
+                 cucumber.features names, without failsafe's settings. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludeJUnit5Engines>
+                        <engine>cucumber</engine>
+                    </excludeJUnit5Engines>
+                </configuration>
+            </plugin>
+            <!-- Failsafe, not surefire: the scenarios need a machine and a forge, so they are integration tests. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>${maven-failsafe-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <!-- Off unless AcceptanceIT is named with -Dit.test: an ordinary verify runs no scenario, and a
+                         run that selects none by tag does not fail for finding nothing. -->
+                    <skipITs>${porelo.acceptance.skip}</skipITs>
+                    <argLine>-Xmx1g</argLine>
+                    <!-- Cucumber runs inside AcceptanceIT alone: found on its own too, it ran named features twice. -->
+                    <excludeJUnit5Engines>
+                        <engine>cucumber</engine>
+                    </excludeJUnit5Engines>
+                    <systemPropertyVariables>
+                        <porelo.acceptance.host>${porelo.acceptance.host}</porelo.acceptance.host>
+                        <porelo.acceptance.user>${porelo.acceptance.user}</porelo.acceptance.user>
+                        <porelo.acceptance.as>${porelo.acceptance.as}</porelo.acceptance.as>
+                        <porelo.acceptance.key>${porelo.acceptance.key}</porelo.acceptance.key>
+                        <!-- Repository-relative, so an annotation lands on the feature file. -->
+                        <porelo.acceptance.features>acceptance/src/test/resources/</porelo.acceptance.features>
+                        <cucumber.plugin>${porelo.acceptance.report}</cucumber.plugin>
+                        <cucumber.filter.tags>${cucumber.filter.tags}</cucumber.filter.tags>
+                    </systemPropertyVariables>
+                    <environmentVariables>
+                        <!-- Fake on purpose: a searched-for value proves the search, and no account is needed. -->
+                        <PORELO_ACCEPTANCE_FAKE_CREDENTIAL>sk-porelo-acceptance-not-a-real-key</PORELO_ACCEPTANCE_FAKE_CREDENTIAL>
+                        <PORELO_ACCEPTANCE_MODEL>stub-model</PORELO_ACCEPTANCE_MODEL>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+    <profiles>
+        <profile>
+            <id>acceptance-off</id>
+            <activation>
+                <property><name>!it.test</name></property>
+            </activation>
+            <properties>
+                <porelo.acceptance.skip>true</porelo.acceptance.skip>
+            </properties>
+        </profile>
+        <profile>
+            <!-- The scenarios: on when it.test names any test, as AcceptanceIT is named in doc/acceptance.md. -->
+            <id>acceptance-on</id>
+            <activation>
+                <property><name>it.test</name></property>
+            </activation>
+            <properties>
+                <porelo.acceptance.skip>false</porelo.acceptance.skip>
+            </properties>
+        </profile>
+    </profiles>
+</project>

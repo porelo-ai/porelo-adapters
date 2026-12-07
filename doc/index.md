@@ -111,3 +111,4 @@ write a review comment.
 
 [How the adapters answer](adapters.md) describes each forge in detail, and the
 [contract documentation](contract.md) the cases every adapter is held to.
+[Testing against a real forge](acceptance.md) says how the two live pull request scenarios run.

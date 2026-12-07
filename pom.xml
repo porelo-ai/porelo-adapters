@@ -74,6 +74,7 @@
         <module>issues-stub</module>
         <module>adapters</module>
         <module>providers</module>
+        <module>acceptance</module>
     </modules>
 
     <dependencyManagement>

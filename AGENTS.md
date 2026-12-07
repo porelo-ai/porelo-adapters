@@ -7,8 +7,9 @@ Porelo's build adapters and their published contract suite. Porelo finds the Git
 build of a commit did - the verdict across its workflow runs, the failing job, and the last 64 KiB of that job's
 log. It holds no secret: Porelo reads the forge token from the vault on the host and passes it in each call.
 
-- **It is built against `porelo-build-api` and `porelo-wire`, and nothing else of `porelo`'s.** That API comes
-  only from `porelo`'s `main` as published, never from a branch; a change of it arrives as a hand-over from `porelo`.
+- **It is built against `porelo-build-api`, `porelo-agent-api` and `porelo-wire`, and nothing else of `porelo`'s**,
+  but for the acceptance module's tests, which also take `porelo-acceptance-kit`. Each comes only from `porelo`'s
+  `main` as published, never from a branch; a change of one arrives as a hand-over from `porelo`.
 - **Nothing here runs in a task**, and no answer reaches one except through Porelo.
 - **The token never follows a redirect**: the adapters hand their forge clients a transport that follows none, and
   the clients send no credential to GitHub's log host.
@@ -19,8 +20,10 @@ log. It holds no secret: Porelo reads the forge token from the vault on the host
 - **Issues are in the repository's GitHub Issues**, each named by its reference there
   (`porelo-ai/porelo-adapters#<number>`); one carried over from the Markdown files keeps its old id (`GH`) as a fixed
   alias.
-- **No forge's wire format lives here**: the adapters call only the interfaces of `porelo-forge-clients`, and their
-  tests use fakes of them; recordings and recorders live in `porelo-forge-clients`.
+- **No forge's wire format lives in the adapters**: they call only the interfaces of `porelo-forge-clients`, and
+  their tests use fakes of them; recordings and recorders live in `porelo-forge-clients`. The one exception is the
+  acceptance module's scratch repositories, which a live scenario makes, fills and deletes through the forge's REST
+  API from the machine running Maven, never through an adapter.
 - **Skills used:** `graal`, `java-code-review`, `test-quality`, `security-audit`, `clean-code`.
 
 ## Shared across the Porelo repositories

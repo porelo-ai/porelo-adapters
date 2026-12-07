@@ -269,6 +269,29 @@ public final class FakeGitHubProjects implements GitHubProjects {
         return new GitHubGraphQl.IssueBoard(read, COST);
     }
 
+    /**
+     * Issues read by number, by {@code owner/repository#number}; one missing, or a pull request's
+     * number, reads as null.
+     */
+    public final Map<String, GitHubGraphQl.IssueOnBoard> byNumber = new HashMap<>();
+
+    @Override
+    public GitHubGraphQl.IssueBoard issueBoardByNumber(
+            final String token,
+            final List<GitHubGraphQl.IssueNumber> issues,
+            final String projectId) {
+        asked("issueBoardByNumber", token, List.copyOf(issues), projectId);
+        if (issues.size() > mostIssuesPerRead) {
+            throw GitHubException.of(
+                    FailureKind.REFUSED, "Resource limits for this query exceeded", null);
+        }
+        final List<GitHubGraphQl.@Nullable IssueOnBoard> read = new ArrayList<>();
+        for (final GitHubGraphQl.IssueNumber issue : issues) {
+            read.add(byNumber.get(issue.owner() + "/" + issue.repository() + "#" + issue.number()));
+        }
+        return new GitHubGraphQl.IssueBoard(read, COST);
+    }
+
     /** Answers each issue added with the item id {@code PVTI_<issue id>}. */
     @Override
     public Batch<String> addProjectItems(

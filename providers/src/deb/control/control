@@ -1,0 +1,13 @@
+Package: [[package.name]]
+# Not [[version]]: that is the raw Maven version, and apt compares on this line. This is the version with -SNAPSHOT
+# rewritten to ~snapshot.<run>, which sorts below the release rather than above it.
+Version: [[reader.package.version]]
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: Michael Schnell <michael@fuin.org>
+Homepage: https://github.com/porelo-ai/porelo-adapters
+Description: The model providers Porelo reaches
+ The definitions of the model providers Porelo reaches: each provider's address
+ and how a person signs in to it. Installs them into /usr/share/porelo/providers,
+ where Porelo reads them.

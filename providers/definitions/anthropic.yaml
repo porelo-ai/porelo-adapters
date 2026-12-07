@@ -1,0 +1,34 @@
+# Anthropic. Reached by its own agent natively, and by any agent speaking its dialect.
+name: anthropic
+label: Anthropic
+upstream: https://api.anthropic.com
+
+# The dialect this provider *is* comes first: an agent asking for 'native' gets it. Anthropic
+# serves only its own, at the root - its clients append '/v1/messages' themselves.
+dialects:
+    anthropic-messages: ""
+
+# An API key and a subscription token are not interchangeable. They go in different headers, and
+# sending one as the other fails as an authentication error that looks exactly like a wrong key.
+auth_header:
+    _default: x-api-key
+    oauth: Authorization
+auth_prefix:
+    _default: ""
+    oauth: "Bearer "
+
+token_env:
+    _default: ANTHROPIC_API_KEY
+    oauth: CLAUDE_CODE_OAUTH_TOKEN
+
+# Where a key or a sign-in reads the models it may use, paged by the last id. Every request names
+# the API version, and a sign-in's token is taken only beside the beta that admits it.
+models:
+    path: /v1/models
+    format: last-id-pages
+    headers:
+        _default:
+            anthropic-version: "2023-06-01"
+        oauth:
+            anthropic-version: "2023-06-01"
+            anthropic-beta: oauth-2025-04-20

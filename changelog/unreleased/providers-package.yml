@@ -1,0 +1,2 @@
+title: "The model providers' definitions ship as the package porelo-providers, installed into /usr/share/porelo/providers, checked by porelo's own definition reader and published beside the adapters' packages."
+type: added

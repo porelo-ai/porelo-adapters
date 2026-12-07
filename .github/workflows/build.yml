@@ -1,6 +1,7 @@
 # Builds the reader on every change to it: compiled, its unit tests run, its native executable built and packed as a
-# .deb and an .rpm, which put it where Porelo finds it. A push to main publishes them to the snapshots channel, a tag
-# v<version> to the releases channel; a release depends only on releases. Against porelo-build-api as a snapshot
+# .deb and an .rpm, which put it where Porelo finds it, beside the providers' definitions package. A push to main
+# publishes the packages to the snapshots channel, a tag v<version> to the releases channel; a release depends only on
+# releases. Against porelo-build-api as a snapshot
 # while it is developed (-U takes the newest), as the shared rules allow.
 name: Build
 
@@ -175,6 +176,25 @@ jobs:
                   print("both adapters describe what they serve")
                   PY
 
+            # Porelo reads its providers' definitions from this one directory, so a definition the packages leave out is
+            # one provider Porelo no longer reaches.
+            - name: The providers package installs every definition
+              if: env.PUBLISH_ONLY != 'true'
+              run: |
+                  set -eu
+                  dir=/usr/share/porelo/providers
+                  expected="$(cd providers/definitions && ls -1 -- *.yaml | sed "s|^|$dir/|" | sort)"
+                  [ -n "$expected" ] || { echo "::error::providers/definitions holds no definition"; exit 1; }
+                  set -- providers/target/*.deb
+                  [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one providers .deb, matched: $*"; exit 1; }
+                  deb="$(dpkg-deb -c "$1" | awk '{print $6}' | sed 's|^\.||' | grep "^$dir/." | sort)"
+                  set -- providers/target/*.rpm
+                  [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one providers .rpm, matched: $*"; exit 1; }
+                  rpm="$(rpm -qlp "$1" | grep "^$dir/." | sort)"
+                  [ "$deb" = "$expected" ] || { echo "::error::the .deb installs other definitions:"; printf '%s\n' "$deb"; exit 1; }
+                  [ "$rpm" = "$expected" ] || { echo "::error::the .rpm installs other definitions:"; printf '%s\n' "$rpm"; exit 1; }
+                  echo "both providers packages install exactly the $(printf '%s\n' "$expected" | wc -l) definitions"
+
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: packages
@@ -183,6 +203,8 @@ jobs:
                       adapters/github/target/*.rpm
                       adapters/forgejo/target/*.deb
                       adapters/forgejo/target/*.rpm
+                      providers/target/*.deb
+                      providers/target/*.rpm
                   if-no-files-found: error
 
             - name: Not publishing
@@ -263,10 +285,12 @@ jobs:
                       [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one package, matched: $*" >&2; exit 1; }
                       echo "$1"
                   }
+                  # Each package by its name, from the directory it is built in.
+                  declare -A dir=([porelo-adapter-github]=adapters/github [porelo-adapter-forgejo]=adapters/forgejo [porelo-providers]=providers)
                   declare -A deb rpm
-                  for forge in github forgejo; do
-                      deb[$forge]="$(only adapters/$forge/target/*.deb)"
-                      rpm[$forge]="$(only adapters/$forge/target/*.rpm)"
+                  for name in "${!dir[@]}"; do
+                      deb[$name]="$(only "${dir[$name]}"/target/*.deb)"
+                      rpm[$name]="$(only "${dir[$name]}"/target/*.rpm)"
                   done
                   if [ "$CHANNEL" = releases ]; then
                       # Read into a file, so an index that cannot be read stops the release rather than reading as
@@ -274,17 +298,17 @@ jobs:
                       pinned_retry --attempt 60 "the release index" \
                           curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/published-index" "$base/porelo-dist-deb/dists/releases/main/binary-amd64/Packages" \
                           || { echo "::error::the release index could not be read, so whether this release is published is unknown"; exit 1; }
-                      for forge in github forgejo; do
-                          if grep -qxF "Filename: pool/main/p/porelo-adapter-$forge/$(basename "${deb[$forge]}")" "$RUNNER_TEMP/published-index"; then
-                              echo "::error::this $forge release is published already"; exit 1
+                      for name in "${!dir[@]}"; do
+                          if grep -qxF "Filename: pool/main/p/$name/$(basename "${deb[$name]}")" "$RUNNER_TEMP/published-index"; then
+                              echo "::error::this $name release is published already"; exit 1
                           fi
                       done
                   fi
                   [ -n "$JF_ACCESS_TOKEN" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
-                  for forge in github forgejo; do
-                      artifactory_put "${deb[$forge]}" "porelo-dist-deb/pool/main/p/porelo-adapter-$forge/" \
+                  for name in "${!dir[@]}"; do
+                      artifactory_put "${deb[$name]}" "porelo-dist-deb/pool/main/p/$name/" \
                           "deb.distribution=${CHANNEL};deb.component=main;deb.architecture=amd64"
-                      artifactory_put "${rpm[$forge]}" "porelo-dist-rpm/${CHANNEL}/"
+                      artifactory_put "${rpm[$name]}" "porelo-dist-rpm/${CHANNEL}/"
                   done
 
             # Uploaded is not installable. Read anonymously, as an installer sees it, into a file before grep: grep leaving a
@@ -300,9 +324,10 @@ jobs:
                   set -euo pipefail
                   . .github/actions/porelo-fetch/pinned.sh
                   index="${JF_URL%/}/artifactory/porelo-dist-deb/dists/${CHANNEL}/main/binary-amd64/Packages"
-                  for forge in github forgejo; do
-                      set -- adapters/$forge/target/*.deb
-                      [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one $forge package, matched: $*"; exit 1; }
+                  for name in porelo-adapter-github:adapters/github porelo-adapter-forgejo:adapters/forgejo porelo-providers:providers; do
+                      set -- "${name#*:}"/target/*.deb
+                      name="${name%%:*}"
+                      [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one $name package, matched: $*"; exit 1; }
                       DEB="$(basename "$1")"
                       tries=0
                       indexed=false
@@ -310,7 +335,7 @@ jobs:
                           # A read that fails for good ends the step with what curl said.
                           pinned_retry --attempt 60 "the Debian index" \
                               curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/snapshot-index" "$index"
-                          if grep -qxF "Filename: pool/main/p/porelo-adapter-$forge/$DEB" "$RUNNER_TEMP/snapshot-index"; then
+                          if grep -qxF "Filename: pool/main/p/$name/$DEB" "$RUNNER_TEMP/snapshot-index"; then
                               echo "  OK    the Debian index lists $DEB"
                               indexed=true
                               break

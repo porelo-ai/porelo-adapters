@@ -9,7 +9,8 @@
         <version>0.5.1-SNAPSHOT</version>
     </parent>
     <artifactId>porelo-providers</artifactId>
-    <!-- A jar only so the definitions' test runs; it holds no class, so no jar is made. -->
+    <!-- A jar only so the definitions' test runs; it holds no class. Its jar is made all the same, empty and never
+         published, since the publishing deploy signs, installs and stages every module's artifact. -->
     <packaging>jar</packaging>
     <name>Porelo Providers</name>
     <description>Porelo - The definitions of the model providers Porelo reaches, installed where Porelo reads them</description>
@@ -43,18 +44,6 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
-
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <configuration>
-                    <skipIfEmpty>true</skipIfEmpty>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
 
     <profiles>
         <!-- The packages: -Pdist verify (or -Pnative,dist verify with the adapters). The definitions as

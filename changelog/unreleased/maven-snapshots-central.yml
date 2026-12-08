@@ -1,2 +1,2 @@
-title: "A push to main publishes the contract suite, porelo-issues-api and porelo-agent-wire to Maven Central as snapshots, as a tag publishes them as releases."
+title: "A push to main publishes the contract suite, porelo-issues-api and porelo-agent-wire to Maven Central as snapshots without their sources and javadoc, and a tag publishes them as releases with both."
 type: added

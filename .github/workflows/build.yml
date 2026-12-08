@@ -285,11 +285,19 @@ jobs:
                   MAVEN_GPG_KEY: ${{ secrets.OSS_SONATYPE_GPG_PRIVATE_KEY }}
                   MAVEN_GPG_PASSPHRASE: ${{ secrets.OSS_SONATYPE_GPG_PASSPHRASE }}
                   PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+                  CHANNEL: ${{ steps.channel.outputs.channel }}
               # Signed with the key from the environment by Bouncy Castle, so no key is imported into the runner's keyring.
+              # Only a release uploads the sources and javadoc jars, which Central requires of it; a snapshot goes without
+              # them, to keep the uploads down. Every Build's verify still builds the javadoc, so a fault shows before a tag.
               run: |
                   set -eu
                   [ -n "${MAVEN_GPG_KEY:+set}" ] || { echo "::error::secret OSS_SONATYPE_GPG_PRIVATE_KEY is not set"; exit 1; }
-                  ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc deploy
+                  case "$CHANNEL" in
+                      releases) without=() ;;
+                      snapshots) without=(-Dmaven.source.skip=true -Dmaven.javadoc.skip=true) ;;
+                      *) echo "::error::channel '$CHANNEL' is neither releases nor snapshots"; exit 1 ;;
+                  esac
+                  ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc "${without[@]}" deploy
 
             # Curl alone, so no downloaded tool runs beside the token here; the token reaches it as config on standard input,
             # so neither a file nor a command line holds it. A .deb without its properties is stored and never indexed.

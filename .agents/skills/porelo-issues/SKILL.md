@@ -3,7 +3,7 @@ name: porelo-issues
 description: Porelo rules for issues: where they are kept, the skeleton, states, sizes, open questions, finished and rejected issues, requirement hand-overs. Use when filing, analyzing or changing the state of an issue.
 ---
 
-> **BEGIN Shared Skill porelo-issues** · sha256 `495dffb7734e7385` · changed 2026-11-25T07:23Z
+> **BEGIN Shared Skill porelo-issues** · sha256 `80f1eadb1b3987b6` · changed 2026-12-08T07:27Z
 
 # porelo-issues
 
@@ -58,6 +58,9 @@ description: Porelo rules for issues: where they are kept, the skeleton, states,
 
   An agent never sets Accepted, Rejected, Estimated, Backlog, Rework or Finished; it proposes in the channel. A
   size or plan that grows clearly while building is said before building on.
+- **While a Follow-Ups story is being built, no agent proposes a new issue unless it is a bug**: an idea, a
+  leftover of a reading or an improvement found then is dropped, never reported, so a round of follow-ups ends
+  instead of feeding the next.
 - **From Analyzed on, an issue has a size and a plan, read in the code, not guessed.** The times are
   the wall time measured in `velocity.csv` across the repositories: XS takes minutes (one file, no contract); S under
   an hour (one module and its tests, no contract other repositories read); M one to two hours (several modules, or
@@ -79,4 +82,4 @@ description: Porelo rules for issues: where they are kept, the skeleton, states,
 - **A requirement handover includes the text the receiving repository needs; where it came from goes
   into the handover, never into the issue.** Identify a proposal as a proposal until the operator accepts it.
 
-> **END Shared Skill porelo-issues** · sha256 `495dffb7734e7385`
+> **END Shared Skill porelo-issues** · sha256 `80f1eadb1b3987b6`

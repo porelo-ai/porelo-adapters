@@ -27,13 +27,17 @@ import org.jspecify.annotations.Nullable;
  * Answers what changed on a board since a token, laid on the board copies and their deltas that the
  * issues reader keeps: a changed value comes at the next question, a link made outside Porelo
  * within the copies' own check interval. A token of no use answers the whole board, never an error.
- * Every changed issue is read by name before it is answered, so none is older than that read would
- * show it.
+ * Every issue answered, of a delta and of the whole board, is read by name first, so none is older
+ * than that read would show it; one that read shows off the board, or not at all, is not answered
+ * as on it.
  */
 public final class ChangedSinceReads {
 
     /** How long a caller is told to wait when GitHub did not say. */
     private static final Duration RATE_LIMIT_WAIT = Duration.ofMinutes(1);
+
+    /** The most pages of a board's list one answer takes; a reader past it is not believed. */
+    private static final int MOST_PAGES = 1_000;
 
     private ChangedSinceReads() {}
 
@@ -57,7 +61,8 @@ public final class ChangedSinceReads {
         try {
             return answer(issues, access, scope, since, model);
         } catch (final ForgeIssuesRefused e) {
-            throw new TrackerException(failure(e), e);
+            // No cause: GitHub's own failure may carry the token; its words are in the message.
+            throw new TrackerException(failure(e, access.token()));
         }
     }
 
@@ -78,7 +83,7 @@ public final class ChangedSinceReads {
             final String scope,
             final ChangeToken since,
             final IssueModel.Board board) {
-        // Every issue listed here is an item of the board; one GitHub shows no more is gone.
+        // Only an issue the read by name shows on the board is answered, so it is on it.
         return read(issues, access, scope, since, issue -> IssueModel.of(issue, true, board));
     }
 
@@ -94,9 +99,14 @@ public final class ChangedSinceReads {
             return new Changes(since, List.of(), List.of(), false);
         }
         final List<TrackerIssue> listed = new ArrayList<>(first.issues());
+        final Set<String> cursors = new java.util.HashSet<>();
         IssuePage last = first;
-        while (last.cursor() != null) {
-            last = issues.board(access, scope, BoardSide.BOARD, null, last.cursor(), null);
+        for (@Nullable String cursor = last.cursor(); cursor != null; cursor = last.cursor()) {
+            if (!cursors.add(cursor) || cursors.size() > MOST_PAGES) {
+                throw new TrackerException(
+                        new Failure.Unreachable("The board's list does not end."));
+            }
+            last = issues.board(access, scope, BoardSide.BOARD, null, cursor, null);
             listed.addAll(last.issues());
         }
         final @Nullable String next = last.changes();
@@ -104,17 +114,14 @@ public final class ChangedSinceReads {
             throw new TrackerException(new Failure.Unreachable("The board's token is missing."));
         }
         final ChangeToken token = new ChangeToken(next);
-        if (!first.delta()) {
-            return new Changes(token, listed.stream().map(model).toList(), List.of(), true);
-        }
-        final Set<String> gone = new LinkedHashSet<>(first.gone());
+        final Set<String> gone = new LinkedHashSet<>(first.delta() ? first.gone() : List.of());
         final Map<String, TrackerIssue> changed = new LinkedHashMap<>();
         final List<String> named = listed.stream().map(TrackerIssue::reference).distinct().toList();
         final Map<String, @Nullable TrackerIssue> byName = byName(issues, access, scope, named);
         for (final String reference : named) {
             final @Nullable TrackerIssue now = byName.get(reference);
-            if (now == null) {
-                // GitHub shows the issue no more: it is no longer on the board for the caller.
+            if (now == null || now.archived() == null) {
+                // GitHub shows no such issue by name, or shows it off the board, since the list.
                 gone.add(reference);
             } else {
                 changed.put(reference, now);
@@ -124,8 +131,8 @@ public final class ChangedSinceReads {
         return new Changes(
                 token,
                 changed.values().stream().map(model).toList(),
-                gone.stream().map(IssueRef::new).toList(),
-                false);
+                first.delta() ? gone.stream().map(IssueRef::new).toList() : List.of(),
+                !first.delta());
     }
 
     /** Reads issues by name as far as each answer reaches, asking again for what it left. */
@@ -142,6 +149,10 @@ public final class ChangedSinceReads {
                             from,
                             Math.min(references.size(), from + IssuesProtocol.MAX_BOARD_ISSUES));
             final List<@Nullable TrackerIssue> answer = issues.boardIssues(access, scope, asked);
+            if (answer.size() > asked.size()) {
+                throw new TrackerException(
+                        new Failure.Unreachable("A read by name answered more than it was asked."));
+            }
             if (answer.isEmpty()) {
                 // An answer holds at least one; an empty one is no answer, and no issue is dropped.
                 throw new TrackerException(
@@ -155,24 +166,32 @@ public final class ChangedSinceReads {
         return read;
     }
 
-    private static Failure failure(final ForgeIssuesRefused refused) {
-        final @Nullable String words = refused.detail();
+    private static Failure failure(final ForgeIssuesRefused refused, final String token) {
+        final @Nullable Throwable cause = refused.getCause();
+        final @Nullable String said =
+                refused.detail() != null
+                        ? refused.detail()
+                        : cause == null ? null : cause.getMessage();
+        final @Nullable String words =
+                said == null || token.isEmpty() ? said : said.replace(token, "[token]");
         final String message =
                 "GitHub's board read was refused: "
                         + refused.reason().wire()
                         + (words == null ? "." : ": " + words);
         return switch (refused.reason()) {
             case RATE_LIMITED ->
-                    new Failure.RateLimited(
-                            refused.retryAfterSeconds() > 0
-                                    ? Duration.ofSeconds(refused.retryAfterSeconds())
-                                    : RATE_LIMIT_WAIT,
-                            message);
+                    refused.retryAfterSeconds() > 0
+                            ? new Failure.RateLimited(
+                                    Duration.ofSeconds(refused.retryAfterSeconds()), message)
+                            : new Failure.RateLimited(
+                                    RATE_LIMIT_WAIT,
+                                    message + " GitHub named no wait; this one is a default.");
             case CREDENTIAL_REFUSED, NO_ACCOUNT -> new Failure.CredentialRefused(message);
             case NO_SUCH_ISSUE, NO_SUCH_SCOPE ->
                     new Failure.NotFound(refused.reason().wire(), message);
             case UNREACHABLE, WRITE_OUTCOME_UNKNOWN -> new Failure.Unreachable(message);
-            case CONFLICT, REFUSED -> new Failure.Internal(message);
+            case REFUSED -> new Failure.Refused(null, message);
+            case CONFLICT -> new Failure.Internal(message);
         };
     }
 }

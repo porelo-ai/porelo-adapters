@@ -131,6 +131,15 @@ class ChangedSinceReadsTest {
                         "F_status", "O_done", "Done", null, null, Instant.now()));
     }
 
+    /** Lets GitHub show the first issues by name, as on the board. */
+    private static void readable(final Scene at, final int count) {
+        for (int number = 1; number <= count; number++) {
+            at.projects.byNumber.put(
+                    REPOSITORY + "#" + number,
+                    onBoard(new Built("I_" + number, number).issue(), List.of()));
+        }
+    }
+
     private int asked() {
         return scene.projects.calls.size() + scene.rest.calls.size();
     }
@@ -209,6 +218,7 @@ class ChangedSinceReadsTest {
     void aDamagedTokenAnswersTheWholeBoardNeverAnError() {
         // Harm: a caller holding a bad token stuck on an error instead of reloading the board.
         firstToken();
+        readable(scene, 3);
 
         final Changes answer = since("g1:damaged%%not-a-token");
 
@@ -223,6 +233,7 @@ class ChangedSinceReadsTest {
         final String token = firstToken();
         final Scene other = new Scene().withBoard();
         other.projects.items.put(ORG + "/1", items(2));
+        readable(other, 2);
         final GitHubIssues stranger =
                 new GitHubIssues(
                         new IssueCall.Maker(
@@ -319,9 +330,7 @@ class ChangedSinceReadsTest {
                                                 limited -> {
                                                     assertThat(limited.retryAfter())
                                                             .as("GitHub's wait")
-                                                            .isGreaterThanOrEqualTo(
-                                                                    java.time.Duration.ofSeconds(
-                                                                            90));
+                                                            .isEqualTo(Duration.ofSeconds(90));
                                                     assertThat(limited.message())
                                                             .as("GitHub's words")
                                                             .contains("secondary rate limit");
@@ -340,6 +349,72 @@ class ChangedSinceReadsTest {
         assertThatThrownBy(() -> since("g1:whatever"))
                 .as("the failure's text")
                 .isInstanceOf(TrackerException.class)
-                .satisfies(e -> assertThat(e.toString()).doesNotContain(TOKEN));
+                .satisfies(
+                        e -> {
+                            assertThat(((TrackerException) e).failure().message())
+                                    .as("the failure's message")
+                                    .doesNotContain(TOKEN);
+                            for (Throwable at = e; at != null; at = at.getCause()) {
+                                assertThat(String.valueOf(at.getMessage()))
+                                        .as("every message down the causes")
+                                        .doesNotContain(TOKEN);
+                            }
+                        });
+    }
+
+    @Test
+    void aWholeAnswerIsReadByNameNeverAsTheLaggingItemListShowsIt() {
+        // Harm: a caller reloading the board keeps an older title for good, since no later delta
+        // names an issue that did not change again.
+        firstToken();
+        readable(scene, 3);
+        final Built fresh = new Built("I_2", 2);
+        fresh.title = "Retitled just now";
+        scene.projects.byNumber.put(REPOSITORY + "#2", onBoard(fresh.issue(), List.of()));
+
+        final Changes answer = since("g1:damaged%%not-a-token");
+
+        assertThat(answer.whole()).as("the whole board").isTrue();
+        assertThat(answer.changed())
+                .as("the title of the read by name")
+                .extracting(Issue::title)
+                .contains("Retitled just now");
+    }
+
+    @Test
+    void anIssueTheReadByNameShowsOffTheBoardIsGoneNeverAnsweredOnIt() {
+        // Harm: a card taken off the board between the list and the read kept on the caller's
+        // board without a column.
+        final String token = firstToken();
+        final Built two = new Built("I_2", 2);
+        scene.projects.byNumber.put(REPOSITORY + "#2", IssueFixtures.offBoard(two.issue()));
+        boardChanged(List.of(items(1).get(0), item(two.issue(), done()), items(3).get(2)));
+
+        final Changes answer = since(token);
+
+        assertThat(answer.gone())
+                .as("off the board")
+                .containsExactly(new IssueRef(REPOSITORY + "#2"));
+        assertThat(answer.changed()).as("not answered as on it").isEmpty();
+    }
+
+    @Test
+    void moreChangedIssuesThanOneReadByNameTakesAreAllAnswered() {
+        // Harm: the issues past the first read's bound dropped from a large change.
+        final String token = firstToken();
+        final int count = 150;
+        final List<GitHubGraphQl.ProjectItem> now = new java.util.ArrayList<>();
+        for (int number = 1; number <= count; number++) {
+            final Built changed = new Built("I_" + number, number);
+            changed.title = "Changed " + number;
+            now.add(item(changed.issue(), done()));
+            scene.projects.byNumber.put(
+                    REPOSITORY + "#" + number, onBoard(changed.issue(), done()));
+        }
+        boardChanged(now);
+
+        final Changes answer = since(token);
+
+        assertThat(answer.changed()).as("every changed issue").hasSize(count);
     }
 }

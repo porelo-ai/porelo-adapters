@@ -1,0 +1,113 @@
+# Version 2 of the issues service: the commands-and-views interface. A caller reads views, each answered whole,
+# and executes batches of commands, each checked on its expectations before its first write and answered with what
+# became of every command. The token comes with each call over the owner-only socket, lent for that call alone; the
+# adapter keeps no secret, never logs the token and never puts it in an error. The board is named in every call,
+# as IssueTrackers.open(access, board) binds it. Functions: read (Schema, WholeBoard, Issues, ChangedSince),
+# unlisted (Unlisted), comments (Comments), labels (Labels), execute (Execute); read is mandatory.
+interface org.fuin.porelo.Issues2
+
+type Access (api: ?string, token: string)
+
+# ---- reads; every one is called with more and may answer in several replies
+
+method Schema(access: Access, board: string) -> (schema: Schema)
+method WholeBoard(access: Access, board: string) -> (issues: []Issue, read: int, continues: bool, token: ?string)
+# since is the token of an earlier Unlisted answer, absent for every such issue; one token holds every scope's
+# mark, and a scope in failed keeps its old mark in it.
+method Unlisted(access: Access, board: string, since: ?string)
+    -> (changed: []Issue, gone: []string, whole: bool, failed: [string]Failure, read: int, continues: bool,
+        token: ?string)
+method Issues(access: Access, board: string, refs: []string, related: [](parent, children, siblings, blockers))
+    -> (issues: []Asked, missing: []string, read: int, continues: bool)
+method ChangedSince(access: Access, board: string, since: string)
+    -> (changed: []Issue, gone: []string, whole: bool, read: int, continues: bool, token: ?string)
+method Comments(access: Access, board: string, issue: string) -> (comments: []Comment, continues: bool)
+method Labels(access: Access, board: string, scope: string) -> (labels: []Label)
+
+# token is set in the last reply only (continues false).
+
+# ---- writes; never fails for what the tracker answers (P9): every batch has its result
+
+method Execute(access: Access, board: string, batches: []Batch) -> (results: []BatchResult)
+
+# ---- the model
+
+type Issue (
+    ref: string, number: ?int, url: string, scope: string, version: string, updated: string,
+    author: ?Author, title: string, body: string, type: ?string,
+    open: bool, closed: ?string, closeReason: ?(completed, notPlanned),
+    assignees: []string, labels: []string,
+    parent: ?string, children: []string, blockedBy: []string,
+    onBoard: bool, archived: bool, column: ?string, movesTo: []string,
+    fields: [string]FieldValue, fieldsSet: [string]string
+)
+# An issue answered by the reference it was asked by, which stays the key even for a scope renamed since.
+type Asked (asked: string, issue: Issue)
+type Author (name: string, standing: (owner, member, collaborator, contributor, none))
+type FieldValue (kind: (text, number, option, date, iteration), value: string)
+    # number as its decimal text, date as yyyy-mm-dd, option and iteration by name or title
+type Schema (columns: []string, fields: []Field, types: []string, scopes: []string,
+    capabilities: [](issueTypes, severalAssignees, closeReasons, parents, childOrder, blockers, rank,
+                     unlisted, labelList, labelEdit),
+    limits: (title: int, body: int, comment: int))
+type Field (name: string, kind: (text, number, select, date, iteration), options: []string)
+type Comment (ref: string, url: ?string, author: ?Author, written: string, text: string)
+type Label (name: string, color: ?string, description: ?string)
+type Part (kind: (title, body, type, open, assignees, labels, parent, children, blockedBy, onBoard, column, rank,
+    boardField), field: ?string)
+
+# ---- commands
+
+type Batch (id: string, expectations: []Expectation, commands: []Command)
+type Expectation (issue: string, seen: string, parts: []Part)
+type IssueId (ref: ?string, local: ?string)          # exactly one is set
+type Members (exactly: ?[]string, added: ?[]string, removed: ?[]string)   # exactly, or added and removed
+type MembersOfIssues (exactly: ?[]IssueId, added: ?[]IssueId, removed: ?[]IssueId)
+type Position (kind: (first, last, before, after), issue: ?IssueId)
+type Command (
+    id: string,
+    kind: (createIssue, setTitle, setBody, setType, close, reopen, setAssignees, setLabels, setParent,
+           setChildren, setBlockers, putOnBoard, moveTo, rank, setField, addComment,
+           createLabel, updateLabel, deleteLabel),
+    issue: ?IssueId,                 # every case on an issue; createIssue's local id as issue.local
+    scope: ?string,                  # createIssue, createLabel, updateLabel, deleteLabel
+    text: ?string,                   # createIssue's title, setTitle, setBody, addComment
+    body: ?string,                   # createIssue's body
+    type: ?string,                   # createIssue, setType
+    reason: ?(completed, notPlanned),        # close
+    members: ?Members,               # setAssignees, setLabels
+    issues: ?MembersOfIssues,        # setChildren, setBlockers
+    parent: ?IssueId,                # setParent; absent clears it
+    column: ?string,                 # moveTo
+    position: ?Position,             # rank
+    field: ?string, value: ?FieldValue,      # setField; absent value clears it
+    label: ?Label, name: ?string, edit: ?(name: ?string, color: ?string, description: ?string)   # label cases
+)
+
+# ---- results
+
+type Failure (
+    kind: (rateLimited, credentialRefused, notFound, notSupported, invalid, refused, unreachable, internal),
+    message: string, retryAfter: ?int, what: ?string, capability: ?string, part: ?Part
+)
+type CommandResult (command: string, kind: (done, unchanged, partly, failed, unknown, notSent), why: ?Failure)
+type BatchResult (
+    batch: string, kind: (written, conflict, notWritten),
+    commands: []CommandResult,                   # written
+    created: [string]string,                     # written: local id -> issue reference
+    comments: [string]string,                    # written: command id -> comment reference
+    issues: []Issue,                             # written and conflict
+    changed: [string][]Part,                     # conflict: issue reference -> parts that changed
+    command: ?string, why: ?Failure              # notWritten
+)
+
+# ---- errors of the reads (Execute answers them inside its results)
+
+error RateLimited(retryAfter: int, message: string)
+error CredentialRefused(message: string)
+error NotFound(what: string, message: string)
+error NotSupported(capability: string, message: string)
+error Invalid(part: ?Part, message: string)
+error Refused(part: ?Part, message: string)
+error Unreachable(message: string)
+error Internal(message: string)

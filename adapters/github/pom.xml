@@ -101,6 +101,47 @@
     </dependencies>
 
     <profiles>
+        <profile>
+            <!-- A test build only: a marker file makes the next read of GitHub answer the rate limit; the
+                 shipped build holds no such class, so its lookup finds none. -->
+            <id>fault-switch</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>fault-switch-source</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>add-source</goal>
+                                </goals>
+                                <configuration>
+                                    <sources>
+                                        <source>src/fault/java</source>
+                                    </sources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>fault-switch-resources</id>
+                                <phase>generate-resources</phase>
+                                <goals>
+                                    <goal>add-resource</goal>
+                                </goals>
+                                <configuration>
+                                    <resources>
+                                        <resource>
+                                            <directory>src/fault/resources</directory>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- The executable Porelo starts: mvn -Pnative package writes target/porelo-adapter-github, installed as
              /usr/libexec/porelo/adapters/github/adapter, where Porelo finds the adapter its describe names. -->
         <profile>

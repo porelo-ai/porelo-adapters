@@ -154,7 +154,7 @@ public final class GitHubIssues implements IssuesReader {
      * Readies the board copies of a write's credential: the field reads shared between calls end,
      * so the board's time is read anew, and the copies kept are those a write is laid on after.
      */
-    private List<BoardCopies.Target> before(final IssueCall call) {
+    private BoardCopies.Write before(final IssueCall call) {
         tokens.forget();
         return copies.beforeWrite(call, tokens.holder(call.token()));
     }
@@ -164,11 +164,9 @@ public final class GitHubIssues implements IssuesReader {
      * is told exactly them; never fails the write, whose own answer stands.
      */
     private void after(
-            final IssueCall call,
-            final List<BoardCopies.Target> targets,
-            final List<String> written) {
+            final IssueCall call, final BoardCopies.Write write, final List<String> written) {
         tokens.forget();
-        copies.afterWrite(call, targets, written);
+        copies.afterWrite(call, write, written);
     }
 
     private void forget() {
@@ -287,7 +285,7 @@ public final class GitHubIssues implements IssuesReader {
     @Override
     public TrackerIssue create(final ForgeAccess access, final String scope, final NewIssue issue) {
         final IssueCall call = calls.start(access);
-        final List<BoardCopies.Target> targets = before(call);
+        final BoardCopies.Write write = before(call);
         final TrackerIssue created;
         try {
             created = writes.create(call, References.repository(scope), issue);
@@ -296,7 +294,7 @@ public final class GitHubIssues implements IssuesReader {
             forget();
             throw e;
         }
-        after(call, targets, List.of(created.reference()));
+        after(call, write, List.of(created.reference()));
         return created;
     }
 
@@ -307,11 +305,11 @@ public final class GitHubIssues implements IssuesReader {
             final IssueChanges changes,
             final String version) {
         final IssueCall call = calls.start(access);
-        final List<BoardCopies.Target> targets = before(call);
+        final BoardCopies.Write write = before(call);
         try {
             return boardWrites.edit(call, References.issue(reference), changes, version);
         } finally {
-            after(call, targets, List.of(reference));
+            after(call, write, List.of(reference));
         }
     }
 
@@ -331,11 +329,11 @@ public final class GitHubIssues implements IssuesReader {
     public List<BoardOutcome> boardWrite(
             final ForgeAccess access, final String scope, final List<BoardChange> changes) {
         final IssueCall call = calls.start(access);
-        final List<BoardCopies.Target> targets = before(call);
+        final BoardCopies.Write write = before(call);
         try {
             return boardWrites.write(call, References.project(scope), changes);
         } finally {
-            after(call, targets, changes.stream().map(BoardChange::reference).distinct().toList());
+            after(call, write, changes.stream().map(BoardChange::reference).distinct().toList());
         }
     }
 

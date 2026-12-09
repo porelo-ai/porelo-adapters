@@ -1,0 +1,2 @@
+title: The GitHub adapter answers a board read after its own writes as a delta, keeping the issues written on its copy of the board and the copy each change token names, instead of reading the whole board again into GitHub's rate limit.
+type: fixed

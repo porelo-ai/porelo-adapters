@@ -44,10 +44,13 @@ final class BoardDeltas {
 
     private final BoardCopies copies;
 
+    private final BoardReconciliation stamps;
+
     BoardDeltas(final Pace pace, final BoardChanges changes, final BoardCopies copies) {
         this.pace = pace;
         this.changes = changes;
         this.copies = copies;
+        this.stamps = new BoardReconciliation(pace);
     }
 
     /**
@@ -74,6 +77,7 @@ final class BoardDeltas {
             final Instant lookAt) {
         final BoardChanges.@Nullable Since token = changes.since(call, key, since, look);
         if (token == null) {
+            ReadFault.Provided.whole("no token of these fields; board " + look.updatedAt());
             return null;
         }
         final BoardCopies.@Nullable Copy base =
@@ -84,6 +88,13 @@ final class BoardDeltas {
                         BoardChanges.structureDigest(look),
                         token.readAt());
         if (base == null) {
+            ReadFault.Provided.whole(
+                    "no copy of the token's read "
+                            + token.readAt()
+                            + "; board "
+                            + look.updatedAt()
+                            + "; copies "
+                            + copies.describe());
             return null;
         }
         final List<BoardCopies.Laid> laid = copies.laid(base);
@@ -112,12 +123,15 @@ final class BoardDeltas {
         final Set<String> removedIssues = new HashSet<>();
         if (total > expected) {
             // An item came that the filter did not show: the filter cannot be trusted here.
+            ReadFault.Provided.whole(
+                    "count " + total + " above " + held.items().size() + "+" + added);
             return null;
         }
         if (total < expected) {
             final Set<String> nowItems = new HashSet<>();
             final Set<String> nowIssues = new HashSet<>();
             if (!walk(call, project, total, nowItems, nowIssues)) {
+                ReadFault.Provided.whole("walk of item ids failed");
                 return null;
             }
             removedItems.addAll(held.items());
@@ -125,16 +139,67 @@ final class BoardDeltas {
             removedIssues.addAll(held.issues());
             removedIssues.removeAll(nowIssues);
         }
-        if (!believed(listed, look, removedItems) && !laidReach(laid, look)) {
+        if (!believed(listed, look, removedItems)
+                && !laidReach(laid, look)
+                && !stampsExplain(call, project, look, token.readAt(), listed, laid)) {
+            ReadFault.Provided.whole(
+                    "not believed: board "
+                            + look.updatedAt()
+                            + ", token "
+                            + token.readAt()
+                            + ", listed "
+                            + listed.size()
+                            + ", laid "
+                            + laid.stream().map(one -> one.at().toString()).toList());
             return null;
         }
         final List<GitHubGraphQl.ProjectItem> fresher = fresher(listed, laid);
         final List<BoardCopies.Change> changed =
                 answer(call, fresher, look, removedItems, removedIssues);
         if (removedIssues.size() > MOST_GONE) {
+            ReadFault.Provided.whole("too many gone");
             return null;
         }
-        return copies.deriveLaid(base, look, lookAt, changed, removedItems, removedIssues, laid);
+        final BoardCopies.@Nullable Copy delta =
+                copies.deriveLaid(base, look, lookAt, changed, removedItems, removedIssues, laid);
+        if (delta == null) {
+            ReadFault.Provided.whole("copy too large");
+        }
+        return delta;
+    }
+
+    /**
+     * Whether the items' own times, which only their stamps carry, account for the board's time,
+     * and every item changed since the token is one the filter listed or the adapter's writes laid:
+     * GitHub moves a board's time on with an item's, later than the item's fields show.
+     */
+    private boolean stampsExplain(
+            final IssueCall call,
+            final References.Project project,
+            final ProjectFieldsRead look,
+            final Instant readAt,
+            final List<GitHubGraphQl.ProjectItem> listed,
+            final List<BoardCopies.Laid> laid) {
+        final Set<String> known = new HashSet<>();
+        listed.forEach(item -> known.add(item.id()));
+        laid.forEach(one -> known.add(one.itemId()));
+        final Instant since = readAt.minus(BoardChanges.SETTLING);
+        boolean reaches = false;
+        for (final GitHubGraphQl.ItemStamp stamp : stamps.stamps(call, project, call.deadline())) {
+            Instant at = stamp.updatedAt();
+            final @Nullable Instant issueAt = stamp.issueUpdatedAt();
+            if (issueAt != null && issueAt.isAfter(at)) {
+                at = issueAt;
+            }
+            if (!at.isBefore(look.updatedAt())) {
+                reaches = true;
+            }
+            if (!at.isBefore(since) && !known.contains(stamp.id())) {
+                // A change the filter did not list: only a whole answer holds it.
+                return false;
+            }
+        }
+        return reaches;
     }
 
     /** Whether the adapter's own writes account for the board's time. */

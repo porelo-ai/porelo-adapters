@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
@@ -47,8 +48,11 @@ import org.jspecify.annotations.Nullable;
  */
 class BoardCopies {
 
-    /** The most copies kept. */
-    static final int MOST_COPIES = 4;
+    /**
+     * The most copies kept that a token can name, and apart from them the most kept only for the
+     * pages of an answer begun on them: a delta's or a superseded one.
+     */
+    static final int MOST_COPIES = 8;
 
     /** The most answered issues one copy holds, in the bytes a page would carry them in. */
     static final long MOST_COPY_BYTES = 64L << 20;
@@ -206,6 +210,9 @@ class BoardCopies {
         /** The ids of every item the walk read, drafts and pull requests among them. */
         private final Set<String> itemIds = new HashSet<>();
 
+        /** The item of each issue on the board, by the issue's node id. */
+        private final Map<String, String> itemOf = new HashMap<>();
+
         /** Whether it holds only what changed since a token, and the references that left. */
         private boolean delta;
 
@@ -228,6 +235,25 @@ class BoardCopies {
         /** Whether nothing but those writes changed the board since {@link #readAt}. */
         private boolean sure = true;
 
+        /**
+         * Whether the copy writes were laid on held the board when they came, so this one holds it
+         * too: its issues past the walk were read back after the writes.
+         */
+        private boolean laidOnHeld;
+
+        /**
+         * Whether the copy was begun while a write through the adapter ran, so it may hold the
+         * board before it: a base for the token its read gave, never the answer to a read without
+         * one.
+         */
+        private volatile boolean stale;
+
+        /** Counts the copies made, so one begun during a write is known after it. */
+        private static final AtomicLong BIRTHS = new AtomicLong();
+
+        /** When the copy was begun, counted among all copies. */
+        private final long born = BIRTHS.incrementAndGet();
+
         private Copy(
                 final String id,
                 final Owner owner,
@@ -249,6 +275,8 @@ class BoardCopies {
             issues.addAll(loaded.issues());
             ids.addAll(loaded.members());
             members.addAll(loaded.members());
+            itemIds.addAll(loaded.items());
+            itemOf.putAll(loaded.itemOf());
             unchecked = true;
             bytes = loaded.bytes();
             done = true;
@@ -340,6 +368,17 @@ class BoardCopies {
     record Target(Copy copy, boolean sure) {}
 
     /**
+     * A write through the adapter under way: the copies it lays its issues on, and the last copy
+     * begun before it, so a copy walked while it ran is ended after it.
+     *
+     * @param web GitHub's address.
+     * @param holder The salted digest of the write's credential.
+     * @param mark The birth of the last copy begun before the write.
+     * @param targets The copies to lay the write's issues on.
+     */
+    record Write(String web, String holder, long mark, List<Target> targets) {}
+
+    /**
      * Part of a copy, as one page answers it.
      *
      * @param issues The issues, in the board's order.
@@ -392,8 +431,14 @@ class BoardCopies {
      * @param pace The pace every request goes through.
      * @param files The files finished copies are kept in, so a restarted adapter takes them on.
      */
+    /**
+     * Issues a write's read back could not lay, and whether only the adapter's writes had changed
+     * the board before them.
+     */
+    private record Owed(List<String> references, boolean sure) {}
+
     /** Issues of a board a write's read back could not lay, by board, to read at its next look. */
-    private final Map<Owner, List<String>> owed = new LinkedHashMap<>();
+    private final Map<Owner, Owed> owed = new LinkedHashMap<>();
 
     BoardCopies(final Pace pace, final BoardCopyFiles files) {
         // The planner orders a board itself, so the parts' order after the first page does no harm.
@@ -490,6 +535,19 @@ class BoardCopies {
         }
     }
 
+    /**
+     * Whether a copy writes through the adapter were laid on still holds the board as it is: the
+     * same fields, and a board time no later than the latest issue laid, which GitHub may show only
+     * after the read back. Under this lock; a copy's laid issues never change once kept.
+     */
+    private static boolean laidReaches(
+            final Copy copy, final ProjectFieldsRead look, final byte[] structure) {
+        return !copy.laid.isEmpty()
+                && copy.done
+                && Arrays.equals(BoardChanges.structureDigest(copy.fields), structure)
+                && !look.updatedAt().isAfter(known(copy));
+    }
+
     /** What a read of a board finds kept: a copy to take, nothing to wait for, or one to make. */
     private record Pick(@Nullable Copy copy, boolean make) {}
 
@@ -505,13 +563,16 @@ class BoardCopies {
             tooLarge.remove(owner);
         }
         final byte[] digest = BoardChanges.fieldsDigest(look);
+        final byte[] structure = BoardChanges.structureDigest(look);
         int building = 0;
         for (final Copy copy : copies.values()) {
             if (copy.owner.equals(owner)
                     && !copy.delta
                     && !copy.superseded
+                    && !copy.stale
                     && copy.generation == generation
-                    && Arrays.equals(BoardChanges.fieldsDigest(copy.fields), digest)
+                    && (Arrays.equals(BoardChanges.fieldsDigest(copy.fields), digest)
+                            || laidReaches(copy, look, structure))
                     && holds(copy, now)) {
                 copy.used = now;
                 return new Pick(copy, false);
@@ -566,13 +627,54 @@ class BoardCopies {
      * @param readAt When the token's read looked at the board's fields.
      * @return The copy, whole, in this generation and of the same fields; null when none is kept.
      */
-    synchronized @Nullable Copy base(
+    @Nullable Copy base(
             final IssueCall call,
             final String holder,
             final References.Project project,
             final byte[] structure,
             final Instant readAt) {
         final Owner owner = new Owner(call.web(), holder, project.owner(), project.number());
+        final long before;
+        synchronized (this) {
+            final @Nullable Copy kept = kept(owner, structure, readAt);
+            if (kept != null) {
+                return kept;
+            }
+            before = generation;
+        }
+        // A restarted adapter takes on the file the token's read left; read outside the lock.
+        final BoardCopyFiles.@Nullable Loaded loaded =
+                files.loadFor(
+                        call.web(),
+                        project.owner(),
+                        project.number(),
+                        call.token(),
+                        structure,
+                        readAt,
+                        MOST_COPY_BYTES);
+        if (loaded == null
+                || loaded.members().size() != loaded.issues().size()
+                || !BoardChanges.settled(loaded.fields().updatedAt(), loaded.readAt())) {
+            return null;
+        }
+        synchronized (this) {
+            final @Nullable Copy kept = kept(owner, structure, readAt);
+            if (kept != null || before != generation) {
+                return kept;
+            }
+            final Instant now = pace.clock().instant();
+            final Copy made =
+                    new Copy(newId(), owner, generation, loaded.fields(), loaded.readAt());
+            made.fromFile(loaded);
+            made.used = now;
+            copies.put(made.id, made);
+            drop(now);
+            return made;
+        }
+    }
+
+    /** A finished copy kept in memory a token's read was answered from; under this lock. */
+    private @Nullable Copy kept(final Owner owner, final byte[] structure, final Instant readAt) {
         for (final Copy copy : copies.values()) {
             if (copy.owner.equals(owner)
                     && !copy.delta
@@ -649,16 +751,23 @@ class BoardCopies {
                 add(whole, id, replaced != null ? replaced : base.issues.get(at));
             }
             whole.itemIds.addAll(base.itemIds);
+            whole.itemOf.putAll(base.itemOf);
             // What a delta read again holds no link made with no time moving: the check stays due.
             whole.checked = base.checked;
             whole.unchecked = base.unchecked;
+            whole.stale = base.stale;
         } finally {
             base.lock.unlock();
         }
         whole.itemIds.removeAll(removedItems);
+        whole.itemOf.values().removeAll(removedItems);
+        whole.itemOf.keySet().removeAll(removedIssues);
         for (final Change change : changed) {
             whole.itemIds.add(change.itemId());
             final @Nullable String id = change.issueId();
+            if (id != null) {
+                whole.itemOf.put(id, change.itemId());
+            }
             final @Nullable TrackerIssue issue = change.issue();
             if (id != null && issue != null) {
                 if (!whole.seenIssues.contains(id)) {
@@ -712,6 +821,10 @@ class BoardCopies {
         }
         final List<String> goneLaid = new ArrayList<>();
         for (final Laid one : laid) {
+            if (merged.containsKey(one.issueId())) {
+                // Only an item changed after the read back is listed still: GitHub's is newer.
+                continue;
+            }
             final @Nullable TrackerIssue issue = one.issue();
             if (issue == null) {
                 merged.remove(one.issueId());
@@ -763,11 +876,13 @@ class BoardCopies {
      *
      * @param call The call.
      * @param holder The salted digest of the call's credential.
-     * @return The copies to lay the write's issues on.
+     * @return The write, with the copies to lay its issues on.
      */
-    List<Target> beforeWrite(final IssueCall call, final String holder) {
+    Write beforeWrite(final IssueCall call, final String holder) {
         final List<Copy> kept = new ArrayList<>();
+        final long mark;
         synchronized (this) {
+            mark = Copy.BIRTHS.get();
             for (final Copy copy : copies.values()) {
                 if (copy.superseded || copy.delta) {
                     continue;
@@ -800,7 +915,7 @@ class BoardCopies {
             }
             targets.add(new Target(copy, sure));
         }
-        return targets;
+        return new Write(call.web(), holder, mark, List.copyOf(targets));
     }
 
     /**
@@ -812,8 +927,9 @@ class BoardCopies {
      * @param look The board's fields as read after the write.
      * @param references The issues written.
      * @param placed What the read back found of each, in order; null where GitHub shows none.
+     * @return Whether they were laid, or need not be; false when the copy was replaced meanwhile.
      */
-    void lay(
+    boolean lay(
             final IssueCall call,
             final Target target,
             final ProjectFieldsRead look,
@@ -841,7 +957,7 @@ class BoardCopies {
         old.lock.lock();
         try {
             if (old.superseded) {
-                return;
+                return false;
             }
             made.laid.putAll(old.laid);
             for (int index = 0; index < old.issues.size(); index++) {
@@ -860,9 +976,21 @@ class BoardCopies {
                 }
             }
             made.itemIds.addAll(old.itemIds);
+            made.itemOf.putAll(old.itemOf);
+            for (final Laid one : made.laid.values()) {
+                if (one.issue() == null) {
+                    // An issue that left the board leaves its item too, so counts still match.
+                    final @Nullable String item = made.itemOf.remove(one.issueId());
+                    if (item != null) {
+                        made.itemIds.remove(item);
+                    }
+                }
+            }
             made.checked = old.checked;
             made.unchecked = old.unchecked;
             made.sure = old.sure && target.sure();
+            made.laidOnHeld = holds(old, now);
+            made.stale = old.stale;
         } finally {
             old.lock.unlock();
         }
@@ -873,6 +1001,7 @@ class BoardCopies {
                 add(made, one.issueId(), one.issue());
             }
             made.itemIds.add(itemId);
+            made.itemOf.put(one.issueId(), itemId);
             made.laid.put(
                     one.issueId(),
                     new Laid(
@@ -886,13 +1015,16 @@ class BoardCopies {
         made.used = now;
         if (made.bytes > MOST_COPY_BYTES) {
             tooLarge(old);
-            return;
+            return true;
         }
         made.lock.lock();
         try {
             synchronized (this) {
-                if (old.superseded || old.generation != generation) {
-                    return;
+                if (old.generation != generation) {
+                    return true;
+                }
+                if (old.superseded) {
+                    return false;
                 }
                 old.superseded = true;
                 copies.put(made.id, made);
@@ -902,6 +1034,7 @@ class BoardCopies {
         } finally {
             made.lock.unlock();
         }
+        return true;
     }
 
     /**
@@ -913,20 +1046,44 @@ class BoardCopies {
      * @param targets The copies {@link #beforeWrite} kept.
      * @param references The issues written.
      */
-    void afterWrite(
-            final IssueCall call, final List<Target> targets, final List<String> references) {
-        if (references.isEmpty()) {
-            return;
-        }
-        for (final Target target : targets) {
-            try {
-                readBack(call, target, references);
-            } catch (final RuntimeException e) {
-                synchronized (this) {
-                    final List<String> owes =
-                            owed.computeIfAbsent(target.copy().owner, any -> new ArrayList<>());
-                    references.stream().filter(one -> !owes.contains(one)).forEach(owes::add);
+    void afterWrite(final IssueCall call, final Write write, final List<String> references) {
+        if (!references.isEmpty()) {
+            for (final Target target : write.targets()) {
+                boolean laid;
+                try {
+                    laid = readBack(call, target, references);
+                } catch (final RuntimeException e) {
+                    // The write's answer stands; the next read asks again and fails with GitHub's
+                    // words.
+                    laid = false;
                 }
+                if (!laid) {
+                    owe(target.copy().owner, references, target.sure());
+                }
+            }
+        }
+        markBegunDuring(write);
+    }
+
+    private synchronized void owe(
+            final Owner owner, final List<String> references, final boolean sure) {
+        final @Nullable Owed before = owed.get(owner);
+        final List<String> owes = new ArrayList<>(before == null ? List.of() : before.references());
+        references.stream().filter(one -> !owes.contains(one)).forEach(owes::add);
+        owed.put(owner, new Owed(List.copyOf(owes), sure && (before == null || before.sure())));
+    }
+
+    /**
+     * Keeps the copies of a write's credential begun while it ran from answering a read without a
+     * token: they may hold the board before it. A token their reads gave still finds them.
+     */
+    private synchronized void markBegunDuring(final Write write) {
+        for (final Copy copy : copies.values()) {
+            if (copy.born > write.mark()
+                    && copy.laid.isEmpty()
+                    && copy.owner.web().equals(write.web())
+                    && copy.owner.holder().equals(write.holder())) {
+                copy.stale = true;
             }
         }
     }
@@ -942,29 +1099,33 @@ class BoardCopies {
      */
     void settle(final IssueCall call, final String holder, final References.Project project) {
         final Owner owner = new Owner(call.web(), holder, project.owner(), project.number());
-        final List<String> owes;
+        final Owed owes;
         final List<Copy> kept = new ArrayList<>();
         synchronized (this) {
-            final @Nullable List<String> listed = owed.get(owner);
+            final @Nullable Owed listed = owed.get(owner);
             if (listed == null) {
                 return;
             }
-            owes = List.copyOf(listed);
+            owes = listed;
             for (final Copy copy : copies.values()) {
                 if (copy.owner.equals(owner) && !copy.superseded && !copy.delta && copy.done) {
                     kept.add(copy);
                 }
             }
         }
+        boolean laid = true;
         for (final Copy copy : kept) {
-            readBack(call, new Target(copy, false), owes);
+            laid &= readBack(call, new Target(copy, owes.sure()), owes.references());
         }
-        synchronized (this) {
-            owed.remove(owner);
+        if (laid) {
+            synchronized (this) {
+                // Issues owed by a write that failed meanwhile stay owed.
+                owed.remove(owner, owes);
+            }
         }
     }
 
-    private void readBack(
+    private boolean readBack(
             final IssueCall call, final Target target, final List<String> references) {
         final Copy copy = target.copy();
         final ProjectFieldsRead look =
@@ -974,7 +1135,7 @@ class BoardCopies {
                         pace);
         final List<BoardIssueReads.@Nullable Placed> placed =
                 backReads.readBack(call, look, references);
-        lay(call, target, look, references, placed);
+        return lay(call, target, look, references, placed);
     }
 
     /**
@@ -1225,6 +1386,8 @@ class BoardCopies {
         for (int at = 0; at < result.ids().size(); at++) {
             add(made, result.ids().get(at), result.issues().get(at));
         }
+        made.itemIds.addAll(result.items());
+        made.itemOf.putAll(result.itemOf());
         made.done = true;
         made.used = start;
         if (made.bytes > MOST_COPY_BYTES) {
@@ -1278,7 +1441,9 @@ class BoardCopies {
                             copy.fields,
                             copy.checked,
                             copy.issues,
-                            new LinkedHashSet<>(copy.ids));
+                            new LinkedHashSet<>(copy.ids),
+                            copy.itemIds,
+                            copy.itemOf);
         }
     }
 
@@ -1319,7 +1484,8 @@ class BoardCopies {
 
     /** Whether a copy holds for a board looked at now: its time had settled when it was read. */
     private static boolean holds(final Copy copy, final Instant now) {
-        return BoardChanges.settled(copy.fields.updatedAt(), copy.readAt)
+        return copy.laidOnHeld
+                || BoardChanges.settled(copy.fields.updatedAt(), copy.readAt)
                 || now.isBefore(copy.readAt.plus(BoardChanges.SHARED_FOR));
     }
 
@@ -1391,6 +1557,7 @@ class BoardCopies {
             final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
             // A draft or a pull request has no issue; an issue listed twice counts once.
             if (issue != null && copy.seenIssues.add(issue.id())) {
+                copy.itemOf.put(issue.id(), item.id());
                 copy.members.add(issue.id());
                 if (copy.repositories.stream().noneMatch(issue.repository()::equalsIgnoreCase)) {
                     copy.repositories.add(issue.repository());
@@ -1557,17 +1724,56 @@ class BoardCopies {
     }
 
     /** Drops what the bounds no longer let keep, the least recently used first; under the lock. */
+    /** The copies kept, each by its times and state only, for a test build's record. */
+    synchronized String describe() {
+        final StringBuilder all = new StringBuilder().append(copies.size()).append(':');
+        for (final Copy copy : copies.values()) {
+            all.append(" [read ")
+                    .append(copy.readAt)
+                    .append(" board ")
+                    .append(copy.fields.updatedAt())
+                    .append(copy.delta ? " delta" : "")
+                    .append(copy.superseded ? " superseded" : "")
+                    .append(copy.stale ? " stale" : "")
+                    .append(copy.done ? "" : " walking")
+                    .append(copy.exact ? "" : " inexact")
+                    .append(copy.generation == generation ? "" : " old")
+                    .append(copy.laid.isEmpty() ? "" : " laid " + copy.laid.size())
+                    .append(']');
+        }
+        return all.toString();
+    }
+
+    /** Whether a copy serves only the pages of answers begun on it, never a token's next look. */
+    private static boolean paging(final Copy copy) {
+        return copy.delta || copy.superseded;
+    }
+
     private void drop(final Instant now) {
         long all = 0;
+        int bases = 0;
+        int aside = 0;
         for (final Copy copy : copies.values()) {
             all += copy.bytes;
+            if (paging(copy)) {
+                aside++;
+            } else {
+                bases++;
+            }
         }
         final Iterator<Copy> eldest = copies.values().iterator();
         while (eldest.hasNext()) {
             final Copy copy = eldest.next();
             final boolean stale = !now.isBefore(copy.used.plus(KEPT_FOR));
-            if (stale || copies.size() > MOST_COPIES || all > MOST_ALL_BYTES) {
+            final boolean paging = paging(copy);
+            final boolean over = paging ? aside > MOST_COPIES : bases > MOST_COPIES;
+            if (stale || over || all > MOST_ALL_BYTES) {
                 all -= copy.bytes;
+                if (paging) {
+                    aside--;
+                } else {
+                    bases--;
+                }
                 eldest.remove();
             }
         }

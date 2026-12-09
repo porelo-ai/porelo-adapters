@@ -232,6 +232,7 @@ public class Pace {
         }
         final T answer;
         try {
+            ReadFault.Provided.before();
             answer = read.get();
         } catch (final GitHubException e) {
             meter.answered(null);
@@ -318,6 +319,7 @@ public class Pace {
             call.meter().answered(null);
             throw limited(limit, e, creates);
         }
+        ReadFault.Provided.written();
         call.meter().answered(answer);
         answered(limit, answer, began);
         return answer;

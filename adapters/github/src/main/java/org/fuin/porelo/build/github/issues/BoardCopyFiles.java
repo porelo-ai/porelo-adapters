@@ -17,12 +17,14 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.UnaryOperator;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
@@ -41,7 +43,7 @@ import org.jspecify.annotations.Nullable;
 class BoardCopyFiles {
 
     /** The format a file is written in; a file of another is deleted. */
-    static final int VERSION = 2;
+    static final int VERSION = 3;
 
     /** The first bytes of every file, so a stranger's file is never parsed. */
     private static final int MAGIC = 0x50424331;
@@ -70,7 +72,10 @@ class BoardCopyFiles {
             List<StoredField> fields,
             String readAt,
             List<TrackerIssue> issues,
-            List<String> members) {}
+            List<String> members,
+            List<String> items,
+            List<String> itemIssues,
+            List<String> itemsOfIssues) {}
 
     /**
      * What a file gave back.
@@ -79,8 +84,18 @@ class BoardCopyFiles {
      * @param issues The issues in the board's order.
      * @param members The node ids of the issues on the board, in the order of the issues.
      * @param bytes The bytes the issues take as a page carries them.
+     * @param items The ids of the board's items, drafts and pull requests among them.
+     * @param itemOf The item of each issue on the board, by the issue's node id.
+     * @param fields The board's fields as the file held them.
      */
-    record Loaded(Instant readAt, List<TrackerIssue> issues, Set<String> members, long bytes) {}
+    record Loaded(
+            Instant readAt,
+            List<TrackerIssue> issues,
+            Set<String> members,
+            long bytes,
+            Set<String> items,
+            Map<String, String> itemOf,
+            ProjectFieldsRead fields) {}
 
     private final Path directory;
 
@@ -143,7 +158,7 @@ class BoardCopyFiles {
             final long most) {
         final Path file = file(web, owner, number, token);
         try {
-            final @Nullable Loaded loaded = parse(file, look, most);
+            final @Nullable Loaded loaded = parse(file, (held, readAt) -> same(held, look), most);
             if (loaded == null) {
                 delete(file);
             }
@@ -156,7 +171,52 @@ class BoardCopyFiles {
         }
     }
 
-    private @Nullable Loaded parse(final Path file, final ProjectFieldsRead look, final long most)
+    private static boolean same(final ProjectFieldsRead held, final ProjectFieldsRead look) {
+        return held.projectId().equals(look.projectId())
+                && held.updatedAt().equals(look.updatedAt())
+                && Arrays.equals(BoardChanges.fieldsDigest(held), BoardChanges.fieldsDigest(look));
+    }
+
+    /**
+     * Reads the file of a board as a token's read left it: the same structure of fields and the
+     * same time of reading, whatever the board's time is now. A file that does not fit stays, for a
+     * read without a token.
+     *
+     * @param web The instance's web root.
+     * @param owner The project's owner.
+     * @param number The project's number.
+     * @param token The credential, used only to name the file.
+     * @param structure The digest of the fields' structure the token holds.
+     * @param readAt When the token's read began.
+     * @param most The most bytes the issues may take.
+     * @return What the file held, or null when there is none that fits.
+     */
+    @Nullable Loaded loadFor(
+            final String web,
+            final String owner,
+            final int number,
+            final String token,
+            final byte[] structure,
+            final Instant readAt,
+            final long most) {
+        final Path file = file(web, owner, number, token);
+        try {
+            return parse(
+                    file,
+                    (held, at) ->
+                            at.getEpochSecond() == readAt.getEpochSecond()
+                                    && Arrays.equals(BoardChanges.structureDigest(held), structure),
+                    most);
+        } catch (final NoSuchFileException e) {
+            return null;
+        } catch (final IOException | RuntimeException | StackOverflowError e) {
+            delete(file);
+            return null;
+        }
+    }
+
+    private @Nullable Loaded parse(
+            final Path file, final BiPredicate<ProjectFieldsRead, Instant> fits, final long most)
             throws IOException {
         // A link or a device a stranger left under the name is never opened.
         final BasicFileAttributes attributes =
@@ -174,10 +234,7 @@ class BoardCopyFiles {
         }
         final Stored stored = BoardCopyFory.read(Arrays.copyOfRange(all.array(), 8, all.limit()));
         final ProjectFieldsRead held = fields(stored);
-        if (!held.projectId().equals(look.projectId())
-                || !held.updatedAt().equals(look.updatedAt())
-                || !Arrays.equals(
-                        BoardChanges.fieldsDigest(held), BoardChanges.fieldsDigest(look))) {
+        if (!fits.test(held, Instant.parse(stored.readAt()))) {
             return null;
         }
         long bytes = 0;
@@ -191,7 +248,21 @@ class BoardCopyFiles {
                 Instant.parse(stored.readAt()),
                 List.copyOf(stored.issues()),
                 new LinkedHashSet<>(stored.members()),
-                bytes);
+                bytes,
+                Set.copyOf(stored.items()),
+                itemOf(stored),
+                held);
+    }
+
+    /** The item of each issue a file held; a file whose two lists differ in length holds none. */
+    private static Map<String, String> itemOf(final Stored stored) {
+        final Map<String, String> itemOf = new HashMap<>();
+        if (stored.itemIssues().size() == stored.itemsOfIssues().size()) {
+            for (int at = 0; at < stored.itemIssues().size(); at++) {
+                itemOf.put(stored.itemIssues().get(at), stored.itemsOfIssues().get(at));
+            }
+        }
+        return Map.copyOf(itemOf);
     }
 
     /**
@@ -205,6 +276,8 @@ class BoardCopyFiles {
      * @param readAt When they were read.
      * @param issues The issues in the board's order.
      * @param members The node ids of the issues on the board, in the order of the issues.
+     * @param items The ids of the board's items.
+     * @param itemOf The item of each issue on the board, by the issue's node id.
      * @return Why no file was written, without a path; null when it was.
      */
     @Nullable String store(
@@ -215,7 +288,9 @@ class BoardCopyFiles {
             final ProjectFieldsRead fields,
             final Instant readAt,
             final List<TrackerIssue> issues,
-            final Set<String> members) {
+            final Set<String> members,
+            final Set<String> items,
+            final Map<String, String> itemOf) {
         final Path file = file(web, owner, number, token);
         @Nullable Path temporary = null;
         try {
@@ -227,7 +302,10 @@ class BoardCopyFiles {
                                     stored(fields),
                                     readAt.toString(),
                                     new ArrayList<>(issues),
-                                    new ArrayList<>(members)));
+                                    new ArrayList<>(members),
+                                    new ArrayList<>(items),
+                                    new ArrayList<>(itemOf.keySet()),
+                                    new ArrayList<>(itemOf.values())));
             final ByteBuffer bytes = ByteBuffer.allocate(8 + body.length);
             bytes.putInt(MAGIC).putInt(VERSION).put(body);
             Files.createDirectories(directory, DIRECTORY_MODE);

@@ -251,6 +251,44 @@ class BoardReconciliationTest {
     }
 
     @Test
+    void aChangeAfterACheckIsAnsweredAsADeltaWithoutAWalk() {
+        // Harm: every hourly check costing a walk of the whole board at the next change.
+        fill(30);
+        built.values().forEach(one -> one.updatedAt = NOW.minus(Duration.ofDays(3)));
+        publish();
+        read();
+        clock.pass(BoardCopies.RECONCILE_EVERY.plus(LATER));
+        IssuePage page = board.page(scene.call, BOARD, BoardSide.BOARD, null, null, null);
+        while (page.cursor() != null) {
+            page = board.page(scene.call, BOARD, BoardSide.BOARD, null, page.cursor(), null);
+        }
+        final String token = page.changes();
+        final Built edited = built.get(10);
+        edited.title = "Edited on GitHub";
+        edited.updatedAt = clock.instant();
+        publish();
+        clock.pass(LATER);
+        scene.withBoardChangedAt(edited.updatedAt);
+        scene.projects.reads.clear();
+
+        final IssuePage delta = board.page(scene.call, BOARD, BoardSide.BOARD, null, null, token);
+
+        assertThat(delta.delta()).as("answered as a delta").isTrue();
+        assertThat(delta.issues())
+                .as("the issue as edited, alone")
+                .singleElement()
+                .satisfies(
+                        issue -> {
+                            assertThat(issue.reference()).isEqualTo(reference(10));
+                            assertThat(issue.title()).isEqualTo("Edited on GitHub");
+                        });
+        assertThat(scene.projects.reads("projectItems"))
+                .as("a filtered page and a count, no walk of the board")
+                .allSatisfy(read -> assertThat(read.arguments().get(2)).isNull())
+                .hasSize(2);
+    }
+
+    @Test
     void anItemEditedIsReadAgainAndOnlyIt() {
         // Harm: a whole board read again for one edited issue, or the edit not seen.
         fill(250);

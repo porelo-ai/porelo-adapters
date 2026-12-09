@@ -102,10 +102,27 @@ final class BoardReads {
                 // a read with a token is told of the board whole once a check finds it otherwise.
                 final ProjectFieldsRead look = changes.fields(call, project);
                 final Instant lookAt = changes.readAt(call, project);
+                // A restarted adapter checks the copy the token's read left, so it walks no board.
+                final BoardChanges.@Nullable Since token = changes.since(call, key, since, look);
+                final BoardCopies.@Nullable Copy left =
+                        token == null
+                                ? null
+                                : copies.base(
+                                        call,
+                                        key.holder(),
+                                        project,
+                                        BoardChanges.structureDigest(look),
+                                        token.readAt());
                 final BoardCopies.@Nullable Copy held =
-                        copies.forRead(call, key.holder(), project, look, lookAt);
+                        left != null
+                                ? left
+                                : copies.forRead(call, key.holder(), project, look, lookAt);
                 final BoardCopies.@Nullable Copy checked = checked(call, key, project, held);
                 if (checked != null && (checked != held || !copies.finished(checked))) {
+                    ReadFault.Provided.whole(
+                            "check due; "
+                                    + (left != null ? "token's copy" : "copy for the look")
+                                    + (checked != held ? " changed by the check" : " unfinished"));
                     return fromCopy(call, key, checked, 0, true);
                 }
             }
@@ -476,6 +493,7 @@ final class BoardReads {
         if (project.user()) {
             return null;
         }
+        copies.settle(call, key.holder(), project);
         final BoardCopies.@Nullable Copy found =
                 copies.forRead(call, key.holder(), project, look, changes.readAt(call, project));
         if (found != null) {

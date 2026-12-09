@@ -51,7 +51,12 @@ final class BoardReconciliation {
      * @param ids Their node ids, in the same order.
      * @param read How many issues were read again by id.
      */
-    record Result(List<TrackerIssue> issues, List<String> ids, int read) {}
+    record Result(
+            List<TrackerIssue> issues,
+            List<String> ids,
+            int read,
+            Set<String> items,
+            Map<String, String> itemOf) {}
 
     /** One walk of stamps, of the whole board or of one repository's share. */
     private static final class Walk {
@@ -162,7 +167,15 @@ final class BoardReconciliation {
                 ids.add(id);
             }
         }
-        return new Result(issues, ids, again.size());
+        final Set<String> items = new HashSet<>();
+        final Map<String, String> itemOf = new HashMap<>();
+        for (final GitHubGraphQl.ItemStamp stamp : stamps) {
+            items.add(stamp.id());
+        }
+        for (final String id : ids) {
+            itemOf.put(id, Objects.requireNonNull(shown.get(id)).id());
+        }
+        return new Result(issues, ids, again.size(), Set.copyOf(items), Map.copyOf(itemOf));
     }
 
     /** Whether the stamp shows the issue other than the copy holds it. */
@@ -252,6 +265,20 @@ final class BoardReconciliation {
             answered.put(whole.issue().id(), IssueAnswers.answer(call.web(), whole, board, null));
         }
         return answered;
+    }
+
+    /**
+     * Walks the stamps of a whole board, one page of a hundred after another.
+     *
+     * @param call The call.
+     * @param project The board.
+     * @param until When the walk must have ended.
+     * @return Every item's stamp.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names; Unreachable past the time.
+     */
+    List<GitHubGraphQl.ItemStamp> stamps(
+            final IssueCall call, final References.Project project, final Instant until) {
+        return walk(call, project, new Held(List.of(), List.of(), Instant.EPOCH), until);
     }
 
     /** Walks the board's stamps, by repository side by side when the copy spans several. */

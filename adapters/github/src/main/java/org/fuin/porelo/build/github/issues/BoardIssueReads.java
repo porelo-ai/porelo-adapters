@@ -197,11 +197,7 @@ final class BoardIssueReads {
                 answer.add(
                         on == null || issue == null
                                 ? null
-                                : new Placed(
-                                        on.issue().id(),
-                                        on.archived() ? null : on.itemId(),
-                                        issue,
-                                        newest(on)));
+                                : new Placed(on.issue().id(), on.itemId(), issue, newest(on)));
             }
             from += chunk.size();
         }

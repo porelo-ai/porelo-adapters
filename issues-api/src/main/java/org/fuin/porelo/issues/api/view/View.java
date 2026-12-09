@@ -4,11 +4,11 @@ import java.util.List;
 import java.util.Set;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
+import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.model.ScopeRef;
-import org.jspecify.annotations.Nullable;
 
 /**
  * One thing a caller wants read, said as what it needs and never as a request to the tracker. Every
@@ -26,22 +26,19 @@ public sealed interface View<R> {
     /** What the board is made of: its columns, fields and scopes, and what the tracker offers. */
     record BoardSchema() implements View<Schema> {}
 
-    /** Every item of the board: for opening a board and for a reload a person asks for. */
+    /**
+     * The whole board: for opening a board and for a reload a person asks for. It covers the
+     * board's items, the open issues of the board's scopes that are no items, and the issues off
+     * the board that an item waits on; {@link Issue#onBoard()} tells them apart.
+     */
     record WholeBoard() implements View<BoardContent> {}
 
     /**
-     * The open issues of the board's scopes that are no items of the board, whole or as what
-     * changed since a token.
-     *
-     * @param since the token of an earlier {@link UnlistedContent}, or null for every such issue
+     * The open issues of the board's scopes that are no items of the board, all of them: the whole
+     * picture, for opening a board. What changed among them later is answered by {@link
+     * ChangedSince}.
      */
-    record Unlisted(@Nullable ChangeToken since) implements View<UnlistedContent> {
-
-        /** Every such issue, with a token for the next question. */
-        public Unlisted() {
-            this(null);
-        }
-    }
+    record Unlisted() implements View<UnlistedContent> {}
 
     /**
      * Issues by name, with the issues around them a rule needs. This is the read of every change:
@@ -69,9 +66,15 @@ public sealed interface View<R> {
     }
 
     /**
-     * What changed on the board since a token: the regular check for other people's changes.
+     * What changed on the board since a token: the regular check for other people's changes, one
+     * call for the whole poll. It covers what {@link WholeBoard} covers: the board's items, the
+     * open issues of the board's scopes that are no items, and the issues off the board that an
+     * item waits on; {@link Issue#onBoard()} tells them apart. The implementation answers it from
+     * its own copy of the board, which it alone keeps and brings up to date; the caller holds no
+     * base of its own to judge a change by.
      *
-     * @param since the token of an earlier {@link BoardContent} or {@link Changes}
+     * @param since the token of an earlier {@link BoardContent} or {@link Changes}, as the caller
+     *     kept it in memory
      */
     record ChangedSince(ChangeToken since) implements View<Changes> {}
 

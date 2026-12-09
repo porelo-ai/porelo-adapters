@@ -53,11 +53,52 @@ final class BoardReads {
 
     private final BoardDeltas deltas;
 
+    /**
+     * Why each call under way answered a board whole, by its meter, until its line tells it; a
+     * call's meter is its own object, so a call ended without telling leaves nothing behind.
+     */
+    private static final Map<CallMeter, String> WHOLE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     BoardReads(final Pace pace, final BoardChanges changes, final BoardCopies copies) {
         this.pace = pace;
         this.changes = changes;
         this.copies = copies;
         this.deltas = new BoardDeltas(pace, changes, copies);
+    }
+
+    /**
+     * Whether writes through the adapter were laid on the copy a token's read left: a write that
+     * moved no time, as a sub-issue linked, leaves the board's time as the token knows it, and is
+     * answered as a delta all the same.
+     */
+    private boolean laidOn(
+            final IssueCall call,
+            final BoardChanges.Key key,
+            final References.Project project,
+            final String since) {
+        if (project.user()) {
+            return false;
+        }
+        final BoardCopies.@Nullable Copy latest = copies.latest(call, key.holder(), project);
+        if (!copies.anyLaid(call, key.holder(), project)
+                && (latest == null || copies.laid(latest).isEmpty())) {
+            // No write laid on the board's newest copy: nothing is asked of GitHub.
+            return false;
+        }
+        final ProjectFieldsRead look = changes.fields(call, project);
+        final BoardChanges.@Nullable Since token = changes.since(call, key, since, look);
+        if (token == null) {
+            return false;
+        }
+        final BoardCopies.@Nullable Copy base =
+                copies.base(
+                        call,
+                        key.holder(),
+                        project,
+                        BoardChanges.structureDigest(look),
+                        token.readAt());
+        return base != null && !copies.laid(base).isEmpty();
     }
 
     /**
@@ -113,40 +154,59 @@ final class BoardReads {
                                         project,
                                         BoardChanges.structureDigest(look),
                                         token.readAt());
-                final BoardCopies.@Nullable Copy held =
+                final BoardCopies.Found found =
                         left != null
-                                ? left
-                                : copies.forRead(call, key.holder(), project, look, lookAt);
+                                ? new BoardCopies.Found(left, "the copy of the token's read")
+                                : find(call, key, project, look, lookAt);
+                final BoardCopies.@Nullable Copy held = found.copy();
                 final BoardCopies.@Nullable Copy checked = checked(call, key, project, held);
                 if (checked != null && (checked != held || !copies.finished(checked))) {
-                    ReadFault.Provided.whole(
-                            "check due; "
-                                    + (left != null ? "token's copy" : "copy for the look")
-                                    + (checked != held ? " changed by the check" : " unfinished"));
-                    return fromCopy(call, key, checked, 0, true);
+                    final String why =
+                            checked != held
+                                    ? "a check of the board's stamps found it otherwise than "
+                                            + found.how()
+                                    : found.how();
+                    ReadFault.Provided.whole("check due; " + why);
+                    return whole(call, key, checked, why);
                 }
             }
-            if (since != null && changes.unchanged(call, key, since)) {
+            if (since != null
+                    && changes.unchanged(call, key, since)
+                    && !laidOn(call, key, project, since)) {
                 return new IssuePage(List.of(), null, true, since, null);
             }
+            String why = since == null ? "no token" : "the token cannot be placed";
             if (!project.user()) {
                 final ProjectFieldsRead look = changes.fields(call, project);
                 final Instant lookAt = changes.readAt(call, project);
-                final BoardCopies.@Nullable Copy changed =
-                        since == null ? null : deltas.read(call, key, project, since, look, lookAt);
-                if (changed != null) {
-                    return fromCopy(call, key, changed, 0, true);
+                if (since != null) {
+                    final BoardDeltas.Result changed =
+                            deltas.read(call, key, project, since, look, lookAt);
+                    final BoardCopies.@Nullable Copy delta = changed.copy();
+                    if (delta != null) {
+                        return fromCopy(call, key, delta, 0, true);
+                    }
+                    why = changed.why();
                 }
-                final BoardCopies.@Nullable Copy copy =
-                        checked(
-                                call,
-                                key,
-                                project,
-                                copies.forRead(call, key.holder(), project, look, lookAt));
+                final BoardCopies.Found found = find(call, key, project, look, lookAt);
+                final BoardCopies.@Nullable Copy copy = checked(call, key, project, found.copy());
                 if (copy != null) {
-                    return fromCopy(call, key, copy, 0, true);
+                    return whole(
+                            call,
+                            key,
+                            copy,
+                            why
+                                    + "; "
+                                    + (copy == found.copy()
+                                            ? found.how()
+                                            : "a check of the board's stamps renewed "
+                                                    + found.how()));
                 }
+                why += "; " + found.how() + ", read page by page from GitHub";
+            } else {
+                why += "; a user's project is read page by page from GitHub";
             }
+            WHOLE.put(call.meter(), why);
             at = new Cursor(Cursor.BOARD, IssuePage.MAX_ISSUES, 0, null, changes.mark(call, key));
         } else if (cursor.startsWith(COPY + "|")) {
             final String[] parts = cursor.split("\\|", 3);
@@ -476,12 +536,88 @@ final class BoardReads {
         if (checked != null) {
             return checked;
         }
-        return copies.forRead(
+        return find(
+                        call,
+                        key,
+                        project,
+                        changes.fields(call, project),
+                        changes.readAt(call, project))
+                .copy();
+    }
+
+    /**
+     * Finds the copy a whole answer comes from: one that holds the board, or the newest copy kept
+     * or in its file brought up to date by a delta; a new walk only when neither is there.
+     */
+    private BoardCopies.Found find(
+            final IssueCall call,
+            final BoardChanges.Key key,
+            final References.Project project,
+            final ProjectFieldsRead look,
+            final Instant lookAt) {
+        return copies.find(
                 call,
                 key.holder(),
                 project,
-                changes.fields(call, project),
-                changes.readAt(call, project));
+                look,
+                lookAt,
+                base -> deltas.update(call, project, base, look, lookAt));
+    }
+
+    /** Answers the first page of a whole board from a copy, its cause kept for the call's line. */
+    private IssuePage whole(
+            final IssueCall call,
+            final BoardChanges.Key key,
+            final BoardCopies.Copy copy,
+            final String why) {
+        WHOLE.put(call.meter(), why);
+        return fromCopy(call, key, copy, 0, true);
+    }
+
+    /**
+     * Returns why a call answered a board whole, once, and forgets it.
+     *
+     * @param call The call.
+     * @return Why, in a few words that hold times and counts only; null when it answered no whole
+     *     board.
+     */
+    static @Nullable String takeWhole(final IssueCall call) {
+        return WHOLE.remove(call.meter());
+    }
+
+    /**
+     * What the copy of a board holds now and the token of it, for a look that answers before GitHub
+     * is asked; asks GitHub nothing, so the board may have moved since.
+     *
+     * @param issues The board's issues, in its order.
+     * @param fields The board's fields as the copy holds them.
+     * @param token The change token of the copy as it stands.
+     */
+    record CopyNow(List<TrackerIssue> issues, ProjectFieldsRead fields, String token) {}
+
+    /**
+     * Returns what the adapter's copy of a board holds now, kept in memory or in its file, and its
+     * token; asks GitHub nothing.
+     *
+     * @param call The call.
+     * @param scope The project's address.
+     * @return The copy's issues and token, or null when there is no finished copy of the board.
+     */
+    @Nullable CopyNow copyNow(final IssueCall call, final String scope) {
+        final References.Project project = References.project(scope);
+        if (project.user()) {
+            return null;
+        }
+        final BoardChanges.Key key = key(call, scope, BoardSide.BOARD, "");
+        final BoardCopies.@Nullable Copy copy = copies.latest(call, key.holder(), project);
+        if (copy == null) {
+            return null;
+        }
+        final BoardCopies.Part all = copies.part(copy, 0, Integer.MAX_VALUE);
+        return new CopyNow(
+                all.issues(),
+                copy.fields(),
+                changes.boardToken(call, key, copy.fields(), copy.readAt(), all.exact()));
     }
 
     private @Nullable Set<String> members(
@@ -495,7 +631,7 @@ final class BoardReads {
         }
         copies.settle(call, key.holder(), project);
         final BoardCopies.@Nullable Copy found =
-                copies.forRead(call, key.holder(), project, look, changes.readAt(call, project));
+                find(call, key, project, look, changes.readAt(call, project)).copy();
         if (found != null) {
             copies.expect(found, repositories);
         }

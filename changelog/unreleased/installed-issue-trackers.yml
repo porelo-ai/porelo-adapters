@@ -1,0 +1,2 @@
+title: Start the installed issue tracker adapter for its boards, send its calls one at a time over its connection, and let a stop wait for a write already sent.
+type: added

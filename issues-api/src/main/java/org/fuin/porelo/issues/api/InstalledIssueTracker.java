@@ -1,12 +1,12 @@
 package org.fuin.porelo.issues.api;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.issues.api.command.Batch;
@@ -32,29 +32,54 @@ import org.fuin.porelo.wire.varlink.VarlinkTimeoutException;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The client side of {@code org.fuin.porelo.Issues2}: one board of one tracker, reached through an
+ * The client side of {@code org.fuin.porelo.Issues1}: one board of one tracker, reached through an
  * adapter's connection with the access lent for it. Each call sends the access and the board; the
  * token is in the call's parameters alone and in no message this class builds. A read is asked with
  * varlink {@code more} and its replies are gathered into the one answer, in order, with {@link
  * Progress} told as they arrive. A failure of a read arrives as the {@link TrackerException} of the
  * same {@link Failure}.
  *
- * <p>A batch is sent once. When no answer came, because the call timed out, the connection broke
- * with the request out or the adapter failed, nothing says what was written: every command of every
- * batch is then {@link CommandResult.Unknown}, and the caller reads before it writes again. A reply
- * that is no answer of the interface is the adapter's fault, refused as {@link
- * BuildReaderException}.
+ * <p>A batch is sent once, and its results arrive with varlink {@code more}. When a batch's result
+ * did not arrive, because the call timed out, the connection broke with the request out, the
+ * adapter failed or answered out of the interface's shape, nothing says what was written: every
+ * command of that batch is then {@link CommandResult.Unknown}, and the caller reads before it
+ * writes again; {@code execute} never throws once the call is sent. A read's reply that is no
+ * answer of the interface is the adapter's fault, refused as {@link BuildReaderException}. A
+ * connection whose replies can no longer be told apart is closed.
+ *
+ * <p>A call takes at most {@link #MOST_REPLIES} replies, each within the time for one reply, and
+ * over a connection of its own no longer than {@link #MOST_CALL} in all; an adapter that answers
+ * beyond either is cut off. The adapter sends a reply of nothing new while its tracker works, so a
+ * long read or batch never waits longer than that for a reply.
+ *
+ * <p>One call at a time: a call waits for the one before it on the same tracker, since the replies
+ * of two calls on one connection could not be told apart.
  *
  * <p>The connection is the caller's to open; it is closed with this tracker.
  */
 public final class InstalledIssueTracker implements IssueTracker, AutoCloseable {
 
-    private static final String IFACE = IssuesContract.ISSUES2.varlinkInterface();
+    private static final String IFACE = IssuesContract.ISSUES.varlinkInterface();
+
+    private static final System.Logger LOG =
+            System.getLogger(InstalledIssueTracker.class.getName());
 
     /** What a message of an adapter is cut to, so that an answer cannot flood a log. */
     private static final int MESSAGE_LENGTH = 500;
 
-    private final VarlinkClient client;
+    /**
+     * The most replies one call takes: a whole board of the largest size the planner keeps is far
+     * fewer pages, and a call of the longest a tracker takes is far fewer replies of nothing new.
+     * With the 4 MiB a varlink message holds, it bounds what one answer takes in memory.
+     */
+    static final int MOST_REPLIES = 1024;
+
+    /** The longest a call over a connection of its own may take in all. */
+    static final Duration MOST_CALL = Duration.ofMinutes(15);
+
+    private final Line line;
+
+    private final int mostReplies;
 
     private final Access access;
 
@@ -65,7 +90,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
     /**
      * Reaches a board with the default time for each reply.
      *
-     * @param client the connection to the adapter, which serves {@code org.fuin.porelo.Issues2}
+     * @param client the connection to the adapter, which serves {@code org.fuin.porelo.Issues1}
      * @param access where the tracker is and the token lent
      * @param board the board
      */
@@ -77,7 +102,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
     /**
      * Reaches a board.
      *
-     * @param client the connection to the adapter, which serves {@code org.fuin.porelo.Issues2}
+     * @param client the connection to the adapter, which serves {@code org.fuin.porelo.Issues1}
      * @param access where the tracker is and the token lent
      * @param board the board
      * @param eachReply how long the adapter may take for each reply
@@ -87,21 +112,145 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             final Access access,
             final BoardRef board,
             final Duration eachReply) {
-        this.client = client;
+        this(connection(client, MOST_CALL), access, board, eachReply, MOST_REPLIES);
+    }
+
+    /**
+     * Reaches a board over the adapter's line.
+     *
+     * @param line how a call reaches the adapter
+     * @param access where the tracker is and the token lent
+     * @param board the board
+     * @param eachReply how long the adapter may take for each reply
+     * @param mostReplies the most replies one call takes
+     */
+    InstalledIssueTracker(
+            final Line line,
+            final Access access,
+            final BoardRef board,
+            final Duration eachReply,
+            final int mostReplies) {
+        this.line = line;
         this.access = access;
         this.board = board;
         this.eachReply = eachReply;
+        this.mostReplies = mostReplies;
+    }
+
+    /**
+     * The adapter's line: how a call reaches it. Errors the adapter answers are thrown as the
+     * {@link VarlinkException} of their name; a call that broke off or took too long throws any
+     * other runtime exception.
+     */
+    interface Line {
+
+        /**
+         * Asks once and answers the one reply.
+         *
+         * @param method the fully qualified method
+         * @param parameters its parameters
+         * @param token the token lent, which no message may hold
+         * @param write whether the call may write
+         * @return the reply
+         */
+        Map<String, Object> call(
+                String method, Map<String, Object> parameters, String token, boolean write);
+
+        /**
+         * Asks with {@code more} and hands each reply on, in order.
+         *
+         * @param method the fully qualified method
+         * @param parameters its parameters
+         * @param token the token lent, which no message may hold
+         * @param write whether the call may write
+         * @param eachReply how long the adapter may take for each reply
+         * @param mostReplies the most replies taken
+         * @param each takes each reply; what it throws ends the call
+         */
+        void callMore(
+                String method,
+                Map<String, Object> parameters,
+                String token,
+                boolean write,
+                Duration eachReply,
+                int mostReplies,
+                Consumer<Map<String, Object>> each);
+
+        /** Gives up the line whose replies can no longer be told apart; never throws. */
+        void abandon();
+    }
+
+    /**
+     * A line over one connection, which closes with it.
+     *
+     * @param client the connection
+     * @param most the longest a call may take in all
+     * @return the line
+     */
+    static Line connection(final VarlinkClient client, final Duration most) {
+        return new Line() {
+            @Override
+            public Map<String, Object> call(
+                    final String method,
+                    final Map<String, Object> parameters,
+                    final String token,
+                    final boolean write) {
+                return client.call(method, parameters);
+            }
+
+            @Override
+            public void callMore(
+                    final String method,
+                    final Map<String, Object> parameters,
+                    final String token,
+                    final boolean write,
+                    final Duration eachReply,
+                    final int mostReplies,
+                    final Consumer<Map<String, Object>> each) {
+                final long end = System.nanoTime() + most.toNanos();
+                final int[] taken = {0};
+                client.callMore(
+                        method,
+                        parameters,
+                        reply -> {
+                            if (++taken[0] > mostReplies) {
+                                throw new BuildReaderException(
+                                        "The adapter answered more than "
+                                                + mostReplies
+                                                + " replies");
+                            }
+                            if (System.nanoTime() - end > 0) {
+                                throw new BuildReaderException(
+                                        "The adapter's answer took longer than "
+                                                + most.toSeconds()
+                                                + " seconds");
+                            }
+                            each.accept(reply);
+                            return true;
+                        },
+                        eachReply);
+            }
+
+            @Override
+            public void abandon() {
+                try {
+                    client.close();
+                } catch (IOException | RuntimeException ignored) {
+                    // Already broken: the call's own outcome is what the caller needs.
+                }
+            }
+        };
     }
 
     @Override
-    public <R> R read(final View<R> view, final Progress progress) {
+    public synchronized <R> R read(final View<R> view, final Progress progress) {
         final Object answer =
                 asking(
                         () ->
                                 switch (view) {
                                     case View.BoardSchema schema -> schema();
                                     case View.WholeBoard whole -> wholeBoard(progress);
-                                    case View.Unlisted unlisted -> unlisted(unlisted, progress);
+                                    case View.Unlisted unlisted -> unlisted(progress);
                                     case View.Issues issues -> issues(issues, progress);
                                     case View.ChangedSince since -> changedSince(since, progress);
                                     case View.Comments comments -> comments(comments);
@@ -112,47 +261,143 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
         return typed;
     }
 
+    /**
+     * Sends the batches once and gathers their results from the replies. Once the call is sent it
+     * never throws: a batch whose result did not arrive whole and well-formed has every command
+     * {@link CommandResult.Unknown}, since the adapter may have written it.
+     */
     @Override
-    public List<BatchResult> execute(final List<Batch> batches) {
+    public synchronized List<BatchResult> execute(final List<Batch> batches) {
         final Map<String, Object> parameters = parameters();
         final List<Object> sent = new ArrayList<>();
         for (final Batch each : batches) {
-            sent.add(Issues2Wire.batch(each));
+            sent.add(IssuesWire.batch(each));
         }
         parameters.put("batches", sent);
+        final List<BatchResult> arrived = new ArrayList<>();
+        final boolean[] ended = {false};
         try {
-            final Map<String, Object> answer = client.call(IFACE + ".Execute", parameters);
-            return results(answer, batches);
+            line.callMore(
+                    IFACE + ".Execute",
+                    parameters,
+                    access.token(),
+                    true,
+                    eachReply,
+                    mostReplies,
+                    reply -> {
+                        if (ended[0]) {
+                            throw new BuildReaderException(
+                                    "The adapter answered after its last reply");
+                        }
+                        for (final BatchResult each :
+                                IssuesWire.each(reply, "results", IssuesWire::batchResult)) {
+                            final int at = arrived.size();
+                            if (at >= batches.size()
+                                    || !each.batch().equals(batches.get(at).id())) {
+                                throw new BuildReaderException(
+                                        "The adapter answered a result of no batch in its place");
+                            }
+                            arrived.add(scrubbed(each));
+                        }
+                        ended[0] = !IssuesWire.flag(reply, "continues");
+                    });
+            if (!ended[0] || arrived.size() != batches.size()) {
+                throw new BuildReaderException("The adapter ended its results before the last");
+            }
+            return List.copyOf(arrived);
         } catch (VarlinkTimeoutException ex) {
-            return nothingKnown(batches);
+            // A late reply would be read as the answer of the next call.
+            abandon();
+            unanswered(ex, arrived, batches);
+            return known(arrived, batches);
         } catch (VarlinkException ex) {
-            return executeRefused(ex, batches);
-        } catch (BuildReaderException ex) {
-            throw new BuildReaderException(scrubbed(ex.getMessage()));
+            unanswered(ex, arrived, batches);
+            return arrived.isEmpty() ? executeRefused(ex, batches) : known(arrived, batches);
+        } catch (RuntimeException ex) {
+            // The rest of a stream left unread would be taken for the next call's answer.
+            abandon();
+            unanswered(ex, arrived, batches);
+            return known(arrived, batches);
         }
+    }
+
+    /** Logs why the results of a write did not all arrive, the token never. */
+    private void unanswered(
+            final RuntimeException ex, final List<BatchResult> arrived, final List<Batch> batches) {
+        final String name =
+                ex instanceof VarlinkException varlink && varlink.getErrorName() != null
+                        ? varlink.getErrorName() + " " + varlink.getParameters()
+                        : ex.getClass().getName() + ": " + ex.getMessage();
+        LOG.log(
+                System.Logger.Level.WARNING,
+                "issue tracker write: {0} of {1} batch result(s) arrived; the rest is answered"
+                        + " from: {2}",
+                arrived.size(),
+                batches.size(),
+                scrubbed(name));
+    }
+
+    /** The results that arrived, and every command of the batches after them unknown. */
+    private static List<BatchResult> known(
+            final List<BatchResult> arrived, final List<Batch> batches) {
+        final List<BatchResult> results = new ArrayList<>(arrived);
+        results.addAll(nothingKnown(batches.subList(arrived.size(), batches.size())));
+        return results;
+    }
+
+    /** A result without the lent token in any failure it carries. */
+    private BatchResult scrubbed(final BatchResult result) {
+        return switch (result) {
+            case BatchResult.Written written -> {
+                final List<CommandResult> commands = new ArrayList<>();
+                for (final CommandResult each : written.commands()) {
+                    commands.add(
+                            switch (each) {
+                                case CommandResult.Partly partly ->
+                                        new CommandResult.Partly(
+                                                partly.command(), scrubbed(partly.why()));
+                                case CommandResult.Failed failed ->
+                                        new CommandResult.Failed(
+                                                failed.command(), scrubbed(failed.why()));
+                                default -> each;
+                            });
+                }
+                yield new BatchResult.Written(
+                        written.batch(),
+                        commands,
+                        written.created(),
+                        written.comments(),
+                        written.issues());
+            }
+            case BatchResult.NotWritten not ->
+                    new BatchResult.NotWritten(not.batch(), not.command(), scrubbed(not.why()));
+            case BatchResult.Conflict conflict -> conflict;
+        };
+    }
+
+    /** Gives up the line whose replies can no longer be told apart; later calls fail loud. */
+    private void abandon() {
+        line.abandon();
     }
 
     @Override
     public void close() {
-        try {
-            client.close();
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        line.abandon();
     }
 
     // ---------------------------------------------------------------- the reads
 
     private Map<String, Object> parameters() {
         final Map<String, Object> parameters = new LinkedHashMap<>();
-        parameters.put("access", Issues2Wire.access(access));
+        parameters.put("access", IssuesWire.access(access));
         parameters.put("board", board.value());
         return parameters;
     }
 
     private Object schema() {
-        final Map<String, Object> answer = client.call(IFACE + ".Schema", parameters());
-        return Issues2Wire.schema(Issues2Wire.member(answer, "schema"));
+        final Map<String, Object> answer =
+                line.call(IFACE + ".Schema", parameters(), access.token(), false);
+        return IssuesWire.schema(IssuesWire.member(answer, "schema"));
     }
 
     private BoardContent wholeBoard(final Progress progress) {
@@ -160,34 +405,37 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 stream("WholeBoard", parameters(), "issues", progress);
         final List<Issue> issues = new ArrayList<>();
         for (final Map<String, Object> reply : replies) {
-            issues.addAll(Issues2Wire.issues(reply, "issues"));
+            issues.addAll(IssuesWire.issues(reply, "issues"));
         }
         return new BoardContent(issues, lastToken(replies));
     }
 
-    private UnlistedContent unlisted(final View.Unlisted view, final Progress progress) {
-        final Map<String, Object> parameters = parameters();
-        if (view.since() != null) {
-            parameters.put("since", view.since().value());
-        }
+    private UnlistedContent unlisted(final Progress progress) {
         final List<Map<String, Object>> replies =
-                stream("Unlisted", parameters, "changed", progress);
-        final List<Issue> changed = new ArrayList<>();
-        final List<IssueRef> gone = new ArrayList<>();
+                stream("Unlisted", parameters(), "issues", progress);
+        final List<Issue> issues = new ArrayList<>();
         final Map<ScopeRef, Failure> failed = new LinkedHashMap<>();
-        boolean whole = false;
         for (final Map<String, Object> reply : replies) {
-            changed.addAll(Issues2Wire.issues(reply, "changed"));
-            gone.addAll(Issues2Wire.references(reply, "gone"));
-            whole |= Issues2Wire.flag(reply, "whole");
-            for (final Map.Entry<ScopeRef, Failure> each :
-                    Issues2Wire.failed(reply, "failed").entrySet()) {
-                if (failed.put(each.getKey(), scrubbed(each.getValue())) != null) {
-                    throw new BuildReaderException("The adapter answered a scope failed twice");
-                }
+            issues.addAll(IssuesWire.issues(reply, "issues"));
+            failedOnce(reply, failed);
+        }
+        for (final Map<String, Object> reply : replies) {
+            if (reply.containsKey("token")) {
+                throw new BuildReaderException(
+                        "The adapter answered a token to a read of unlisted");
             }
         }
-        return new UnlistedContent(lastToken(replies), changed, gone, whole, failed);
+        return new UnlistedContent(issues, failed);
+    }
+
+    /** Adds a reply's failed scopes, each scrubbed, refusing a scope answered failed twice. */
+    private void failedOnce(final Map<String, Object> reply, final Map<ScopeRef, Failure> failed) {
+        for (final Map.Entry<ScopeRef, Failure> each :
+                IssuesWire.failed(reply, "failed").entrySet()) {
+            if (failed.put(each.getKey(), scrubbed(each.getValue())) != null) {
+                throw new BuildReaderException("The adapter answered a scope failed twice");
+            }
+        }
     }
 
     private IssueSet issues(final View.Issues view, final Progress progress) {
@@ -197,18 +445,18 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             refs.add(each.value());
         }
         parameters.put("refs", refs);
-        parameters.put("related", Issues2Wire.related(view.with()));
+        parameters.put("related", IssuesWire.related(view.with()));
         final List<Map<String, Object>> replies = stream("Issues", parameters, "issues", progress);
         final Map<IssueRef, Issue> issues = new LinkedHashMap<>();
         final List<IssueRef> missing = new ArrayList<>();
         for (final Map<String, Object> reply : replies) {
-            for (final Object each : Issues2Wire.list(reply, "issues")) {
-                final Map.Entry<IssueRef, Issue> asked = Issues2Wire.asked(each);
+            for (final Object each : IssuesWire.list(reply, "issues")) {
+                final Map.Entry<IssueRef, Issue> asked = IssuesWire.asked(each);
                 if (issues.put(asked.getKey(), asked.getValue()) != null) {
                     throw new BuildReaderException("The adapter answered an issue twice");
                 }
             }
-            missing.addAll(Issues2Wire.references(reply, "missing"));
+            missing.addAll(IssuesWire.references(reply, "missing"));
         }
         for (final Map<String, Object> reply : replies) {
             if (reply.containsKey("token")) {
@@ -225,13 +473,15 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 stream("ChangedSince", parameters, "changed", progress);
         final List<Issue> changed = new ArrayList<>();
         final List<IssueRef> gone = new ArrayList<>();
+        final Map<ScopeRef, Failure> failed = new LinkedHashMap<>();
         boolean whole = false;
         for (final Map<String, Object> reply : replies) {
-            changed.addAll(Issues2Wire.issues(reply, "changed"));
-            gone.addAll(Issues2Wire.references(reply, "gone"));
-            whole |= Issues2Wire.flag(reply, "whole");
+            changed.addAll(IssuesWire.issues(reply, "changed"));
+            gone.addAll(IssuesWire.references(reply, "gone"));
+            whole |= IssuesWire.flag(reply, "whole");
+            failedOnce(reply, failed);
         }
-        return new Changes(lastToken(replies), changed, gone, whole);
+        return new Changes(lastToken(replies), changed, gone, whole, failed);
     }
 
     private List<Comment> comments(final View.Comments view) {
@@ -241,7 +491,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 stream("Comments", parameters, null, Progress.NONE);
         final List<Comment> comments = new ArrayList<>();
         for (final Map<String, Object> reply : replies) {
-            comments.addAll(Issues2Wire.each(reply, "comments", Issues2Wire::comment));
+            comments.addAll(IssuesWire.each(reply, "comments", IssuesWire::comment));
         }
         return comments;
     }
@@ -249,8 +499,9 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
     private List<Label> labels(final View.Labels view) {
         final Map<String, Object> parameters = parameters();
         parameters.put("scope", view.scope().value());
-        final Map<String, Object> answer = client.call(IFACE + ".Labels", parameters);
-        return Issues2Wire.each(answer, "labels", Issues2Wire::label);
+        final Map<String, Object> answer =
+                line.call(IFACE + ".Labels", parameters, access.token(), false);
+        return IssuesWire.each(answer, "labels", IssuesWire::label);
     }
 
     /**
@@ -267,17 +518,45 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             final Progress progress) {
         final List<Map<String, Object>> replies = new ArrayList<>();
         final long[] received = {0};
-        client.callMore(
+        try {
+            more(method, parameters, counted, progress, replies, received);
+        } catch (RuntimeException ex) {
+            if (!(ex instanceof VarlinkException named)
+                    || named instanceof VarlinkTimeoutException
+                    || named.getErrorName() == null) {
+                // The rest of a stream left unread would be taken for the next call's answer.
+                abandon();
+            }
+            throw ex;
+        }
+        if (replies.isEmpty() || IssuesWire.flag(replies.getLast(), "continues")) {
+            throw new BuildReaderException("The adapter ended its replies before the last one");
+        }
+        return replies;
+    }
+
+    private void more(
+            final String method,
+            final Map<String, Object> parameters,
+            final @Nullable String counted,
+            final Progress progress,
+            final List<Map<String, Object>> replies,
+            final long[] received) {
+        line.callMore(
                 IFACE + "." + method,
                 parameters,
+                access.token(),
+                false,
+                eachReply,
+                mostReplies,
                 reply -> {
-                    if (!replies.isEmpty() && !Issues2Wire.flag(replies.getLast(), "continues")) {
+                    if (!replies.isEmpty() && !IssuesWire.flag(replies.getLast(), "continues")) {
                         throw new BuildReaderException("The adapter answered after its last reply");
                     }
-                    final boolean continues = Issues2Wire.flag(reply, "continues");
+                    final boolean continues = IssuesWire.flag(reply, "continues");
                     if (counted != null) {
-                        received[0] += Issues2Wire.list(reply, counted).size();
-                        if (Issues2Wire.whole(reply, "read") != received[0]) {
+                        received[0] += IssuesWire.list(reply, counted).size();
+                        if (IssuesWire.whole(reply, "read") != received[0]) {
                             throw new BuildReaderException(
                                     "The adapter counted the issues it sent wrongly");
                         }
@@ -288,40 +567,18 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                                 "The adapter answered a token before its last reply");
                     }
                     replies.add(reply);
-                    return true;
-                },
-                eachReply);
-        if (replies.isEmpty() || Issues2Wire.flag(replies.getLast(), "continues")) {
-            throw new BuildReaderException("The adapter ended its replies before the last one");
-        }
-        return replies;
+                });
     }
 
     private static ChangeToken lastToken(final List<Map<String, Object>> replies) {
-        final @Nullable String token = Issues2Wire.optionalText(replies.getLast(), "token");
+        final @Nullable String token = IssuesWire.optionalText(replies.getLast(), "token");
         if (token == null) {
             throw new BuildReaderException("The adapter answered no token with its last reply");
         }
-        return Issues2Wire.token(token);
+        return IssuesWire.token(token);
     }
 
     // ---------------------------------------------------------------- the write
-
-    private List<BatchResult> results(final Map<String, Object> answer, final List<Batch> batches) {
-        final List<BatchResult> results =
-                Issues2Wire.each(answer, "results", Issues2Wire::batchResult);
-        if (results.size() != batches.size()) {
-            throw new BuildReaderException(
-                    "The adapter answered another number of results than batches sent");
-        }
-        for (int at = 0; at < results.size(); at++) {
-            if (!results.get(at).batch().equals(batches.get(at).id())) {
-                throw new BuildReaderException(
-                        "The adapter answered the results in another order than the batches");
-            }
-        }
-        return List.copyOf(results);
-    }
 
     /** No answer came: what became of each command is unknown. */
     private static List<BatchResult> nothingKnown(final List<Batch> batches) {
@@ -359,7 +616,12 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             }
             return results;
         }
-        throw refusal(ex);
+        if (refusal(ex) instanceof FunctionNotSupported notServed) {
+            // Refused before anything was asked of the tracker.
+            throw notServed;
+        }
+        // Any other error may come after the tracker wrote.
+        return nothingKnown(batches);
     }
 
     // ---------------------------------------------------------------- errors
@@ -394,7 +656,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 return new FunctionNotSupported(scrubbed(function));
             }
             try {
-                final @Nullable Failure failure = Issues2Wire.failure(shortName, said);
+                final @Nullable Failure failure = IssuesWire.failure(shortName, said);
                 if (failure != null) {
                     return new TrackerException(scrubbed(failure));
                 }
@@ -410,7 +672,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
     }
 
     private Failure scrubbed(final Failure failure) {
-        return Issues2Wire.scrubbed(failure, access.token());
+        return IssuesWire.scrubbed(failure, access.token());
     }
 
     /** A text of the adapter's without the token, cut to a length a log takes. */

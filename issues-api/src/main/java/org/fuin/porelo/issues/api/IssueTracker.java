@@ -8,6 +8,13 @@ import org.fuin.porelo.issues.api.view.View;
 /**
  * One board of one tracker, reached with one access. The caller says what it wants read and what it
  * wants changed; the implementation alone decides which requests that takes.
+ *
+ * <p>The implementation alone owns the durable copy of the board, its change tokens, its marks of
+ * the tracker's lists, the handling of lists that lag behind, and the one gate against the
+ * tracker's rate limit. The caller keeps its board in memory, and on disk at most a picture it
+ * shows at start, never a base to judge a token or a change by; it holds no rate-limit clock of its
+ * own and asks again when a {@code RateLimited} failure says. A whole read of the tracker happens
+ * only when the implementation has no copy yet, and is logged with its cause.
  */
 public interface IssueTracker {
 

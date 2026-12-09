@@ -1,2 +1,2 @@
-title: "porelo-issues-api holds the issues contract, its reader for an installed adapter and BoardIssues, which reads up to 100 named issues with their board values in one call."
+title: "porelo-issues-api holds the commands-and-views issues contract: its views, its commands with their results, and the issues, boards and labels they carry."
 type: added

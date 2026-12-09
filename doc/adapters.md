@@ -241,80 +241,89 @@ The administration service writes with the token, each write sent once; a write 
 
 ### Issues and project boards on GitHub
 
-The issues service (`org.fuin.porelo.Issues1`) reads and writes GitHub's issues and the boards of its projects
-(Projects, the second version), with the token lent for each call. The adapter knows nothing of the planner's stories
-or stages: it answers GitHub's issues as the contract's plain issues, and a field's options in GitHub's own words.
+The issues service (`org.fuin.porelo.Issues1`, the commands-and-views interface) reads and writes GitHub's issues and
+the boards of its projects (Projects, the second version), with the token lent for each call. A caller reads views,
+each answered whole, and executes batches of commands. The adapter knows nothing of the planner's stories or stages:
+it answers GitHub's issues as the interface's plain issues, and a field's options in GitHub's own words.
 
-- **A reference** is `<owner>/<repository>#<number>`. **A scope** is a repository's https address, or for a board a
-  project's: `https://github.com/orgs/<org>/projects/<number>`. A project owned by a user is answered `NoSuchScope`,
-  since GitHub's client reads an organization's projects only.
-- **`read`** answers an issue with its labels, assignees, type, sub-issues, the issue it waits for, its parent and
-  its own issue fields. Its state is `open`, `completed` or `not planned`, GitHub's closed reasons, and its
-  transitions are the states an `edit` may move it to. Its version changes with every change of the issue itself and
-  is the same whether a `read` or a board page answered it, so an `edit` at a version from a board page conflicts
-  only when the issue changed.
-- **`board`** reads a project's items in pages of at most 100 issues and 1 MiB, the project's fields and their
-  options on the first page; an item that is a draft or a pull request is left out, and a page GitHub finds too
-  costly is asked again smaller. A project's date and iteration fields are listed, but their values are not yet
-  answered. With `unlisted`, it reads a repository's open issues that are not on the project,
-  with each author and how the author stands to the repository. The adapter keeps one copy of each board per token,
-  made by one walk of its items and taken on by each call that needs it as far as the call's time allows: a board read's
-  pages are cut from it, and a repository's read takes from it which issues are on the board. A create, edit or board
-  write through the adapter keeps the copies of its token: before it, the board's time is read once; after it, exactly
-  the issues it touched are read back with their board values, a hundred a request, and laid on the copy, which is
-  written to its file again. The next read with a token made before the write is then answered as a delta of exactly
-  those issues, without reading the board's items, while the board's time is no later than the latest of them and
-  was the copy's own before the write; GitHub's item list, which may still show an issue as it stood before the write,
-  never wins over what was read back. An issue that could not be read back is read by name at the board's next look,
-  before it answers. A label's write, a failed create and any other token's copies end as before. A read's last page answers its change token; given back, a board unchanged
-  since then is answered `unchanged`. The token carries what it marks, so an adapter started anew judges it: for a
-  board the time GitHub last changed the project with its fields, for a repository its open issues and that time.
-  GitHub moves that time for an item added, removed or archived, a value set, and an issue edited, labelled, typed,
-  assigned, transferred, closed or deleted, but not for a sub-issue or a blocking issue linked. The adapter closes that
-  gap itself: before a board read answers from a copy that was last checked an hour ago or more, one asked with a
-  change token included, and before a copy taken from its file answers, it walks the board's item stamps (times and sub-issue and blocking references, a
-  hundred items a page, by repository side by side) and reads again by id only the issues that are new, changed or
-  linked differently; items gone from the stamps leave the copy. A check that finds a difference makes a new copy, and
-  a read with a token is then answered whole; the old copy stays as it was for the reads already paging through it. A link made on GitHub outside Porelo therefore shows
-  in a whole read within an hour. A check that fails other than by the rate limit drops the copy, and the board is
-  walked anew.
-  A finished copy is also kept in a file per board and token under `$XDG_CACHE_HOME/porelo/adapters/github/boards/`
-  (owner-only, named by a digest that holds no token), so an adapter started anew answers a board unchanged since
-  from it without a walk; a file that is of another version, does not parse, is too large or was made for other
-  fields is deleted and read as absent; a write through the adapter deletes them all and writes again those of the
-  copies it lays its issues on.
-  A board changed since a token of this credential, scope and fields is answered as a delta when the adapter still holds
-  the copy the token's read was made from: the items GitHub's filter shows changed since the token's day are read again,
-  the items that left are found by comparing GitHub's count of items, and the read answers only those issues and the
-  references gone; where that cannot be shown to account for the board's change, it answers the whole board.
-  `Unlisted` reads the open issues not on a board of several repositories in one call, four repositories at a time:
-  each list comes out on the last page unchanged, whole or refused alone, and the issues of all lists are paged in the
-  order asked from a result held in memory for a few minutes; after a rate limit the rest run one by one, and a limit
-  whose wait is longer than 10 seconds fails the whole call.
-  `BoardIssues` reads up to 100 named issues with their board values in batched GraphQL calls by number, answering
-  null for an issue or number GitHub shows none of, and stops before the answer would pass 1 MiB.
-- **`create`** creates an issue, places it on the project `board` names and sets its fields there, links its parent
-  and the issues it waits for. Every field and option is checked before the first write; a step that fails after the
-  issue exists is answered `Refused` naming the step and the issue made.
-- **`edit`** replaces each member given whole at the version read: a stale version is answered `Conflict` and a
-  member, field or option GitHub cannot hold `Refused`, both before anything is written. Its fields are the
-  organization's issue fields; a project's fields are written by `board` writes.
-- **`comment`** posts a comment, and reads an issue's comments in pages; **`labels`** lists a repository's labels and
-  adds one it lacks; **`label-edit`** deletes a label or updates its name, color and description, each found by its
-  name in any case as GitHub finds it. A label the repository lacks is answered as not deleted or as no label, a
-  repository GitHub does not find `NoSuchScope`, and a new name another label holds `Refused` naming `name`.
-- **`board` writes** take up to 100 changes, each sent once and answered by its own outcome: `add` places an issue
-  on the project, `keep` sets fields of one on it, `remove` takes it off (one already off is done). A field the
-  project lacks is set on the organization's issue field of that name, such as GitHub's Priority; a name neither
-  holds is refused.
-- **How an edit reaches GitHub:** the members that change (title, body, type, labels, assignees and the issue's own
-  fields) go in one REST update of the issue. That update replaces every issue field value the issue holds, so the
-  values not changed are sent back as they stand, and a value of a kind the update cannot carry, such as a
-  multi-select's, is refused naming its field before anything is written. A project's field values go in GraphQL
-  mutations of at most 10 values; a parent, a sub-issue and an issue waited for are each linked by one REST call.
+- **A reference** is `<owner>/<repository>#<number>`. **A board** is a project's address,
+  `https://github.com/orgs/<org>/projects/<number>`; a scope is a repository's address. Every issue is made the same
+  way whichever view read it, so its version is the same in every view. A version covers the issue's content alone,
+  its own parts and its board fields, never GitHub's update time: a comment moves that time but no time of the board,
+  so a version holding it would change unseen by `ChangedSince`. A version of an earlier form names no part as
+  unchanged.
+- **The views.** `WholeBoard` answers the board's items, then the open issues of its repositories that are no items
+  of it, then the issues outside the board that one of them waits for; `onBoard` tells them apart. `ChangedSince`
+  answers what changed since a token across the same three: the board's items, the open issues of its repositories
+  that are no items, and the issues off the board that an item waits on. `Issues` reads named issues, a hundred a
+  request; `Unlisted` the open issues of the board's repositories that are no items, each repository's list on its
+  own and a list that fails named failed alone; `Comments` an issue's comments, `Labels` a repository's labels, and
+  `Schema` the board's fields.
+- **The board copy.** The adapter keeps one copy of each board per token, made by one walk of its items, a hundred a
+  page, and taken on by each call that needs it as far as the call's time allows. A finished copy is also kept in a
+  file per board and token under `$XDG_CACHE_HOME/porelo/adapters/github/boards/` (owner-only, named by a digest
+  that holds no token, written under a temporary name and moved into place whole). The file is written again after
+  every change the copy takes on, a delta or a write through the adapter, so an adapter started anew takes the copy
+  on from it; a file of another version, unparsable, too large or made for other fields is deleted and read as
+  absent. Before a whole board read answers from a copy taken from its file or last checked an hour ago or more, the
+  adapter walks the board's item stamps (times, and sub-issue and blocking references, a hundred items a page) and
+  reads again by id only the issues that are new, changed or linked differently, since GitHub moves no time for a
+  sub-issue or a blocking issue linked.
+- **A token is a position in the copy.** A token is a short handle, 36 characters at any board size, within the
+  interface's bound for a change token. What it stands for (the time GitHub last changed the project, a digest of its
+  fields, and each repository's list mark) is kept by the adapter beside the board copy's file, the last 256 of them
+  per board and credential, owner-only. `ChangedSince` places a token by its handle on the copy that its read was
+  answered from, and answers only what changed since then. A token that cannot be placed (malformed, of another
+  board or credential, dropped for newer ones, or whose copy is gone) is answered `whole` from the copy, never an
+  error; a poll whose marks cannot be kept fails with the cause and answers no token, so the caller keeps its own.
+- **A poll first looks** at the board and its repositories in one GraphQL request, 50 repositories a request: the
+  project's last change and count of items, and each repository's open issues counted with the time of the newest.
+  A repository's list of open issues is asked again only when that count or time moved, without its tag since the look
+  already saw it change, or by the tag its token kept when the look cannot vouch for it; a list whose mark stands is
+  as it was, whatever the board's time did. A whole read marks every list with a second look right after them, so its
+  first poll is a quiet one too. A list's issue is told only when it is new to the list or its version differs from the
+  one kept beside the board copy's file under the list's tag that
+  the caller's token holds, so a comment, which moves an issue's time but not its version, is not
+  told; with no version kept it is told. An off-board issue an item waits on is read again by name unless it is open
+  in a repository whose mark stands. A poll that finds the board and every repository as marked reads nothing else but the
+  board's fields, once: no change to a field's definition moves the project's time, and setting a field's options
+  anew gives every option a new id and empties every item's value of that field, so a poll whose fields' digest
+  differs from its token's treats the board as changed.
+- **A time settles after a minute.** GitHub's times are to the second, so a time less than a minute before GitHub's
+  own answer time (its `Date`) is not trusted as a mark: a change by someone else in the same second could follow it.
+  The first poll after a write through the adapter therefore checks the board by its page tags and the written
+  repositories' lists, and the next confirms the copy once; after that a quiet board is the look and the fields again. A
+  write sends its values on the fields its copy keeps; GitHub refuses a value on an id it no longer knows, and that
+  value is sent once more on the fields read anew, which the copy keeps from then on.
+- **What changed** on the board, when the project's time or count of items moved or a repository's mark did, is found
+  by the board's REST item list, every page asked with the tag the copy kept for it, twelve pages at once through the
+  one rate gate: a page answered 304 is as it was and costs no request of GitHub's limit. A changed item, an existing
+  issue added to the board or an item removed costs one page answered 200 and the rest answer 304. An issue opened or
+  closed in a repository changes every page that holds an item of that repository, since each item carries the
+  repository's count of open issues; one opened on the board costs those pages and one read by name of the new
+  issue. On a page answered anew the items whose summary differs from the copy's are read again by number; items the
+  list no longer names left the board. GitHub's search filter is never asked. A delta is believed only when it
+  accounts for the board's own time: the newest of the changed items reaches it, an item left, the adapter's own
+  writes reach it, or the stamps explain it; else the read answers the whole board. Every issue answered is read by
+  name first, so none is older than that read would show it.
+- **`execute`** carries out the batches of one call through the executor, in this order: one read of the issues the
+  batches expect or name, a hundred a request, with a look at the board's time and count of items side by side with it;
+  each batch's expectations checked on that read, a batch whose check fails written not at all (`Conflict`); one REST
+  request per issue created; one REST update per issue whose open state, assignees, labels or type change; the
+  GraphQL item changes of all batches (texts, board values, column, rank, links, comments), several mutations side
+  by side; one REST request per other comment and per label change; and one read back of every issue written, laid
+  on the copy. The copy is told only of these writes when the look found the board as the copy holds it; otherwise
+  the next read asks GitHub. A failure before the first write answers every batch `NotWritten`; after it, each
+  command is answered as it stands, and a part sent without an answer is never sent again.
+- **Labels** are created, updated and deleted by the commands `CreateLabel`, `UpdateLabel` and `DeleteLabel`.
 
-Every write is sent once; a write whose answer is lost is `WriteOutcomeUnknown`, and the caller reads before it sends
-again. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
+`execute` never throws once its batches are sent: a batch whose result did not arrive has every command `Unknown`,
+and the caller reads before it writes again. Porelo's side, the installed tracker, reaches the adapter through
+Porelo's installed service, which starts the adapter again when its process ended. A call asked with `more` takes at
+most 1024 replies, one call at a time per tracker; while the tracker works the adapter sends a reply of nothing new
+at least every 10 seconds, so a read or batch of any length never waits longer than that for a reply. A result too
+large for one reply is sent without its issues, then with its failures' words cut; a reply never holds the lent
+token. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
 with GitHub's wait before asking anything, and it spaces the issues and comments it creates as GitHub asks of content
 writes. No token appears in a log line or a failure.
 

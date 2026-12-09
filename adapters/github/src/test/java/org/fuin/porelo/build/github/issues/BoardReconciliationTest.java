@@ -283,9 +283,8 @@ class BoardReconciliationTest {
                             assertThat(issue.title()).isEqualTo("Edited on GitHub");
                         });
         assertThat(scene.projects.reads("projectItems"))
-                .as("a filtered page and a count, no walk of the board")
-                .allSatisfy(read -> assertThat(read.arguments().get(2)).isNull())
-                .hasSize(2);
+                .as("no item page of GitHub's GraphQL, no walk of the board")
+                .isEmpty();
     }
 
     @Test
@@ -297,7 +296,9 @@ class BoardReconciliationTest {
         edited.title = "Edited on GitHub";
         edited.updatedAt = NOW.plusSeconds(60);
         publish();
-        clock.pass(Duration.ofMinutes(11));
+        // The copy from its file keeps its last check's time, so the check falls due as it would
+        // have in memory.
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.reads.clear();
 
         final Map<String, TrackerIssue> due = read();
@@ -315,7 +316,9 @@ class BoardReconciliationTest {
         // Harm: a check that reads every item again, as costly as the walk it is to save.
         fill(250);
         read();
-        clock.pass(Duration.ofMinutes(11));
+        // The copy from its file keeps its last check's time, so the check falls due as it would
+        // have in memory.
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.reads.clear();
 
         final Map<String, TrackerIssue> due = read();
@@ -329,12 +332,14 @@ class BoardReconciliationTest {
     }
 
     @Test
-    void aCopyTakenFromItsFileIsReconciledBeforeItAnswers() {
-        // Harm: a restarted adapter answering a change made while it was down as if none was.
+    void aCopyTakenFromItsFileIsReconciledBeforeItAnswersOnceItsCheckIsDue() {
+        // Harm: a restarted adapter answering a change no time shows, made while it was down, as
+        // if none was, past the interval its last check allows.
         fill(40);
         read();
         built.get(8).children = List.of(ref("I_9", 9));
         publish();
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.reads.clear();
 
         final Map<String, TrackerIssue> restarted = read(startAdapter());
@@ -354,7 +359,9 @@ class BoardReconciliationTest {
         read();
         built.get(8).children = List.of(ref("I_9", 9));
         publish();
-        clock.pass(Duration.ofMinutes(11));
+        // The copy from its file keeps its last check's time, so the check falls due as it would
+        // have in memory.
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.reads.clear();
         scene.projects.failingOnce.put(
                 "projectItemStamps",
@@ -375,7 +382,9 @@ class BoardReconciliationTest {
         // Harm: a rate limit dropping a good copy, so the next read walks the whole board again.
         fill(40);
         read();
-        clock.pass(Duration.ofMinutes(11));
+        // The copy from its file keeps its last check's time, so the check falls due as it would
+        // have in memory.
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.failingOnce.put(
                 "projectItemStamps",
                 GitHubException.of(FailureKind.RATE_LIMITED, "API rate limit exceeded", null));
@@ -414,7 +423,9 @@ class BoardReconciliationTest {
         built.get(7).title = "Edited on GitHub";
         built.get(7).updatedAt = NOW.plusSeconds(60);
         publish();
-        clock.pass(Duration.ofMinutes(11));
+        // The copy from its file keeps its last check's time, so the check falls due as it would
+        // have in memory.
+        clock.pass(BoardCopies.RECONCILE_EVERY.plusMinutes(1));
         scene.projects.reads.clear();
 
         final Map<String, TrackerIssue> due = read();

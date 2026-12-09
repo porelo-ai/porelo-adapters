@@ -1,0 +1,2398 @@
+package org.fuin.porelo.build.github.tracker;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.fuin.porelo.build.github.issues.BoardBefore;
+import org.fuin.porelo.build.github.issues.BoardIssueReads;
+import org.fuin.porelo.build.github.issues.BoardWrites;
+import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.Pace;
+import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
+import org.fuin.porelo.build.github.issues.References;
+import org.fuin.porelo.build.github.issues.SideBySideChanges;
+import org.fuin.porelo.build.github.issues.WriteLaying;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.model.IssueComment;
+import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
+import org.fuin.porelo.forge.github.model.IssuesCreateRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateLabelRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequestAssigneesInner;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequestAssigneesInnerOneOf;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequestIssueFieldValuesInner;
+import org.fuin.porelo.forge.github.model.IssuesUpdateRequestTypeOneOf;
+import org.fuin.porelo.issues.api.Failure;
+import org.fuin.porelo.issues.api.command.Batch;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.command.Expectation;
+import org.fuin.porelo.issues.api.command.Members;
+import org.fuin.porelo.issues.api.command.Position;
+import org.fuin.porelo.issues.api.model.CloseReason;
+import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.CommentRef;
+import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.FieldValue;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueId;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.LocalId;
+import org.fuin.porelo.issues.api.model.Part;
+import org.fuin.porelo.issues.api.model.ScopeRef;
+import org.fuin.porelo.issues.api.model.Version;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Carries out the batches of one {@code execute} on a GitHub board: it reads every issue the
+ * batches expect or name once, checks each batch's expectations on that read and writes nothing of
+ * a batch whose check fails, merges what survives of all batches into as few requests as GitHub
+ * takes, writes them, reads back every issue touched once, and answers each batch on its own.
+ *
+ * <p>The requests, in their order:
+ *
+ * <ol>
+ *   <li>one read of the issues named, 100 a request, none when nothing needs reading;
+ *   <li>one REST request per issue created;
+ *   <li>one REST issue update per issue whose open state, assignees, labels or type change, since
+ *       REST takes those by name where GraphQL wants node ids nobody read;
+ *   <li>the GraphQL item changes of all batches (texts, board values, column, rank, links,
+ *       comments) through the client's {@code changeIssues}, one call per round: a second round
+ *       only for values of an item added to the board in the first, or a change of a target one
+ *       already in the round holds;
+ *   <li>one REST request per comment on an issue nothing else read, and per label list change;
+ *   <li>one read back of every issue a written batch named, when anything was written.
+ * </ol>
+ *
+ * <p>It never throws for what GitHub answered: a failure before the first write answers every batch
+ * {@code NotWritten}, a failure after it answers each command truthfully. A batch sends nothing
+ * more once one of its parts did not stand; a part sent without an answer is never sent again.
+ */
+final class Executor {
+
+    private Executor() {}
+
+    /**
+     * Carries out batches.
+     *
+     * @param call The call, with its clients and token.
+     * @param pace The pace every request goes through.
+     * @param fields The board's fields as GitHub holds them: its node id, field and option ids.
+     * @param board The board as an issue's values need it.
+     * @param batches The batches, independent of each other.
+     * @return One result per batch, in the order given.
+     */
+    static List<BatchResult> execute(
+            final IssueCall call,
+            final Pace pace,
+            final ProjectFieldsRead fields,
+            final IssueModel.Board board,
+            final List<Batch> batches) {
+        return execute(call, pace, fields, board, batches, WriteLaying.NONE);
+    }
+
+    /**
+     * Carries out batches and lays what they wrote on the adapter's board copy.
+     *
+     * @param call The call, with its clients and token.
+     * @param pace The pace every request goes through.
+     * @param fields The board's fields as GitHub holds them: its node id, field and option ids.
+     * @param board The board as an issue's values need it.
+     * @param batches The batches, independent of each other.
+     * @param laying Where the issues written are laid.
+     * @return One result per batch, in the order given.
+     */
+    static List<BatchResult> execute(
+            final IssueCall call,
+            final Pace pace,
+            final ProjectFieldsRead fields,
+            final IssueModel.Board board,
+            final List<Batch> batches,
+            final WriteLaying laying) {
+        return execute(call, pace, fields, board, batches, laying, null);
+    }
+
+    /**
+     * Carries out batches on fields kept from an earlier read, and lays what they wrote on the
+     * adapter's board copy.
+     *
+     * @param call The call, with its clients and token.
+     * @param pace The pace every request goes through.
+     * @param fields The board's fields as a copy kept them.
+     * @param board The board as an issue's values need it.
+     * @param batches The batches, independent of each other.
+     * @param laying Where the issues written are laid.
+     * @param fresh Reads the board's fields anew, once, when GitHub refuses a field's value sent on
+     *     the kept ones; null when the fields were just read.
+     * @return One result per batch, in the order given.
+     */
+    static List<BatchResult> execute(
+            final IssueCall call,
+            final Pace pace,
+            final ProjectFieldsRead fields,
+            final IssueModel.Board board,
+            final List<Batch> batches,
+            final WriteLaying laying,
+            final @Nullable Supplier<ProjectFieldsRead> fresh) {
+        return new Run(call, pace, fields, board, batches, laying, fresh).run();
+    }
+
+    /**
+     * Whether fields kept from an earlier read name every column, field and option the batches set,
+     * so a run can go on them without reading the board's fields anew.
+     *
+     * @param fields The fields kept.
+     * @param batches The batches.
+     * @return Whether the fields name all the batches set.
+     */
+    static boolean holds(final ProjectFieldsRead fields, final List<Batch> batches) {
+        final IssueModel.Board board = Schemas.board(fields);
+        for (final Batch batch : batches) {
+            for (final Command command : batch.commands()) {
+                final boolean named =
+                        switch (command) {
+                            case Command.MoveTo move -> board.columns().contains(move.column());
+                            case Command.SetField set -> {
+                                final ProjectFieldsRead.@Nullable Field field =
+                                        fields.field(set.field().value());
+                                yield field != null
+                                        && (!(set.value() instanceof FieldValue.Option option)
+                                                || field.options().containsKey(option.name()));
+                            }
+                            default -> true;
+                        };
+                if (!named) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** One command of one batch, and what became of its parts. */
+    private static final class Job {
+
+        final int batch;
+
+        final Command command;
+
+        final List<Outcomes.Result> parts = new ArrayList<>();
+
+        boolean unchanged;
+
+        @Nullable CommentRef comment;
+
+        Job(final int batch, final Command command) {
+            this.batch = batch;
+            this.command = command;
+        }
+
+        @Nullable Part part() {
+            return command instanceof Command.Edit edit ? edit.part() : null;
+        }
+    }
+
+    /** What a piece of the GraphQL write is. */
+    private enum Kind {
+        /** An issue's title, merged with its body into one text change. */
+        TITLE,
+        /** An issue's body. */
+        BODY,
+        /** An issue put on the board; one for every command that needs it. */
+        ADD,
+        /** A change of the issue's item, sent once its item is known. */
+        ITEM,
+        /** Any other change. */
+        OTHER
+    }
+
+    /**
+     * One piece of one command's GraphQL write.
+     *
+     * @param job The command.
+     * @param kind What it is.
+     * @param issue The issue's key.
+     * @param node The issue's node id.
+     * @param key What GitHub takes one change of in a request.
+     * @param text The title or body of a text piece.
+     * @param make The change, given the issue's item where it needs one.
+     */
+    private record Piece(
+            Job job,
+            Kind kind,
+            String issue,
+            String node,
+            String key,
+            @Nullable String text,
+            Function<@Nullable String, GitHubGraphQl.ItemChange> make) {}
+
+    /** The pieces one change of a request carries: several for a text or an issue added. */
+    private static final class Group {
+
+        final String key;
+
+        final List<Piece> pieces = new ArrayList<>();
+
+        @Nullable String title;
+
+        @Nullable String body;
+
+        Group(final String key) {
+            this.key = key;
+        }
+
+        boolean takes(final Piece piece) {
+            final Kind kind = pieces.getFirst().kind();
+            return switch (piece.kind()) {
+                case ADD -> kind == Kind.ADD;
+                case TITLE -> (kind == Kind.TITLE || kind == Kind.BODY) && title == null;
+                case BODY -> (kind == Kind.TITLE || kind == Kind.BODY) && body == null;
+                case ITEM, OTHER -> false;
+            };
+        }
+
+        void add(final Piece piece) {
+            pieces.add(piece);
+            if (piece.kind() == Kind.TITLE) {
+                title = piece.text();
+            } else if (piece.kind() == Kind.BODY) {
+                body = piece.text();
+            }
+        }
+    }
+
+    /**
+     * What one REST issue update carries for one command; null where it sets nothing.
+     *
+     * @param job The command.
+     * @param state The open state.
+     * @param reason The reason of a close.
+     * @param labels The labels, by name.
+     * @param assignees The assignees, by login.
+     * @param type The type, by name.
+     */
+    private record RestPart(
+            Job job,
+            IssuesUpdateRequest.@Nullable StateEnum state,
+            IssuesUpdateRequest.@Nullable StateReasonEnum reason,
+            @Nullable List<String> labels,
+            @Nullable List<String> assignees,
+            @Nullable String type) {}
+
+    /** An issue a batch created. */
+    private record Created(IssueRef ref, String node, Issue model) {}
+
+    private static final class Run {
+
+        private final IssueCall call;
+
+        private final Pace pace;
+
+        /** The board's fields, read anew once when GitHub refused a value sent on kept ones. */
+        private ProjectFieldsRead fields;
+
+        /** Reads the fields anew; null once read, or when they were read for this run. */
+        private @Nullable Supplier<ProjectFieldsRead> fresh;
+
+        /**
+         * Why the fields could not be read anew to send a refused value again; null if they were.
+         */
+        private @Nullable String rereadFailed;
+
+        private final IssueModel.Board board;
+
+        private final List<Batch> batches;
+
+        private final BoardIssueReads reads;
+
+        private final WriteLaying laying;
+
+        private final @Nullable BatchResult[] results;
+
+        private final boolean[] stopped;
+
+        private final List<List<Job>> jobs = new ArrayList<>();
+
+        /** The issues as read before any write, by key. */
+        private final Map<String, Issue> now = new HashMap<>();
+
+        /** Every node id known, by an issue's key. */
+        private final Map<String, String> nodes = new HashMap<>();
+
+        /** Every board item known, by its issue's key. */
+        private final Map<String, String> items = new HashMap<>();
+
+        /** The issues made, by batch and local id. */
+        private final Map<String, Created> created = new HashMap<>();
+
+        private final Map<String, List<RestPart>> updates = new LinkedHashMap<>();
+
+        /** The issue each update is of, as the caller named it. */
+        private final Map<String, IssueRef> updated = new HashMap<>();
+
+        private final List<Piece> pieces = new ArrayList<>();
+
+        private final List<Job> rest = new ArrayList<>();
+
+        /**
+         * The organization's issue fields each command sets that the board holds no field of, by
+         * name; {@code ""} clears one.
+         */
+        private final Map<Job, Map<String, String>> ownFields = new HashMap<>();
+
+        /** Each owner's issue fields, read at most once a run. */
+        private final Map<String, List<org.fuin.porelo.forge.github.model.IssueField>> issueFields =
+                new HashMap<>();
+
+        /** Whether anything may have changed an issue, so it is read back. */
+        private boolean wrote;
+
+        /**
+         * Whether every write went as item changes that read their items back, so the issues need
+         * no read back of their own; a REST write or a comment round reads nothing back.
+         */
+        private boolean onlyReadBack = true;
+
+        /** The issues, by key, a change of which GitHub saved. */
+        private final Set<String> changed = new HashSet<>();
+
+        /** The issues, by key, a change of which may or may not stand. */
+        private final Set<String> uncertain = new HashSet<>();
+
+        /** The board as a look found it before the writes, or null when none did. */
+        private @Nullable BoardBefore before;
+
+        /** The latest time GitHub gave a write that read its items back, or null before one. */
+        private @Nullable Instant writtenAt;
+
+        /** The latest item each issue's changes read back, by the issue's key. */
+        private final Map<String, GitHubGraphQl.ProjectItem> backItems = new HashMap<>();
+
+        Run(
+                final IssueCall call,
+                final Pace pace,
+                final ProjectFieldsRead fields,
+                final IssueModel.Board board,
+                final List<Batch> batches,
+                final WriteLaying laying,
+                final @Nullable Supplier<ProjectFieldsRead> fresh) {
+            this.call = call;
+            this.laying = laying;
+            this.pace = pace;
+            this.fields = fields;
+            this.fresh = fresh;
+            this.board = board;
+            this.batches = List.copyOf(batches);
+            this.reads = new BoardIssueReads(pace);
+            this.results = new BatchResult[batches.size()];
+            this.stopped = new boolean[batches.size()];
+            for (int b = 0; b < batches.size(); b++) {
+                final List<Job> own = new ArrayList<>();
+                for (final Command command : batches.get(b).commands()) {
+                    own.add(new Job(b, command));
+                }
+                jobs.add(own);
+            }
+        }
+
+        List<BatchResult> run() {
+            final List<IssueRef> first = named();
+            final @Nullable Failure failed;
+            if (laying == WriteLaying.NONE || first.isEmpty()) {
+                failed = read(first);
+            } else {
+                // The board's look goes side by side with the read before, so it costs no wait:
+                // the copy is told only of these writes when nobody else changed the board.
+                final BoardBefore.Beside<@Nullable Failure> both =
+                        BoardBefore.beside(call, pace, fields.projectId(), () -> read(first));
+                failed = both.read();
+                before = both.before();
+            }
+            if (failed != null) {
+                for (int b = 0; b < batches.size(); b++) {
+                    results[b] = new BatchResult.NotWritten(batches.get(b).id(), null, failed);
+                }
+                return answer(Map.of());
+            }
+            for (int b = 0; b < batches.size(); b++) {
+                results[b] = check(b, batches.get(b));
+            }
+            create();
+            plan();
+            sendUpdates();
+            sendPieces();
+            sendRest();
+            return answer(readBack());
+        }
+
+        // ---------------------------------------------------------------- the read before
+
+        /** Every issue an expectation or a command other than a comment names. */
+        private List<IssueRef> named() {
+            final Map<String, IssueRef> named = new LinkedHashMap<>();
+            for (final Batch batch : batches) {
+                for (final Expectation expectation : batch.expectations()) {
+                    named.putIfAbsent(key(expectation.issue()), expectation.issue());
+                }
+                for (final Command command : batch.commands()) {
+                    if (command instanceof Command.AddComment
+                            || !(command instanceof Command.OnIssue)) {
+                        continue;
+                    }
+                    for (final IssueId id : mentioned(command)) {
+                        if (id instanceof IssueRef ref) {
+                            named.putIfAbsent(key(ref), ref);
+                        }
+                    }
+                }
+            }
+            return List.copyOf(named.values());
+        }
+
+        /** Reads issues into what is known; answers the failure of a read that failed. */
+        private @Nullable Failure read(final List<IssueRef> refs) {
+            if (refs.isEmpty()) {
+                return null;
+            }
+            try {
+                final List<BoardIssueReads.@Nullable Placed> placed =
+                        reads.readBack(call, fields, refs.stream().map(IssueRef::value).toList());
+                for (int at = 0; at < placed.size(); at++) {
+                    final BoardIssueReads.@Nullable Placed one = placed.get(at);
+                    if (one == null) {
+                        continue;
+                    }
+                    final String key = key(refs.get(at));
+                    now.put(key, IssueModel.of(one.issue(), one.itemId() != null, board));
+                    nodes.put(key, one.issueId());
+                    final @Nullable String item = one.itemId();
+                    if (item != null) {
+                        items.put(key, item);
+                    }
+                    one.links().forEach((ref, node) -> nodes.putIfAbsent(lower(ref), node));
+                }
+                return null;
+            } catch (final RuntimeException e) {
+                return Outcomes.ofRead(e, "board " + fields.projectId());
+            }
+        }
+
+        // ---------------------------------------------------------------- the check
+
+        /** Answers a batch that is not written, or null for one that passed its check. */
+        private @Nullable BatchResult check(final int b, final Batch batch) {
+            final Map<IssueRef, Set<Part>> changed = new LinkedHashMap<>();
+            final List<Issue> standing = new ArrayList<>();
+            for (final Expectation expectation : batch.expectations()) {
+                final @Nullable Issue issue = now.get(key(expectation.issue()));
+                if (issue == null) {
+                    return new BatchResult.NotWritten(
+                            batch.id(), null, missing(expectation.issue()));
+                }
+                final @Nullable Set<Part> differ = differ(expectation, issue);
+                if (differ != null) {
+                    changed.merge(
+                            expectation.issue(),
+                            differ,
+                            (one, other) -> {
+                                final Set<Part> both = new LinkedHashSet<>(one);
+                                both.addAll(other);
+                                return both;
+                            });
+                    if (!standing.contains(issue)) {
+                        standing.add(issue);
+                    }
+                }
+            }
+            if (!changed.isEmpty()) {
+                return new BatchResult.Conflict(batch.id(), changed, standing);
+            }
+            final Set<LocalId> made = new HashSet<>();
+            for (final Command command : batch.commands()) {
+                final @Nullable Failure invalid = invalid(command, made);
+                if (invalid != null) {
+                    return new BatchResult.NotWritten(batch.id(), command.id(), invalid);
+                }
+                if (command instanceof Command.CreateIssue create) {
+                    made.add(create.as());
+                }
+            }
+            return null;
+        }
+
+        /** The parts that no longer stand as expected, or null when the expectation holds. */
+        private @Nullable Set<Part> differ(final Expectation expectation, final Issue issue) {
+            final @Nullable Set<Part> changed =
+                    Fingerprints.changed(expectation.seen(), issue, board.kinds().keySet());
+            if (expectation.parts().isEmpty()) {
+                if (expectation.seen().equals(issue.version())) {
+                    return null;
+                }
+                // The whole issue also counts what no part holds, such as a comment.
+                return changed == null ? own() : changed;
+            }
+            if (changed == null) {
+                // A version not made here tells no part unchanged.
+                return expectation.parts();
+            }
+            final Set<Part> differ = new LinkedHashSet<>(expectation.parts());
+            differ.retainAll(changed);
+            return differ.isEmpty() ? null : differ;
+        }
+
+        /** What makes a command impossible before anything is sent, or null. */
+        private @Nullable Failure invalid(final Command command, final Set<LocalId> made) {
+            if (command instanceof Command.OnIssue on
+                    && !(command instanceof Command.AddComment)
+                    && !(command instanceof Command.CreateIssue)
+                    && on.issue() instanceof IssueRef ref
+                    && !now.containsKey(key(ref))) {
+                return missing(ref);
+            }
+            final List<IssueId> named = mentioned(command);
+            final boolean onOne =
+                    command instanceof Command.OnIssue && !(command instanceof Command.CreateIssue);
+            for (final IssueId id : onOne ? named.subList(1, named.size()) : named) {
+                if (id instanceof LocalId local && !made.contains(local)) {
+                    return new Failure.Invalid(
+                            part(command), "No issue made before it is named " + local + ".");
+                }
+                if (id instanceof IssueRef ref
+                        && !now.containsKey(key(ref))
+                        && !removed(command, ref)) {
+                    return missing(ref);
+                }
+                if (command instanceof Command.OnIssue on && same(id, on.issue())) {
+                    return new Failure.Invalid(part(command), "An issue cannot link itself.");
+                }
+            }
+            return switch (command) {
+                case Command.CreateIssue create ->
+                        repository(create.scope()) == null
+                                ? new Failure.Invalid(null, "No repository: " + create.scope())
+                                : create.title().isBlank()
+                                        ? new Failure.Invalid(Part.Own.TITLE, "A title is blank.")
+                                        : null;
+                case Command.SetTitle title ->
+                        title.title().isBlank()
+                                ? new Failure.Invalid(Part.Own.TITLE, "A title is blank.")
+                                : null;
+                case Command.MoveTo move -> column(move.column()) == null ? noColumn(move) : null;
+                case Command.SetField field -> field(field);
+                case Command.Rank rank -> rank(rank);
+                case Command.CreateLabel label -> scoped(label.scope());
+                case Command.UpdateLabel label -> scoped(label.scope());
+                case Command.DeleteLabel label -> scoped(label.scope());
+                default -> null;
+            };
+        }
+
+        private boolean removed(final Command command, final IssueRef ref) {
+            // Removing a link to an issue that is gone leaves nothing to remove.
+            final @Nullable Members<IssueId> members =
+                    switch (command) {
+                        case Command.SetChildren children -> children.children();
+                        case Command.SetBlockers blockers -> blockers.blockedBy();
+                        default -> null;
+                    };
+            return members instanceof Members.Changed<IssueId> changed
+                    && changed.removed().contains(ref)
+                    && !changed.added().contains(ref);
+        }
+
+        private @Nullable Failure scoped(final ScopeRef scope) {
+            return repository(scope) == null
+                    ? new Failure.Invalid(null, "No repository: " + scope)
+                    : null;
+        }
+
+        private Failure noColumn(final Command.MoveTo move) {
+            return new Failure.Invalid(
+                    Part.Own.COLUMN, "The board has no column named " + move.column() + ".");
+        }
+
+        private @Nullable Failure field(final Command.SetField set) {
+            final Part part = set.part();
+            final ProjectFieldsRead.@Nullable Field field = fields.field(set.field().value());
+            if (field == null) {
+                return ownField(set);
+            }
+            final @Nullable FieldValue value = set.value();
+            if (value == null) {
+                return null;
+            }
+            final boolean fits =
+                    switch (value) {
+                        case FieldValue.Text text -> "TEXT".equals(field.dataType());
+                        case FieldValue.Number number -> "NUMBER".equals(field.dataType());
+                        case FieldValue.Option option ->
+                                "SINGLE_SELECT".equals(field.dataType())
+                                        && field.options().containsKey(option.name());
+                        // The forge client clears a date or iteration but sets neither.
+                        case FieldValue.Date date -> false;
+                        case FieldValue.Iteration iteration -> false;
+                    };
+            return fits
+                    ? null
+                    : new Failure.Invalid(
+                            part, "The field " + set.field() + " cannot hold " + value + ".");
+        }
+
+        /**
+         * Whether the organization's issue field of a name the board holds no field of can hold the
+         * value; refused as no field of the board when the organization holds none either.
+         */
+        private @Nullable Failure ownField(final Command.SetField set) {
+            final Part part = set.part();
+            final Failure none =
+                    new Failure.Invalid(part, "The board has no field " + set.field() + ".");
+            if (!(set.issue() instanceof IssueRef ref)) {
+                // An issue the batch makes is checked by GitHub's answer to its update.
+                return null;
+            }
+            final List<org.fuin.porelo.forge.github.model.IssueField> known;
+            try {
+                known = issueFields(References.issue(ref.value()).owner());
+            } catch (final RuntimeException e) {
+                final @Nullable Failure failed = Outcomes.thrown(e, part).failure();
+                return failed != null
+                        ? failed
+                        : new Failure.Unreachable(
+                                "GitHub's issue fields could not be read: " + Outcomes.words(e));
+            }
+            final org.fuin.porelo.forge.github.model.@Nullable IssueField field =
+                    known.stream()
+                            .filter(each -> set.field().value().equals(each.name()))
+                            .findFirst()
+                            .orElse(null);
+            if (field == null) {
+                return none;
+            }
+            final @Nullable FieldValue value = set.value();
+            final org.fuin.porelo.forge.github.model.IssueField.@Nullable DataTypeEnum type =
+                    field.dataType();
+            final boolean fits =
+                    switch (value) {
+                        case null -> true;
+                        case FieldValue.Text text ->
+                                type
+                                                == org.fuin.porelo.forge.github.model.IssueField
+                                                        .DataTypeEnum.TEXT
+                                        || type
+                                                == org.fuin.porelo.forge.github.model.IssueField
+                                                        .DataTypeEnum.DATE;
+                        case FieldValue.Number number ->
+                                type
+                                        == org.fuin.porelo.forge.github.model.IssueField
+                                                .DataTypeEnum.NUMBER;
+                        case FieldValue.Option option ->
+                                type
+                                                == org.fuin.porelo.forge.github.model.IssueField
+                                                        .DataTypeEnum.SINGLE_SELECT
+                                        && Objects.requireNonNullElse(
+                                                        field.options(),
+                                                        List
+                                                                .<org.fuin.porelo.forge.github.model
+                                                                                .IssueFieldOptionsInner>
+                                                                        of())
+                                                .stream()
+                                                .anyMatch(
+                                                        each -> option.name().equals(each.name()));
+                        case FieldValue.Date date -> false;
+                        case FieldValue.Iteration iteration -> false;
+                    };
+            return fits
+                    ? null
+                    : new Failure.Invalid(
+                            part, "The field " + set.field() + " cannot hold " + value + ".");
+        }
+
+        /** An owner's issue fields, read once a run; none for an owner that is no organization. */
+        private List<org.fuin.porelo.forge.github.model.IssueField> issueFields(
+                final String owner) {
+            final @Nullable List<org.fuin.porelo.forge.github.model.IssueField> held =
+                    issueFields.get(owner);
+            if (held != null) {
+                return held;
+            }
+            List<org.fuin.porelo.forge.github.model.IssueField> read;
+            try {
+                read =
+                        Objects.requireNonNullElse(
+                                pace.read(call, () -> call.rest().issueFields(call.token(), owner)),
+                                List.of());
+            } catch (final org.fuin.porelo.forge.github.GitHubException e) {
+                if (e.kind() != org.fuin.porelo.forge.github.FailureKind.NOT_FOUND) {
+                    throw e;
+                }
+                // An owner that is no organization keeps no issue fields.
+                read = List.of();
+            }
+            issueFields.put(owner, read);
+            return read;
+        }
+
+        private @Nullable Failure rank(final Command.Rank rank) {
+            return switch (rank.position()) {
+                case Position.First first -> null;
+                case Position.After after -> {
+                    final @Nullable Issue other =
+                            after.issue() instanceof IssueRef ref ? now.get(key(ref)) : null;
+                    yield other != null && other.onBoard()
+                            ? null
+                            : new Failure.Invalid(
+                                    Part.Own.RANK, "The issue to follow is not on the board.");
+                }
+                // GitHub places an item first or right after another, never before or last.
+                case Position.Before before ->
+                        new Failure.Invalid(Part.Own.RANK, "GitHub places no item before another.");
+                case Position.Last last ->
+                        new Failure.Invalid(Part.Own.RANK, "GitHub places no item last.");
+            };
+        }
+
+        // ---------------------------------------------------------------- the writes
+
+        private void create() {
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] != null) {
+                    continue;
+                }
+                for (final Job job : jobs.get(b)) {
+                    if (stopped[b]) {
+                        break;
+                    }
+                    if (job.command instanceof Command.CreateIssue create) {
+                        made(job, create);
+                    }
+                }
+            }
+        }
+
+        private void made(final Job job, final Command.CreateIssue create) {
+            final References.Repository repository =
+                    Objects.requireNonNull(repository(create.scope()));
+            Outcomes.Result result;
+            try {
+                final org.fuin.porelo.forge.github.model.Issue answer =
+                        pace.write(
+                                call,
+                                () ->
+                                        call.rest()
+                                                .createIssue(
+                                                        call.token(),
+                                                        repository.owner(),
+                                                        repository.name(),
+                                                        new IssuesCreateRequest(
+                                                                create.title(),
+                                                                create.body(),
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                create.type(),
+                                                                null)),
+                                true);
+                wrote = true;
+                onlyReadBack = false;
+                final @Nullable String node = answer.nodeId();
+                final @Nullable Integer number = answer.number();
+                if (node == null || number == null) {
+                    // Made, but not to be named: it must not be made again unseen.
+                    result = Outcomes.Result.UNKNOWN;
+                } else {
+                    final IssueRef ref =
+                            new IssueRef(
+                                    repository.owner() + "/" + repository.name() + "#" + number);
+                    final @Nullable URI url = answer.htmlUrl();
+                    created.put(
+                            local(job.batch, create.as()),
+                            new Created(ref, node, blank(ref, number, url, create)));
+                    nodes.put(key(ref), node);
+                    result = Outcomes.Result.saved(ref.value());
+                }
+            } catch (final RuntimeException e) {
+                result = Outcomes.thrown(e, null);
+                wrote |= result.kind() == Outcomes.Kind.UNKNOWN;
+                onlyReadBack = false;
+            }
+            record(job, result);
+        }
+
+        /** A new issue as GitHub makes it: its texts, open, off the board, nothing else. */
+        private Issue blank(
+                final IssueRef ref,
+                final int number,
+                final @Nullable URI url,
+                final Command.CreateIssue create) {
+            final References.Repository repository =
+                    Objects.requireNonNull(repository(create.scope()));
+            return new Issue(
+                    ref,
+                    (long) number,
+                    url != null
+                            ? url
+                            : URI.create(
+                                    web()
+                                            + repository.owner()
+                                            + "/"
+                                            + repository.name()
+                                            + "/issues/"
+                                            + number),
+                    create.scope(),
+                    new Version("created"),
+                    Instant.EPOCH,
+                    null,
+                    create.title(),
+                    create.body(),
+                    create.type(),
+                    true,
+                    null,
+                    null,
+                    List.of(),
+                    List.of(),
+                    null,
+                    List.of(),
+                    List.of(),
+                    false,
+                    false,
+                    null,
+                    List.of(),
+                    Map.of(),
+                    Map.of());
+        }
+
+        /** Turns every command of the batches still to be written into its requests' parts. */
+        private void plan() {
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] != null || stopped[b]) {
+                    continue;
+                }
+                for (final Job job : jobs.get(b)) {
+                    if (!(job.command instanceof Command.CreateIssue)) {
+                        plan(job);
+                    }
+                }
+            }
+        }
+
+        private void plan(final Job job) {
+            final Command command = job.command;
+            if (command instanceof Command.CreateLabel
+                    || command instanceof Command.UpdateLabel
+                    || command instanceof Command.DeleteLabel) {
+                rest.add(job);
+                return;
+            }
+            final IssueId id = ((Command.OnIssue) command).issue();
+            final @Nullable IssueRef ref = ref(job.batch, id);
+            if (ref == null) {
+                // Its creation failed, and the batch stopped with it.
+                return;
+            }
+            final String self = key(ref);
+            final @Nullable String node = nodes.get(self);
+            if (command instanceof Command.AddComment comment) {
+                if (node != null) {
+                    piece(
+                            job,
+                            Kind.OTHER,
+                            self,
+                            node,
+                            "comment:" + job.batch + ":" + command.id(),
+                            null,
+                            item -> new GitHubGraphQl.ItemChange.Comment(node, comment.text()));
+                } else {
+                    rest.add(job);
+                }
+                return;
+            }
+            final Issue issue = Objects.requireNonNull(model(job.batch, id));
+            final String at = Objects.requireNonNull(node);
+            switch (command) {
+                case Command.SetTitle title -> {
+                    if (title.title().equals(issue.title())) {
+                        job.unchanged = true;
+                    } else {
+                        piece(
+                                job,
+                                Kind.TITLE,
+                                self,
+                                at,
+                                "text:" + self,
+                                title.title(),
+                                item -> new GitHubGraphQl.ItemChange.Text(at, title.title(), null));
+                    }
+                }
+                case Command.SetBody body -> {
+                    if (body.body().equals(issue.body())) {
+                        job.unchanged = true;
+                    } else {
+                        piece(
+                                job,
+                                Kind.BODY,
+                                self,
+                                at,
+                                "text:" + self,
+                                body.body(),
+                                item -> new GitHubGraphQl.ItemChange.Text(at, null, body.body()));
+                    }
+                }
+                case Command.SetType type -> {
+                    if (type.type().equals(issue.type())) {
+                        job.unchanged = true;
+                    } else {
+                        update(job, ref, new RestPart(job, null, null, null, null, type.type()));
+                    }
+                }
+                case Command.Close close -> {
+                    if (!issue.open() && close.reason() == issue.closeReason()) {
+                        job.unchanged = true;
+                    } else {
+                        update(
+                                job,
+                                ref,
+                                new RestPart(
+                                        job,
+                                        IssuesUpdateRequest.StateEnum.CLOSED,
+                                        close.reason() == CloseReason.NOT_PLANNED
+                                                ? IssuesUpdateRequest.StateReasonEnum.NOT_PLANNED
+                                                : IssuesUpdateRequest.StateReasonEnum.COMPLETED,
+                                        null,
+                                        null,
+                                        null));
+                    }
+                }
+                case Command.Reopen reopen -> {
+                    if (issue.open()) {
+                        job.unchanged = true;
+                    } else {
+                        update(
+                                job,
+                                ref,
+                                new RestPart(
+                                        job,
+                                        IssuesUpdateRequest.StateEnum.OPEN,
+                                        null,
+                                        null,
+                                        null,
+                                        null));
+                    }
+                }
+                case Command.SetAssignees assignees -> {
+                    final List<String> wanted =
+                            wanted(issue.assignees(), assignees.assignees(), Executor::lower);
+                    if (sameSet(wanted, issue.assignees(), Executor::lower)) {
+                        job.unchanged = true;
+                    } else {
+                        update(job, ref, new RestPart(job, null, null, null, wanted, null));
+                    }
+                }
+                case Command.SetLabels labels -> {
+                    final List<String> wanted =
+                            wanted(issue.labels(), labels.labels(), Executor::lower);
+                    if (sameSet(wanted, issue.labels(), Executor::lower)) {
+                        job.unchanged = true;
+                    } else {
+                        update(job, ref, new RestPart(job, null, null, wanted, null, null));
+                    }
+                }
+                case Command.SetParent parent -> parent(job, issue, self, at, parent);
+                case Command.SetChildren children -> children(job, issue, self, at, children);
+                case Command.SetBlockers blockers -> blockers(job, issue, self, at, blockers);
+                case Command.PutOnBoard put -> {
+                    if (issue.onBoard()) {
+                        job.unchanged = true;
+                    } else {
+                        add(job, self, at);
+                    }
+                }
+                case Command.MoveTo move -> {
+                    if (issue.onBoard() && move.column().equals(issue.column())) {
+                        job.unchanged = true;
+                    } else {
+                        final ProjectFieldsRead.Field field =
+                                Objects.requireNonNull(column(move.column()));
+                        final String option =
+                                Objects.requireNonNull(field.options().get(move.column()));
+                        onItem(
+                                job,
+                                issue,
+                                self,
+                                at,
+                                "value:" + self + "|" + field.id(),
+                                item ->
+                                        value(
+                                                GitHubGraphQl.FieldValue.option(
+                                                        item, field.id(), option)));
+                    }
+                }
+                case Command.SetField set -> setField(job, ref, issue, self, at, set);
+                case Command.Rank rank -> {
+                    final @Nullable String after =
+                            rank.position() instanceof Position.After follow
+                                    ? items.get(key((IssueRef) follow.issue()))
+                                    : null;
+                    onItem(
+                            job,
+                            issue,
+                            self,
+                            at,
+                            "rank:" + self,
+                            item -> new GitHubGraphQl.ItemChange.Position(item, after));
+                }
+                default -> throw new IllegalStateException("No plan for " + command);
+            }
+        }
+
+        private void setField(
+                final Job job,
+                final IssueRef ref,
+                final Issue issue,
+                final String self,
+                final String at,
+                final Command.SetField set) {
+            final ProjectFieldsRead.@Nullable Field named = fields.field(set.field().value());
+            final @Nullable FieldValue value = set.value();
+            if (named == null) {
+                // The organization's issue field of the name, set by the issue's REST update.
+                if (same(value, issue.fields().get(set.field()))) {
+                    job.unchanged = true;
+                    return;
+                }
+                ownFields.put(
+                        job,
+                        Map.of(
+                                set.field().value(),
+                                switch (value) {
+                                    case null -> "";
+                                    case FieldValue.Text text -> text.value();
+                                    case FieldValue.Number number -> number.value().toPlainString();
+                                    case FieldValue.Option option -> option.name();
+                                    case FieldValue.Date date ->
+                                            throw new IllegalStateException("checked before");
+                                    case FieldValue.Iteration iteration ->
+                                            throw new IllegalStateException("checked before");
+                                }));
+                update(job, ref, new RestPart(job, null, null, null, null, null));
+                return;
+            }
+            final ProjectFieldsRead.Field field = named;
+            final @Nullable FieldValue held =
+                    set.field().equals(board.column())
+                            ? (issue.column() == null
+                                    ? null
+                                    : new FieldValue.Option(Objects.requireNonNull(issue.column())))
+                            : issue.fields().get(set.field());
+            if (issue.onBoard() && same(value, held)) {
+                job.unchanged = true;
+                return;
+            }
+            onItem(
+                    job,
+                    issue,
+                    self,
+                    at,
+                    "value:" + self + "|" + field.id(),
+                    item ->
+                            value(
+                                    switch (value) {
+                                        case null ->
+                                                GitHubGraphQl.FieldValue.clear(item, field.id());
+                                        case FieldValue.Text text ->
+                                                GitHubGraphQl.FieldValue.text(
+                                                        item, field.id(), text.value());
+                                        case FieldValue.Number number ->
+                                                GitHubGraphQl.FieldValue.number(
+                                                        item,
+                                                        field.id(),
+                                                        number.value().doubleValue());
+                                        case FieldValue.Option option ->
+                                                GitHubGraphQl.FieldValue.option(
+                                                        item,
+                                                        field.id(),
+                                                        Objects.requireNonNull(
+                                                                field.options()
+                                                                        .get(option.name())));
+                                        case FieldValue.Date date ->
+                                                throw new IllegalStateException("checked before");
+                                        case FieldValue.Iteration iteration ->
+                                                throw new IllegalStateException("checked before");
+                                    }));
+        }
+
+        private void parent(
+                final Job job,
+                final Issue issue,
+                final String self,
+                final String at,
+                final Command.SetParent set) {
+            final @Nullable IssueId wanted = set.parent();
+            final @Nullable IssueRef now = issue.parent();
+            final @Nullable IssueRef to = wanted == null ? null : ref(job.batch, wanted);
+            if (Objects.equals(to == null ? null : key(to), now == null ? null : key(now))) {
+                job.unchanged = true;
+                return;
+            }
+            if (to != null) {
+                final String parent = key(to);
+                final String parentNode = Objects.requireNonNull(nodes.get(parent));
+                piece(
+                        job,
+                        Kind.OTHER,
+                        self,
+                        at,
+                        "sub:" + parent + "|" + self,
+                        null,
+                        item -> new GitHubGraphQl.ItemChange.AddSub(parentNode, at, now != null));
+            } else {
+                final String parent = key(Objects.requireNonNull(now));
+                final @Nullable String parentNode = nodes.get(parent);
+                if (parentNode == null) {
+                    record(job, Outcomes.Result.failed(missing(now)));
+                    return;
+                }
+                piece(
+                        job,
+                        Kind.OTHER,
+                        self,
+                        at,
+                        "sub:" + parent + "|" + self,
+                        null,
+                        item -> new GitHubGraphQl.ItemChange.RemoveSub(parentNode, at));
+            }
+        }
+
+        private void children(
+                final Job job,
+                final Issue issue,
+                final String self,
+                final String at,
+                final Command.SetChildren set) {
+            final List<IssueRef> wanted =
+                    wanted(issue.children(), refs(job.batch, set.children()), Executor::key);
+            final List<String> was = issue.children().stream().map(Executor::key).toList();
+            final List<String> want = wanted.stream().map(Executor::key).toList();
+            final boolean ordered = set.children() instanceof Members.Exactly<IssueId>;
+            if (ordered ? was.equals(want) : new HashSet<>(was).equals(new HashSet<>(want))) {
+                job.unchanged = true;
+                return;
+            }
+            for (final String child : was) {
+                if (!want.contains(child)) {
+                    final @Nullable String node = nodes.get(child);
+                    if (node == null) {
+                        record(job, Outcomes.Result.failed(missing(new IssueRef(child))));
+                        return;
+                    }
+                    piece(
+                            job,
+                            Kind.OTHER,
+                            self,
+                            at,
+                            "sub:" + self + "|" + child,
+                            null,
+                            item -> new GitHubGraphQl.ItemChange.RemoveSub(at, node));
+                }
+            }
+            final List<String> order = new ArrayList<>();
+            for (final String child : was) {
+                if (want.contains(child)) {
+                    order.add(child);
+                }
+            }
+            for (final IssueRef child : wanted) {
+                final String key = key(child);
+                if (was.contains(key)) {
+                    continue;
+                }
+                final String node = Objects.requireNonNull(nodes.get(key));
+                final @Nullable Issue held = now.get(key);
+                final boolean elsewhere =
+                        held != null
+                                && held.parent() != null
+                                && !key(Objects.requireNonNull(held.parent())).equals(self);
+                piece(
+                        job,
+                        Kind.OTHER,
+                        self,
+                        at,
+                        "sub:" + self + "|" + key,
+                        null,
+                        item -> new GitHubGraphQl.ItemChange.AddSub(at, node, elsewhere));
+                order.add(key);
+            }
+            if (!ordered) {
+                return;
+            }
+            // GitHub appends a sub-issue it adds, so each one out of place is put after the one
+            // before it, the first before the one that leads now.
+            for (int index = 0; index < want.size(); index++) {
+                final String child = want.get(index);
+                if (order.get(index).equals(child)) {
+                    continue;
+                }
+                final String node = Objects.requireNonNull(nodes.get(child));
+                final @Nullable String after = index == 0 ? null : nodes.get(want.get(index - 1));
+                final @Nullable String before = index == 0 ? nodes.get(order.getFirst()) : null;
+                piece(
+                        job,
+                        Kind.OTHER,
+                        self,
+                        at,
+                        "sub:" + self + "|" + child,
+                        null,
+                        item -> new GitHubGraphQl.ItemChange.SubOrder(at, node, after, before));
+                order.remove(child);
+                order.add(index, child);
+            }
+        }
+
+        private void blockers(
+                final Job job,
+                final Issue issue,
+                final String self,
+                final String at,
+                final Command.SetBlockers set) {
+            final List<IssueRef> wanted =
+                    wanted(issue.blockedBy(), refs(job.batch, set.blockedBy()), Executor::key);
+            final List<String> was = issue.blockedBy().stream().map(Executor::key).toList();
+            final List<String> want = wanted.stream().map(Executor::key).toList();
+            if (new HashSet<>(was).equals(new HashSet<>(want))) {
+                job.unchanged = true;
+                return;
+            }
+            for (final String blocker : was) {
+                if (!want.contains(blocker)) {
+                    final @Nullable String node = nodes.get(blocker);
+                    if (node == null) {
+                        record(job, Outcomes.Result.failed(missing(new IssueRef(blocker))));
+                        return;
+                    }
+                    piece(
+                            job,
+                            Kind.OTHER,
+                            self,
+                            at,
+                            "block:" + self + "|" + blocker,
+                            null,
+                            item -> new GitHubGraphQl.ItemChange.RemoveBlocker(at, node));
+                }
+            }
+            for (final String blocker : want) {
+                if (!was.contains(blocker)) {
+                    final String node = Objects.requireNonNull(nodes.get(blocker));
+                    piece(
+                            job,
+                            Kind.OTHER,
+                            self,
+                            at,
+                            "block:" + self + "|" + blocker,
+                            null,
+                            item -> new GitHubGraphQl.ItemChange.AddBlocker(at, node));
+                }
+            }
+        }
+
+        /** A change of the issue's item, the issue put on the board first where it is not. */
+        private void onItem(
+                final Job job,
+                final Issue issue,
+                final String self,
+                final String at,
+                final String key,
+                final Function<String, GitHubGraphQl.ItemChange> make) {
+            if (!issue.onBoard() && !items.containsKey(self)) {
+                add(job, self, at);
+            }
+            piece(
+                    job,
+                    Kind.ITEM,
+                    self,
+                    at,
+                    key,
+                    null,
+                    item -> make.apply(Objects.requireNonNull(item)));
+        }
+
+        private void add(final Job job, final String self, final String at) {
+            piece(
+                    job,
+                    Kind.ADD,
+                    self,
+                    at,
+                    "add:" + self,
+                    null,
+                    item -> new GitHubGraphQl.ItemChange.AddToBoard(at));
+        }
+
+        private void piece(
+                final Job job,
+                final Kind kind,
+                final String issue,
+                final String node,
+                final String key,
+                final @Nullable String text,
+                final Function<@Nullable String, GitHubGraphQl.ItemChange> make) {
+            pieces.add(new Piece(job, kind, issue, node, key, text, make));
+        }
+
+        private void update(final Job job, final IssueRef ref, final RestPart part) {
+            updated.putIfAbsent(key(ref), ref);
+            updates.computeIfAbsent(key(ref), key -> new ArrayList<>()).add(part);
+        }
+
+        /** One REST update per issue, carrying what the batches still being written want. */
+        private void sendUpdates() {
+            for (final Map.Entry<String, List<RestPart>> entry : updates.entrySet()) {
+                final List<RestPart> live =
+                        entry.getValue().stream()
+                                .filter(part -> !stopped[part.job().batch])
+                                .toList();
+                if (live.isEmpty()) {
+                    continue;
+                }
+                IssuesUpdateRequest.@Nullable StateEnum state = null;
+                IssuesUpdateRequest.@Nullable StateReasonEnum reason = null;
+                @Nullable List<String> labels = null;
+                @Nullable List<String> assignees = null;
+                @Nullable String type = null;
+                // The batches' wishes for one issue merge; a later one of the same part wins.
+                for (final RestPart part : live) {
+                    if (part.state() != null) {
+                        state = part.state();
+                        reason = part.reason();
+                    }
+                    labels = part.labels() != null ? part.labels() : labels;
+                    assignees = part.assignees() != null ? part.assignees() : assignees;
+                    type = part.type() != null ? part.type() : type;
+                }
+                final Map<String, String> own = new LinkedHashMap<>();
+                for (final RestPart part : live) {
+                    own.putAll(ownFields.getOrDefault(part.job(), Map.of()));
+                }
+                final References.Issue issue =
+                        References.issue(
+                                Objects.requireNonNull(updated.get(entry.getKey())).value());
+                Outcomes.Result result;
+                try {
+                    // GitHub replaces every issue field value the issue holds: the values it
+                    // holds go back with the ones set.
+                    final @Nullable List<IssuesUpdateRequestIssueFieldValuesInner> values =
+                            own.isEmpty()
+                                    ? null
+                                    : BoardWrites.fieldValues(
+                                            issueFields(issue.owner()),
+                                            pace.read(
+                                                    call,
+                                                    () ->
+                                                            call.rest()
+                                                                    .issue(
+                                                                            call.token(),
+                                                                            issue.owner(),
+                                                                            issue.repository(),
+                                                                            issue.number())),
+                                            own);
+                    final IssuesUpdateRequest request =
+                            request(state, reason, labels, assignees, type, values);
+                    pace.write(
+                            call,
+                            () ->
+                                    call.rest()
+                                            .updateIssue(
+                                                    call.token(),
+                                                    issue.owner(),
+                                                    issue.repository(),
+                                                    issue.number(),
+                                                    request),
+                            false);
+                    result = Outcomes.Result.saved(null);
+                } catch (final RuntimeException e) {
+                    result =
+                            Outcomes.thrown(
+                                    e, live.size() == 1 ? live.getFirst().job().part() : null);
+                }
+                wrote |=
+                        result.kind() == Outcomes.Kind.SAVED
+                                || result.kind() == Outcomes.Kind.UNKNOWN;
+                onlyReadBack = false;
+                for (final RestPart part : live) {
+                    record(part.job(), result);
+                }
+            }
+        }
+
+        /** The GraphQL changes of all batches, round after round, each round one client call. */
+        private void sendPieces() {
+            final List<Piece> pending = new ArrayList<>(pieces);
+            while (!pending.isEmpty()) {
+                final Map<String, Group> groups = new LinkedHashMap<>();
+                final List<Piece> sent = new ArrayList<>();
+                for (final Piece piece : List.copyOf(pending)) {
+                    if (stopped[piece.job().batch]) {
+                        pending.remove(piece);
+                        continue;
+                    }
+                    if (piece.kind() == Kind.ITEM && !items.containsKey(piece.issue())) {
+                        if (!adding(pending, piece.issue())) {
+                            // Its issue did not reach the board: nothing to set it on.
+                            pending.remove(piece);
+                        }
+                        continue;
+                    }
+                    final @Nullable Group group = groups.get(piece.key());
+                    if (group == null) {
+                        final Group first = new Group(piece.key());
+                        first.add(piece);
+                        groups.put(piece.key(), first);
+                    } else if (group.takes(piece)) {
+                        group.add(piece);
+                    } else {
+                        // GitHub takes one change of a target in a request: this one waits.
+                        continue;
+                    }
+                    sent.add(piece);
+                }
+                if (groups.isEmpty()) {
+                    break;
+                }
+                pending.removeAll(sent);
+                send(List.copyOf(groups.values()));
+            }
+        }
+
+        /**
+         * Keeps the item a change read back for its issue when it is the latest read back, by
+         * GitHub's times rather than the order of the answers.
+         */
+        private void keep(final String issue, final GitHubGraphQl.@Nullable ProjectItem item) {
+            final GitHubGraphQl.@Nullable BoardIssue of = item == null ? null : item.issue();
+            if (item == null || of == null || !of.id().equals(nodes.get(issue))) {
+                // Not the issue's own item: it is read back by name.
+                return;
+            }
+            final GitHubGraphQl.@Nullable ProjectItem held = backItems.get(issue);
+            if (held == null || !time(held).isAfter(time(item))) {
+                backItems.put(issue, item);
+            }
+        }
+
+        private static Instant time(final GitHubGraphQl.ProjectItem item) {
+            Instant newest = Objects.requireNonNull(item.issue()).updatedAt();
+            for (final GitHubGraphQl.ItemValue value : item.values()) {
+                final @Nullable Instant at = value.updatedAt();
+                if (at != null && at.isAfter(newest)) {
+                    newest = at;
+                }
+            }
+            return newest;
+        }
+
+        /**
+         * The chain each group's change goes in: its issue's own, joined with those of the issues
+         * its change names that change in the same round.
+         */
+        private List<String> chains(
+                final List<Group> groups, final List<GitHubGraphQl.ItemChange> asked) {
+            final Map<String, String> keyOf = new HashMap<>();
+            nodes.forEach((key, node) -> keyOf.put(node, key));
+            items.forEach((key, item) -> keyOf.put(item, key));
+            final Map<String, String> joined = new HashMap<>();
+            for (int at = 0; at < groups.size(); at++) {
+                final String own = groups.get(at).pieces.getFirst().issue();
+                for (final String id : namedBy(asked.get(at))) {
+                    final @Nullable String other = keyOf.get(id);
+                    if (other != null) {
+                        final String one = root(joined, own);
+                        final String two = root(joined, other);
+                        if (!one.equals(two)) {
+                            joined.put(two, one);
+                        }
+                    }
+                }
+            }
+            final List<String> chains = new ArrayList<>();
+            for (final Group group : groups) {
+                chains.add(root(joined, group.pieces.getFirst().issue()));
+            }
+            return chains;
+        }
+
+        private static String root(final Map<String, String> joined, final String key) {
+            String at = key;
+            for (@Nullable String up = joined.get(at); up != null; up = joined.get(at)) {
+                at = up;
+            }
+            return at;
+        }
+
+        /** One change's outcome as its part of the side-by-side mutations answered it. */
+        private static Outcomes.Result result(
+                final SideBySideChanges.Sent answer, final @Nullable Part part) {
+            final @Nullable RuntimeException thrown = answer.thrown();
+            if (thrown != null) {
+                return Outcomes.thrown(thrown, part);
+            }
+            final org.fuin.porelo.forge.github.Batch.@Nullable Outcome<String> outcome =
+                    answer.outcome();
+            final org.fuin.porelo.forge.github.@Nullable Batch<String> batch = answer.batch();
+            if (outcome == null || batch == null) {
+                // A part stopped before sending, or answered by another count of parts.
+                return outcome != null && outcome.isNotSent()
+                        ? Outcomes.Result.NOT_SENT
+                        : Outcomes.Result.UNKNOWN;
+            }
+            return Outcomes.of(outcome, batch, part);
+        }
+
+        private static boolean adding(final List<Piece> pending, final String issue) {
+            return pending.stream()
+                    .anyMatch(piece -> piece.kind() == Kind.ADD && piece.issue().equals(issue));
+        }
+
+        private void send(final List<Group> groups) {
+            final List<GitHubGraphQl.ItemChange> changes = new ArrayList<>();
+            boolean creates = false;
+            for (final Group group : groups) {
+                final Piece first = group.pieces.getFirst();
+                final GitHubGraphQl.ItemChange change =
+                        switch (first.kind()) {
+                            case TITLE, BODY ->
+                                    new GitHubGraphQl.ItemChange.Text(
+                                            first.node(), group.title, group.body);
+                            case ITEM -> first.make().apply(items.get(first.issue()));
+                            case ADD, OTHER -> first.make().apply(null);
+                        };
+                creates |= change instanceof GitHubGraphQl.ItemChange.Comment;
+                changes.add(change);
+            }
+            final List<GitHubGraphQl.ItemChange> asked = List.copyOf(changes);
+            // A change that names another issue (a rank after it, a sub-issue, a blocker) depends
+            // on that issue's changes: the two go as one chain, in their order; every other
+            // issue's changes still go side by side.
+            final boolean linked = asked.stream().anyMatch(Executor::namesAnother);
+            if (linked) {
+                // An item read back before a link to it was made misses the link: every issue is
+                // read by name after the writes.
+                onlyReadBack = false;
+            }
+            final List<String> issues = chains(groups, asked);
+            // Each issue's changes stay together and in order; the issues go side by side. A round
+            // without a comment reads its items back with its mutation, so nothing is read after.
+            final List<SideBySideChanges.Sent> answers =
+                    new ArrayList<>(sent(issues, asked, creates));
+            resendRefused(groups, issues, asked, creates, answers);
+            for (int at = 0; at < groups.size(); at++) {
+                final SideBySideChanges.Sent answer = answers.get(at);
+                keep(groups.get(at).pieces.getFirst().issue(), answer.item());
+                final boolean setsValue = asked.get(at) instanceof GitHubGraphQl.ItemChange.Value;
+                for (final Piece piece : groups.get(at).pieces) {
+                    final Outcomes.Result result =
+                            setsValue
+                                    ? notSentAgain(result(answer, piece.job().part()))
+                                    : result(answer, piece.job().part());
+                    wrote |=
+                            result.kind() == Outcomes.Kind.SAVED
+                                    || result.kind() == Outcomes.Kind.UNKNOWN;
+                    if (result.kind() == Outcomes.Kind.UNKNOWN) {
+                        // Its item read back before this change may miss it.
+                        uncertain.add(piece.issue());
+                    }
+                    final @Nullable String value = result.value();
+                    if (result.kind() == Outcomes.Kind.SAVED && value != null && !value.isBlank()) {
+                        if (piece.kind() == Kind.ADD) {
+                            items.put(piece.issue(), value);
+                        } else if (piece.job().command instanceof Command.AddComment) {
+                            piece.job().comment = new CommentRef(value);
+                        }
+                    }
+                    record(piece.job(), result);
+                }
+            }
+        }
+
+        /** A value's refusal, naming why it was not sent again when a fresh read failed. */
+        private Outcomes.Result notSentAgain(final Outcomes.Result result) {
+            final @Nullable String why = rereadFailed;
+            if (why != null && result.failure() instanceof Failure.Refused refused) {
+                return Outcomes.Result.failed(
+                        new Failure.Refused(
+                                refused.part(),
+                                refused.message()
+                                        + " Reading the board's fields anew to send it again"
+                                        + " failed: "
+                                        + why));
+            }
+            return result;
+        }
+
+        /** Logs why a command's part failed or is not known, the token never. */
+        private void told(final Job job, final Outcomes.Result result) {
+            final @Nullable Failure failure = result.failure();
+            final @Nullable String why =
+                    result.kind() == Outcomes.Kind.UNKNOWN
+                            ? Objects.requireNonNullElse(result.cause(), "no answer to name it")
+                            : result.kind() == Outcomes.Kind.FAILED && failure != null
+                                    ? failure.getClass().getSimpleName() + ": " + failure.message()
+                                    : null;
+            if (why != null) {
+                System.err.println(
+                        ("github write: "
+                                        + batches.get(job.batch).id().value()
+                                        + "/"
+                                        + job.command.id().value()
+                                        + " "
+                                        + result.kind().name().toLowerCase(Locale.ROOT)
+                                        + ": "
+                                        + why)
+                                .replace(call.token(), "<token>"));
+            }
+        }
+
+        /** Sends changes side by side, read back with their mutation unless one makes a comment. */
+        private List<SideBySideChanges.Sent> sent(
+                final List<String> issues,
+                final List<GitHubGraphQl.ItemChange> asked,
+                final boolean creates) {
+            if (creates) {
+                onlyReadBack = false;
+                return SideBySideChanges.send(
+                        call, pace, fields.projectId(), issues, asked, creates);
+            }
+            final SideBySideChanges.ReadBack back =
+                    SideBySideChanges.sendReadBack(call, pace, fields.projectId(), issues, asked);
+            final @Nullable Instant at = back.projectUpdatedAt();
+            final @Nullable Instant last = writtenAt;
+            if (at != null && (last == null || at.isAfter(last))) {
+                writtenAt = at;
+            }
+            return back.sent();
+        }
+
+        /**
+         * Sends once more a field's value GitHub refused when it went on kept fields whose ids a
+         * fresh read finds changed, as when an option was made anew under its name; a second
+         * refusal stands with GitHub's words, and nothing else is sent again.
+         */
+        private void resendRefused(
+                final List<Group> groups,
+                final List<String> issues,
+                final List<GitHubGraphQl.ItemChange> asked,
+                final boolean creates,
+                final List<SideBySideChanges.Sent> answers) {
+            final @Nullable Supplier<ProjectFieldsRead> reread = fresh;
+            if (reread == null) {
+                return;
+            }
+            final List<Integer> refused = new ArrayList<>();
+            for (int at = 0; at < groups.size(); at++) {
+                if (asked.get(at) instanceof GitHubGraphQl.ItemChange.Value
+                        && result(answers.get(at), groups.get(at).pieces.getFirst().job().part())
+                                        .failure()
+                                instanceof Failure.Refused) {
+                    refused.add(at);
+                }
+            }
+            if (refused.isEmpty()) {
+                return;
+            }
+            fresh = null;
+            final ProjectFieldsRead kept = fields;
+            final ProjectFieldsRead read;
+            try {
+                read = reread.get();
+            } catch (final RuntimeException e) {
+                // The refusals stand as GitHub gave them, with why they were not sent again.
+                rereadFailed = Outcomes.ofRead(e, "board " + kept.projectId()).message();
+                return;
+            }
+            fields = read;
+            final List<Integer> again = new ArrayList<>();
+            final List<GitHubGraphQl.ItemChange> changes = new ArrayList<>();
+            for (final int at : refused) {
+                final GitHubGraphQl.ItemChange.Value value =
+                        (GitHubGraphQl.ItemChange.Value) asked.get(at);
+                final GitHubGraphQl.@Nullable FieldValue moved = anew(kept, read, value.value());
+                if (moved != null) {
+                    again.add(at);
+                    changes.add(new GitHubGraphQl.ItemChange.Value(moved));
+                }
+            }
+            if (again.isEmpty()) {
+                return;
+            }
+            // Two sends with a read between vouch for no single moment of the board.
+            before = null;
+            final List<SideBySideChanges.Sent> second =
+                    sent(again.stream().map(issues::get).toList(), changes, creates);
+            for (int index = 0; index < again.size(); index++) {
+                answers.set(again.get(index), second.get(index));
+            }
+        }
+
+        /** Comments on issues nothing else read, and the label list changes, one request each. */
+        private void sendRest() {
+            for (final Job job : rest) {
+                if (stopped[job.batch]) {
+                    continue;
+                }
+                Outcomes.Result result;
+                try {
+                    result = restWrite(job);
+                } catch (final RuntimeException e) {
+                    result = Outcomes.thrown(e, null);
+                }
+                onlyReadBack = false;
+                record(job, result);
+            }
+        }
+
+        private Outcomes.Result restWrite(final Job job) {
+            switch (job.command) {
+                case Command.AddComment comment -> {
+                    final References.Issue issue =
+                            References.issue(
+                                    Objects.requireNonNull(ref(job.batch, comment.issue()))
+                                            .value());
+                    final IssueComment made =
+                            pace.write(
+                                    call,
+                                    () ->
+                                            call.rest()
+                                                    .createIssueComment(
+                                                            call.token(),
+                                                            issue.owner(),
+                                                            issue.repository(),
+                                                            issue.number(),
+                                                            new IssuesUpdateCommentRequest(
+                                                                    comment.text())),
+                                    true);
+                    final @Nullable String node = made.nodeId();
+                    final @Nullable Long id = made.id();
+                    if (node != null && !node.isBlank()) {
+                        job.comment = new CommentRef(node);
+                    } else if (id != null) {
+                        job.comment = new CommentRef(String.valueOf(id));
+                    }
+                    return Outcomes.Result.saved(null);
+                }
+                case Command.CreateLabel label -> {
+                    final References.Repository at =
+                            Objects.requireNonNull(repository(label.scope()));
+                    pace.write(
+                            call,
+                            () ->
+                                    call.rest()
+                                            .createLabel(
+                                                    call.token(),
+                                                    at.owner(),
+                                                    at.name(),
+                                                    new IssuesCreateLabelRequest(
+                                                            label.label().name(),
+                                                            label.label().color(),
+                                                            label.label().description())),
+                            false);
+                    return Outcomes.Result.saved(null);
+                }
+                case Command.UpdateLabel label -> {
+                    final References.Repository at =
+                            Objects.requireNonNull(repository(label.scope()));
+                    pace.write(
+                            call,
+                            () ->
+                                    call.rest()
+                                            .updateLabel(
+                                                    call.token(),
+                                                    at.owner(),
+                                                    at.name(),
+                                                    label.name(),
+                                                    new IssuesUpdateLabelRequest(
+                                                            label.edit().name(),
+                                                            label.edit().color(),
+                                                            label.edit().description(),
+                                                            null)),
+                            false);
+                    return Outcomes.Result.saved(null);
+                }
+                case Command.DeleteLabel label -> {
+                    final References.Repository at =
+                            Objects.requireNonNull(repository(label.scope()));
+                    pace.write(
+                            call,
+                            () -> {
+                                call.rest()
+                                        .deleteLabel(
+                                                call.token(), at.owner(), at.name(), label.name());
+                                return Boolean.TRUE;
+                            },
+                            false);
+                    return Outcomes.Result.saved(null);
+                }
+                default -> throw new IllegalStateException("No REST write for " + job.command);
+            }
+        }
+
+        /** Keeps a part's outcome; a part that did not stand stops its batch. */
+        private void record(final Job job, final Outcomes.Result result) {
+            job.parts.add(result);
+            told(job, result);
+            if (result.kind() == Outcomes.Kind.SAVED || result.kind() == Outcomes.Kind.UNKNOWN) {
+                // What the command names may have changed: a saved change is laid on the copy,
+                // an unknown one owed to its next look; a refused or unsent one neither.
+                final Set<String> into = result.kind() == Outcomes.Kind.SAVED ? changed : uncertain;
+                if (job.command instanceof Command.CreateIssue create) {
+                    final @Nullable Created made = created.get(local(job.batch, create.as()));
+                    if (made != null) {
+                        into.add(key(made.ref()));
+                    }
+                }
+                for (final IssueId id : mentioned(job.command)) {
+                    final @Nullable IssueRef ref = ref(job.batch, id);
+                    if (ref != null) {
+                        into.add(key(ref));
+                    }
+                }
+            }
+            if (result.kind() != Outcomes.Kind.SAVED) {
+                stopped[job.batch] = true;
+            }
+        }
+
+        // ---------------------------------------------------------------- the answer
+
+        /** Reads back every issue a written batch named, once; none when nothing was written. */
+        private Map<String, Issue> readBack() {
+            final Map<String, IssueRef> named = new LinkedHashMap<>();
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] == null) {
+                    for (final IssueRef ref : touched(b)) {
+                        named.putIfAbsent(key(ref), ref);
+                    }
+                }
+            }
+            if (!wrote) {
+                // Nothing changed since the read before, which therefore still stands.
+                return Map.copyOf(now);
+            }
+            final Map<String, Issue> back = new HashMap<>();
+            if (named.isEmpty()) {
+                return back;
+            }
+            final List<IssueRef> refs = List.copyOf(named.values());
+            final List<String> values = refs.stream().map(IssueRef::value).toList();
+            final List<String> doubtful =
+                    refs.stream()
+                            .filter(ref -> uncertain.contains(key(ref)))
+                            .map(IssueRef::value)
+                            .toList();
+            if (!doubtful.isEmpty()) {
+                // Read by name below whatever the read back held, and owed to the copy's next look.
+                laying.unsure(doubtful);
+            }
+            if (onlyReadBack
+                    && doubtful.isEmpty()
+                    && refs.stream().allMatch(ref -> backItems.containsKey(key(ref)))) {
+                try {
+                    // The mutations read every issue back already: none is read again.
+                    final List<BoardIssueReads.Placed> placed =
+                            reads.placed(
+                                    call,
+                                    fields,
+                                    refs.stream()
+                                            .map(
+                                                    ref ->
+                                                            Objects.requireNonNull(
+                                                                    backItems.get(key(ref))))
+                                            .toList());
+                    final @Nullable Instant time = writtenAt;
+                    lay(
+                            refs,
+                            new ArrayList<>(placed),
+                            time == null
+                                    ? null
+                                    : new ProjectFieldsRead(
+                                            fields.projectId(), time, fields.fields()),
+                            before);
+                    for (int at = 0; at < placed.size(); at++) {
+                        final BoardIssueReads.Placed one = placed.get(at);
+                        back.put(
+                                key(refs.get(at)),
+                                IssueModel.of(one.issue(), one.itemId() != null, board));
+                    }
+                    return back;
+                } catch (final RuntimeException e) {
+                    // A cut list could not be read whole: the issues are read back below.
+                    back.clear();
+                }
+            }
+            try {
+                final List<BoardIssueReads.@Nullable Placed> placed =
+                        reads.readBack(call, fields, values);
+                lay(refs, placed, null, null);
+                for (int at = 0; at < placed.size(); at++) {
+                    final BoardIssueReads.@Nullable Placed one = placed.get(at);
+                    if (one != null) {
+                        back.put(
+                                key(refs.get(at)),
+                                IssueModel.of(one.issue(), one.itemId() != null, board));
+                    }
+                }
+            } catch (final RuntimeException e) {
+                // An issue not read back is left out; the caller and the copy read it by name.
+                final List<String> owed =
+                        refs.stream()
+                                .filter(
+                                        ref ->
+                                                changed.contains(key(ref))
+                                                        || uncertain.contains(key(ref)))
+                                .map(IssueRef::value)
+                                .toList();
+                if (!owed.isEmpty()) {
+                    laying.unsure(owed);
+                }
+            }
+            return back;
+        }
+
+        /**
+         * Lays on the copy the issues a saved change reached, as read back: never one whose changes
+         * were all refused or not sent, nor one off the board before and after, nor one owed for an
+         * unknown outcome.
+         */
+        private void lay(
+                final List<IssueRef> refs,
+                final List<BoardIssueReads.@Nullable Placed> placed,
+                final @Nullable ProjectFieldsRead look,
+                final @Nullable BoardBefore seen) {
+            final List<String> references = new ArrayList<>();
+            final List<BoardIssueReads.@Nullable Placed> laid = new ArrayList<>();
+            for (int at = 0; at < refs.size(); at++) {
+                final String key = key(refs.get(at));
+                if (!changed.contains(key) || uncertain.contains(key)) {
+                    continue;
+                }
+                final BoardIssueReads.@Nullable Placed one = placed.get(at);
+                final @Nullable Issue held = now.get(key);
+                if (one != null && one.itemId() == null && (held == null || !held.onBoard())) {
+                    // Off the board before and after: the board did not change.
+                    continue;
+                }
+                references.add(refs.get(at).value());
+                laid.add(one);
+            }
+            if (!references.isEmpty()) {
+                laying.laid(references, laid, look, seen);
+            }
+        }
+
+        /** The issues a batch's commands named, those it made among them. */
+        private List<IssueRef> touched(final int b) {
+            final Map<String, IssueRef> named = new LinkedHashMap<>();
+            for (final Job job : jobs.get(b)) {
+                if (job.command instanceof Command.CreateIssue create) {
+                    final @Nullable Created made = created.get(local(b, create.as()));
+                    if (made != null) {
+                        named.putIfAbsent(key(made.ref()), made.ref());
+                    }
+                    continue;
+                }
+                for (final IssueId id : mentioned(job.command)) {
+                    final @Nullable IssueRef ref = ref(b, id);
+                    if (ref != null) {
+                        named.putIfAbsent(key(ref), ref);
+                    }
+                }
+                for (final IssueRef ref : left(b, job.command)) {
+                    named.putIfAbsent(key(ref), ref);
+                }
+            }
+            return List.copyOf(named.values());
+        }
+
+        /**
+         * The issues a command took a link from, as read before the write: a list's children or
+         * blockers it set anew, and the parent an issue left. Their versions move with the write.
+         */
+        private List<IssueRef> left(final int b, final Command command) {
+            if (!(command instanceof Command.OnIssue on)
+                    || command instanceof Command.CreateIssue) {
+                return List.of();
+            }
+            final @Nullable IssueRef self = ref(b, on.issue());
+            final @Nullable Issue held = self == null ? null : now.get(key(self));
+            if (held == null) {
+                return List.of();
+            }
+            return switch (command) {
+                case Command.SetChildren set
+                        when set.children() instanceof Members.Exactly<IssueId> ->
+                        held.children();
+                case Command.SetBlockers set
+                        when set.blockedBy() instanceof Members.Exactly<IssueId> ->
+                        held.blockedBy();
+                case Command.SetParent ignored -> {
+                    final @Nullable IssueRef parent = held.parent();
+                    yield parent == null ? List.of() : List.of(parent);
+                }
+                default -> List.of();
+            };
+        }
+
+        private List<BatchResult> answer(final Map<String, Issue> back) {
+            final List<BatchResult> answer = new ArrayList<>();
+            for (int b = 0; b < batches.size(); b++) {
+                final @Nullable BatchResult decided = results[b];
+                answer.add(decided != null ? decided : written(b, back));
+            }
+            return answer;
+        }
+
+        private BatchResult written(final int b, final Map<String, Issue> back) {
+            final Batch batch = batches.get(b);
+            final List<CommandResult> commands = new ArrayList<>();
+            final Map<LocalId, IssueRef> made = new LinkedHashMap<>();
+            final Map<CommandId, CommentRef> comments = new LinkedHashMap<>();
+            boolean anything = false;
+            CommandResult.@Nullable Failed first = null;
+            for (final Job job : jobs.get(b)) {
+                final CommandResult result =
+                        job.unchanged
+                                ? new CommandResult.Unchanged(job.command.id())
+                                : Outcomes.command(job.command.id(), job.parts);
+                commands.add(result);
+                anything |=
+                        result instanceof CommandResult.Done
+                                || result instanceof CommandResult.Partly
+                                || result instanceof CommandResult.Unknown;
+                if (first == null && result instanceof CommandResult.Failed failed) {
+                    first = failed;
+                }
+                if (job.command instanceof Command.CreateIssue create
+                        && result instanceof CommandResult.Done) {
+                    final @Nullable Created one = created.get(local(b, create.as()));
+                    if (one != null) {
+                        made.put(create.as(), one.ref());
+                    }
+                }
+                final @Nullable CommentRef comment = job.comment;
+                if (comment != null) {
+                    comments.put(job.command.id(), comment);
+                }
+            }
+            if (!anything && first != null && first.why() instanceof Failure.RateLimited) {
+                // Nothing of it stands, and all of it may be sent again after the wait.
+                return new BatchResult.NotWritten(batch.id(), first.command(), first.why());
+            }
+            final List<Issue> issues = new ArrayList<>();
+            for (final IssueRef ref : touched(b)) {
+                final @Nullable Issue issue = back.get(key(ref));
+                if (issue != null) {
+                    issues.add(issue);
+                }
+            }
+            return new BatchResult.Written(batch.id(), commands, made, comments, issues);
+        }
+
+        // ---------------------------------------------------------------- naming
+
+        private @Nullable IssueRef ref(final int b, final IssueId id) {
+            return switch (id) {
+                case IssueRef ref -> ref;
+                case LocalId local -> {
+                    final @Nullable Created made = created.get(local(b, local));
+                    yield made == null ? null : made.ref();
+                }
+            };
+        }
+
+        private @Nullable Issue model(final int b, final IssueId id) {
+            return switch (id) {
+                case IssueRef ref -> now.get(key(ref));
+                case LocalId local -> {
+                    final @Nullable Created made = created.get(local(b, local));
+                    yield made == null ? null : made.model();
+                }
+            };
+        }
+
+        private Members<IssueRef> refs(final int b, final Members<IssueId> members) {
+            final Function<IssueId, IssueRef> to = id -> Objects.requireNonNull(ref(b, id));
+            return switch (members) {
+                case Members.Exactly<IssueId> exactly ->
+                        new Members.Exactly<>(exactly.all().stream().map(to).toList());
+                case Members.Changed<IssueId> changed ->
+                        new Members.Changed<>(
+                                changed.added().stream().map(to).toList(),
+                                changed.removed().stream()
+                                        .filter(id -> ref(b, id) != null)
+                                        .map(to)
+                                        .toList());
+            };
+        }
+
+        private ProjectFieldsRead.@Nullable Field column(final String column) {
+            final @Nullable FieldName name = board.column();
+            if (name == null) {
+                return null;
+            }
+            final ProjectFieldsRead.@Nullable Field field = fields.field(name.value());
+            return field != null && field.options().containsKey(column) ? field : null;
+        }
+
+        private References.@Nullable Repository repository(final ScopeRef scope) {
+            try {
+                return References.repository(scope.value());
+            } catch (final RuntimeException e) {
+                return null;
+            }
+        }
+
+        private String web() {
+            return call.web().endsWith("/") ? call.web() : call.web() + "/";
+        }
+
+        private static String local(final int b, final LocalId local) {
+            return b + " " + local.value();
+        }
+    }
+
+    // -------------------------------------------------------------------- shared helpers
+
+    /** Every issue a command names: the one it is on and those it links or ranks it by. */
+    private static List<IssueId> mentioned(final Command command) {
+        final List<IssueId> named = new ArrayList<>();
+        if (command instanceof Command.OnIssue on && !(command instanceof Command.CreateIssue)) {
+            named.add(on.issue());
+        }
+        switch (command) {
+            case Command.SetParent parent -> {
+                final @Nullable IssueId to = parent.parent();
+                if (to != null) {
+                    named.add(to);
+                }
+            }
+            case Command.SetChildren children -> named.addAll(members(children.children()));
+            case Command.SetBlockers blockers -> named.addAll(members(blockers.blockedBy()));
+            case Command.Rank rank -> {
+                if (rank.position() instanceof Position.After after) {
+                    named.add(after.issue());
+                } else if (rank.position() instanceof Position.Before before) {
+                    named.add(before.issue());
+                }
+            }
+            default -> {
+                // Names no other issue.
+            }
+        }
+        return named;
+    }
+
+    private static List<IssueId> members(final Members<IssueId> members) {
+        return switch (members) {
+            case Members.Exactly<IssueId> exactly -> exactly.all();
+            case Members.Changed<IssueId> changed -> {
+                final List<IssueId> all = new ArrayList<>(changed.added());
+                all.addAll(changed.removed());
+                yield all;
+            }
+        };
+    }
+
+    /** The list a command wants, from the list read and what it adds or removes. */
+    private static <T> List<T> wanted(
+            final List<T> current, final Members<T> members, final Function<T, String> key) {
+        return switch (members) {
+            case Members.Exactly<T> exactly -> exactly.all();
+            case Members.Changed<T> changed -> {
+                final Set<String> gone = new HashSet<>();
+                changed.removed().forEach(member -> gone.add(key.apply(member)));
+                final List<T> all = new ArrayList<>();
+                final Set<String> kept = new HashSet<>();
+                for (final T member : current) {
+                    if (!gone.contains(key.apply(member)) && kept.add(key.apply(member))) {
+                        all.add(member);
+                    }
+                }
+                for (final T member : changed.added()) {
+                    if (kept.add(key.apply(member))) {
+                        all.add(member);
+                    }
+                }
+                yield all;
+            }
+        };
+    }
+
+    private static <T> boolean sameSet(
+            final List<T> one, final List<T> other, final Function<T, String> key) {
+        return new HashSet<>(one.stream().map(key).toList())
+                .equals(new HashSet<>(other.stream().map(key).toList()));
+    }
+
+    private static boolean same(final IssueId one, final IssueId other) {
+        return one instanceof IssueRef a && other instanceof IssueRef b
+                ? key(a).equals(key(b))
+                : one.equals(other);
+    }
+
+    private static boolean same(final @Nullable FieldValue one, final @Nullable FieldValue other) {
+        if (one instanceof FieldValue.Number a && other instanceof FieldValue.Number b) {
+            return a.value().compareTo(b.value()) == 0;
+        }
+        return Objects.equals(one, other);
+    }
+
+    /**
+     * A field's value with the ids a fresh read gives its field and option by their names; null
+     * when they are the same, or when the fresh read no longer names them.
+     */
+    private static GitHubGraphQl.@Nullable FieldValue anew(
+            final ProjectFieldsRead kept,
+            final ProjectFieldsRead read,
+            final GitHubGraphQl.FieldValue value) {
+        for (final Map.Entry<String, ProjectFieldsRead.Field> held : kept.fields().entrySet()) {
+            if (!held.getValue().id().equals(value.fieldId())) {
+                continue;
+            }
+            final ProjectFieldsRead.@Nullable Field now = read.field(held.getKey());
+            if (now == null) {
+                return null;
+            }
+            @Nullable String option = value.optionId();
+            if (option != null) {
+                @Nullable String named = null;
+                for (final Map.Entry<String, String> each : held.getValue().options().entrySet()) {
+                    if (each.getValue().equals(option)) {
+                        named = each.getKey();
+                    }
+                }
+                option = named == null ? null : now.options().get(named);
+                if (option == null) {
+                    return null;
+                }
+            }
+            if (now.id().equals(value.fieldId()) && Objects.equals(option, value.optionId())) {
+                return null;
+            }
+            return new GitHubGraphQl.FieldValue(
+                    value.itemId(), now.id(), option, value.text(), value.number());
+        }
+        return null;
+    }
+
+    private static GitHubGraphQl.ItemChange value(final GitHubGraphQl.FieldValue value) {
+        return new GitHubGraphQl.ItemChange.Value(value);
+    }
+
+    private static IssuesUpdateRequest request(
+            final IssuesUpdateRequest.@Nullable StateEnum state,
+            final IssuesUpdateRequest.@Nullable StateReasonEnum reason,
+            final @Nullable List<String> labels,
+            final @Nullable List<String> assignees,
+            final @Nullable String type,
+            final @Nullable List<IssuesUpdateRequestIssueFieldValuesInner> values) {
+        final @Nullable List<IssuesUpdateRequestAssigneesInner> logins =
+                assignees == null
+                        ? null
+                        : assignees.stream()
+                                .<IssuesUpdateRequestAssigneesInner>map(
+                                        login ->
+                                                new IssuesUpdateRequestAssigneesInnerOneOf(
+                                                        login, null, null, null))
+                                .toList();
+        return new IssuesUpdateRequest(
+                null,
+                null,
+                state,
+                reason,
+                null,
+                null,
+                labels,
+                logins,
+                values,
+                type == null ? null : new IssuesUpdateRequestTypeOneOf(type, null, null, null));
+    }
+
+    private static @Nullable Part part(final Command command) {
+        return command instanceof Command.Edit edit ? edit.part() : null;
+    }
+
+    private static Failure missing(final IssueRef ref) {
+        return new Failure.NotFound(ref.value(), "GitHub shows no issue " + ref + ".");
+    }
+
+    private static Set<Part> own() {
+        final Set<Part> all = new LinkedHashSet<>();
+        for (final Part.Own part : Part.Own.values()) {
+            if (part != Part.Own.RANK) {
+                all.add(part);
+            }
+        }
+        return all;
+    }
+
+    /** An issue's key: GitHub names owners and repositories in any case. */
+    /** The issues and items a change names besides the one it changes. */
+    private static List<String> namedBy(final GitHubGraphQl.ItemChange change) {
+        final List<@Nullable String> named =
+                switch (change) {
+                    case GitHubGraphQl.ItemChange.Position position ->
+                            java.util.Arrays.asList(position.afterItemId());
+                    case GitHubGraphQl.ItemChange.AddSub add -> List.of(add.issueId(), add.subId());
+                    case GitHubGraphQl.ItemChange.RemoveSub remove ->
+                            List.of(remove.issueId(), remove.subId());
+                    case GitHubGraphQl.ItemChange.AddBlocker add ->
+                            List.of(add.issueId(), add.blockerId());
+                    case GitHubGraphQl.ItemChange.RemoveBlocker remove ->
+                            List.of(remove.issueId(), remove.blockerId());
+                    case GitHubGraphQl.ItemChange.SubOrder order ->
+                            java.util.Arrays.asList(
+                                    order.parentId(),
+                                    order.subId(),
+                                    order.afterId(),
+                                    order.beforeId());
+                    default -> List.of();
+                };
+        final List<String> ids = new ArrayList<>();
+        for (final @Nullable String id : named) {
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /** Whether a change names an issue or item besides its own, whose changes it follows. */
+    private static boolean namesAnother(final GitHubGraphQl.ItemChange change) {
+        return switch (change) {
+            case GitHubGraphQl.ItemChange.Position position -> position.afterItemId() != null;
+            case GitHubGraphQl.ItemChange.AddSub add -> true;
+            case GitHubGraphQl.ItemChange.RemoveSub remove -> true;
+            case GitHubGraphQl.ItemChange.AddBlocker add -> true;
+            case GitHubGraphQl.ItemChange.RemoveBlocker remove -> true;
+            case GitHubGraphQl.ItemChange.SubOrder order -> true;
+            default -> false;
+        };
+    }
+
+    private static String key(final IssueRef ref) {
+        return lower(ref.value());
+    }
+
+    private static String lower(final String text) {
+        return text.toLowerCase(Locale.ROOT);
+    }
+}

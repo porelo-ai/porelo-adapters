@@ -70,14 +70,10 @@ class GitHubContractTest extends AdapterContract {
                                 IssuesContract.ISSUES,
                                 List.of("token"),
                                 "read",
-                                "create",
-                                "edit",
-                                "comment",
-                                "board",
+                                "unlisted",
+                                "comments",
                                 "labels",
-                                "label-edit",
-                                "account",
-                                "sign-in"))
+                                "execute"))
                 .withFacts(
                         new ForgeFacts(
                                 List.of(".github/workflows/", ".github/actions/"),

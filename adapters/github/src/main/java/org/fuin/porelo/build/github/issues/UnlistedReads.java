@@ -17,10 +17,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssuePage;
 import org.fuin.porelo.issues.api.TrackerIssue;
@@ -43,7 +44,7 @@ final class UnlistedReads {
     /**
      * The most repositories read at once: a quiet board's lists each cost one request's time, so a
      * board of two dozen repositories answers in one round; GitHub allows a hundred requests in
-     * flight, and its secondary limit, should it answer, turns the rest to one at a time.
+     * flight, and a limit it answers fails the call, the pace holding every request after it.
      */
     static final int MOST_AT_ONCE = 24;
 
@@ -55,12 +56,6 @@ final class UnlistedReads {
 
     /** The most bytes of answered issues one held read may hold. */
     static final long MOST_HELD_BYTES = 64L << 20;
-
-    /** The longest the call waits out GitHub's secondary limit before reading on one by one. */
-    static final Duration MOST_BACKOFF = Duration.ofSeconds(10);
-
-    /** The time a call keeps after waiting out a limit, for its own answer. */
-    static final Duration MARGIN = Duration.ofSeconds(5);
 
     /** The bytes of a page kept for its own members and the lists a last page answers. */
     private static final long RESERVED_BYTES = 64L << 10;
@@ -130,8 +125,9 @@ final class UnlistedReads {
      * @param since Each repository's change token, for those that have one.
      * @param cursor Where the page starts, or null for the first.
      * @return The page.
-     * @throws ForgeIssuesRefused For the board GitHub does not show, or when GitHub's rate limit
-     *     would hit every list; a limit or failure of one repository alone refuses its list.
+     * @throws ForgeIssuesRefused For the board GitHub does not show, for GitHub's rate limit, or
+     *     for a list GitHub did not answer (a 5xx, a cut connection); a repository GitHub refuses
+     *     alone refuses its own list.
      * @throws IllegalArgumentException When the cursor is no cursor of this read.
      */
     UnlistedPage page(
@@ -152,7 +148,9 @@ final class UnlistedReads {
         final Map<String, Long> times = new java.util.concurrent.ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicLong membersTook =
                 new java.util.concurrent.atomic.AtomicLong(-1);
-        final List<Listed> all = readAll(call, board, scopes, since, times, membersTook);
+        // The lists go as one unit through the pace, after a hold as well.
+        final List<Listed> all =
+                Pace.oneLook(() -> readAll(call, board, scopes, since, times, membersTook));
         log.accept(times(looked - start, membersTook.get(), times, System.nanoTime() - start));
         final List<TrackerIssue> issues = new ArrayList<>();
         final List<UnlistedList> lists = new ArrayList<>();
@@ -278,8 +276,6 @@ final class UnlistedReads {
                             }
                         });
         final Semaphore slots = new Semaphore(MOST_AT_ONCE);
-        final AtomicBoolean oneAtATime = new AtomicBoolean();
-        final ReentrantLock alone = new ReentrantLock();
         final ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
         try {
             final List<Future<Listed>> futures = new ArrayList<>();
@@ -298,9 +294,7 @@ final class UnlistedReads {
                                                                         board,
                                                                         since.get(scope),
                                                                         members,
-                                                                        slots,
-                                                                        oneAtATime,
-                                                                        alone);
+                                                                        slots);
                                                             } finally {
                                                                 times.put(
                                                                         scope,
@@ -368,9 +362,8 @@ final class UnlistedReads {
     }
 
     /**
-     * Reads one repository's list in one of the slots; once GitHub's rate limit has answered (its
-     * secondary limit is one that concurrency causes), one repository at a time, and the one it
-     * answered is read again after the hold, if that is short.
+     * Reads one repository's list in one of the slots. A rate limit fails the call: the pace is the
+     * one gate, and the caller waits the time it names, so no list here waits or trickles.
      */
     private Listed slotted(
             final IssueCall call,
@@ -378,9 +371,7 @@ final class UnlistedReads {
             final String board,
             final @Nullable String token,
             final Members members,
-            final Semaphore slots,
-            final AtomicBoolean oneAtATime,
-            final ReentrantLock alone) {
+            final Semaphore slots) {
         try {
             slots.acquire();
         } catch (final InterruptedException e) {
@@ -388,56 +379,9 @@ final class UnlistedReads {
             throw IssueCall.unreachable();
         }
         try {
-            try {
-                return attempt(call, scope, board, token, members, oneAtATime.get(), alone);
-            } catch (final ForgeIssuesRefused limited) {
-                // A limit of GitHub's, secondary or not, holds every request of the token, so a
-                // read of another repository meets the same hold; a hold that ends soon is waited
-                // out once, one by one, any longer one fails the call.
-                if (limited.reason() != ForgeIssuesRefused.Reason.RATE_LIMITED) {
-                    throw limited;
-                }
-                oneAtATime.set(true);
-                final @Nullable Duration held = pace.held(call);
-                final Duration wait = held == null ? Duration.ZERO : held;
-                final Instant after = pace.clock().instant().plus(wait).plus(MARGIN);
-                if (wait.compareTo(MOST_BACKOFF) > 0 || !after.isBefore(call.deadline())) {
-                    throw limited;
-                }
-                pause(wait);
-                // A second limit fails the call: GitHub is not to be asked more of now.
-                return attempt(call, scope, board, token, members, true, alone);
-            }
+            return list(call, scope, board, token, members);
         } finally {
             slots.release();
-        }
-    }
-
-    private Listed attempt(
-            final IssueCall call,
-            final String scope,
-            final String board,
-            final @Nullable String token,
-            final Members members,
-            final boolean serial,
-            final ReentrantLock alone) {
-        if (!serial) {
-            return list(call, scope, board, token, members);
-        }
-        alone.lock();
-        try {
-            return list(call, scope, board, token, members);
-        } finally {
-            alone.unlock();
-        }
-    }
-
-    private static void pause(final Duration wait) {
-        try {
-            Thread.sleep(wait);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw IssueCall.unreachable();
         }
     }
 
@@ -465,8 +409,16 @@ final class UnlistedReads {
             return new Listed(
                     issues, new UnlistedList(scope, false, false, List.of(), page.changes(), null));
         } catch (final ForgeIssuesRefused refused) {
-            if (refused.reason() == ForgeIssuesRefused.Reason.RATE_LIMITED) {
-                // The limit would hit every list.
+            final @Nullable String always = deterministic(refused, call.token());
+            if (always != null) {
+                // GitHub answers this list so every time: it alone is refused, the others stand.
+                return new Listed(
+                        List.of(), new UnlistedList(scope, false, false, List.of(), null, always));
+            }
+            if (refused.reason() == ForgeIssuesRefused.Reason.RATE_LIMITED
+                    || refused.reason() == ForgeIssuesRefused.Reason.UNREACHABLE) {
+                // The limit would hit every list, and a look not answered is no list refused:
+                // either fails the call, and the caller keeps its marks.
                 throw refused;
             }
             return new Listed(
@@ -474,6 +426,28 @@ final class UnlistedReads {
                     new UnlistedList(
                             scope, false, false, List.of(), null, refused.reason().name()));
         }
+    }
+
+    /**
+     * Names a refusal GitHub gives a list every time it is asked, its answer malformed or the query
+     * too costly, with GitHub's words and without the token; null for any other.
+     */
+    private static @Nullable String deterministic(
+            final ForgeIssuesRefused refused, final String token) {
+        if (!(refused.getCause() instanceof GitHubException cause)) {
+            return null;
+        }
+        final String kind;
+        if (cause.kind() == FailureKind.MALFORMED) {
+            kind = "GitHub's answer was malformed";
+        } else if (IssueLists.tooCostly(cause)) {
+            kind = "the query costs more than GitHub allows";
+        } else {
+            return null;
+        }
+        final @Nullable String words = cause.getMessage();
+        final String said = words == null || words.isBlank() ? kind : kind + ": " + words;
+        return token.isEmpty() ? said : said.replace(token, "***");
     }
 
     /**

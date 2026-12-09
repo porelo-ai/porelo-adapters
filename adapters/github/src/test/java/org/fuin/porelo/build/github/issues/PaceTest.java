@@ -200,6 +200,146 @@ class PaceTest {
     }
 
     @Test
+    void afterAHoldALookGoesAsOneUnitNeverTrickledRequestByRequest() {
+        // Harm: the lists of a poll after a hold refused one by one but the first, so the poll
+        // fails again and the caller waits once more for nothing.
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+        clock.pass(Duration.ofSeconds(60));
+        final List<String> during = new ArrayList<>();
+
+        Pace.oneLook(
+                () ->
+                        pace.read(
+                                call,
+                                () -> {
+                                    during.add(pace.read(call, sending));
+                                    return "first";
+                                }));
+
+        assertThat(during).as("the look's other request went with the first").hasSize(1);
+    }
+
+    @Test
+    void theRefusalsOfOneBurstAfterAHoldDoubleTheHoldOnceNeverPerRequest() {
+        // Harm: a look of many requests sent together after a hold, each refused with no wait,
+        // doubles the hold once per request, so one burst holds the token for an hour.
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+        clock.pass(Duration.ofSeconds(60));
+
+        Pace.oneLook(
+                () ->
+                        pace.read(
+                                call,
+                                () -> {
+                                    assertRateLimited(
+                                            () ->
+                                                    pace.read(
+                                                            call,
+                                                            () -> {
+                                                                // Begun together, refused after.
+                                                                assertRateLimited(
+                                                                        () ->
+                                                                                pace.read(
+                                                                                        call,
+                                                                                        failing(
+                                                                                                rateLimited(
+                                                                                                        Duration
+                                                                                                                .ZERO))),
+                                                                        120);
+                                                                throw rateLimited(Duration.ZERO);
+                                                            }),
+                                            120);
+                                    return "first";
+                                }));
+    }
+
+    @Test
+    void theThreadsALookStartsGoWithItAfterAHold() {
+        // Harm: the requests a look sends from its worker threads refused one by one after a
+        // hold, as if each were a look of its own, so the poll fails again for nothing.
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+        clock.pass(Duration.ofSeconds(60));
+        final List<String> during = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        Pace.oneLook(
+                () ->
+                        pace.read(
+                                call,
+                                () -> {
+                                    try (var workers =
+                                            java.util.concurrent.Executors
+                                                    .newVirtualThreadPerTaskExecutor()) {
+                                        workers.submit(() -> during.add(pace.read(call, sending)));
+                                    }
+                                    return "first";
+                                }));
+
+        assertThat(during).as("the worker's request went with the look").hasSize(1);
+    }
+
+    @Test
+    void aThreadThatOutlivesItsLookSendsAsItselfNeverAsThatEndedLook() throws Exception {
+        // Harm: two threads a look started and that live on after it still pass as one look, so
+        // after a hold both go where only one request may.
+        final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch inFirst =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        final java.util.concurrent.atomic.AtomicReference<Object> second =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            final java.util.concurrent.Future<?>[] tasks = new java.util.concurrent.Future<?>[2];
+            Pace.oneLook(
+                    () -> {
+                        tasks[0] =
+                                pool.submit(
+                                        () -> {
+                                            go.await();
+                                            return pace.read(
+                                                    call,
+                                                    () -> {
+                                                        inFirst.countDown();
+                                                        try {
+                                                            release.await();
+                                                        } catch (final InterruptedException e) {
+                                                            Thread.currentThread().interrupt();
+                                                        }
+                                                        return "first";
+                                                    });
+                                        });
+                        tasks[1] =
+                                pool.submit(
+                                        () -> {
+                                            try {
+                                                inFirst.await();
+                                                second.set(pace.read(call, sending));
+                                            } catch (final RuntimeException e) {
+                                                second.set(e);
+                                            } finally {
+                                                release.countDown();
+                                            }
+                                            return null;
+                                        });
+                        return null;
+                    });
+            assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+            clock.pass(Duration.ofSeconds(60));
+            go.countDown();
+            tasks[0].get(5, java.util.concurrent.TimeUnit.SECONDS);
+            tasks[1].get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(second.get())
+                .as("the second thread waits its turn after the hold")
+                .isInstanceOf(ForgeIssuesRefused.class);
+    }
+
+    @Test
     void aWaitLongerThanAnHourHoldsAnHour() {
         // Harm: a malformed wait holding the adapter for days, or overflowing the clock.
         assertRateLimited(

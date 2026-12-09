@@ -1,2 +1,2 @@
-title: "The GitHub adapter serves the issues service's writes: an issue created and placed on a project, edited at the version read, commented, and a board written with each change's own outcome."
+title: The GitHub adapter executes batches of the issues service's commands, checking each batch's expectations before anything of it is written, setting a field the board lacks as the organization's issue field of that name, and answering each command with its own outcome and every issue it changed.
 type: added

@@ -1,0 +1,2 @@
+title: A GitHub board move is saved with a read by name and one mutation that reads its items back, many moves go as mutations side by side, and the next poll after the adapter's own write is one look at the board.
+type: changed

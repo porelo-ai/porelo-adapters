@@ -116,24 +116,4 @@ public record TrackerIssue(
         children = Answers.list(children, "children");
         blockedBy = Answers.list(blockedBy, "blockedBy");
     }
-
-    /**
-     * Returns the issue as the issues contract carries it, absent members left out.
-     *
-     * @return Its members on the wire.
-     */
-    public Map<String, Object> asMap() {
-        return IssuesWire.issue(this);
-    }
-
-    /**
-     * Reads an issue as the issues contract carries it.
-     *
-     * @param map The issue on the wire.
-     * @return The issue.
-     * @throws IllegalArgumentException When a member is missing or of the wrong shape.
-     */
-    public static TrackerIssue of(final Map<String, Object> map) {
-        return IssuesWire.issue(map);
-    }
 }

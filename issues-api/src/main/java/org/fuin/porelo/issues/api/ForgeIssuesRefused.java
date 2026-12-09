@@ -61,21 +61,6 @@ public final class ForgeIssuesRefused extends RuntimeException {
         public String wire() {
             return wire;
         }
-
-        /**
-         * Returns the reason a wire name stands for.
-         *
-         * @param wire A fully qualified error name.
-         * @return It, or {@code null} when the name is none of these.
-         */
-        static @Nullable Reason of(final @Nullable String wire) {
-            for (final Reason reason : values()) {
-                if (IssuesProtocol.error(reason).equals(wire)) {
-                    return reason;
-                }
-            }
-            return null;
-        }
     }
 
     private final Reason reason;

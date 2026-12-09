@@ -110,14 +110,14 @@ class ParentWritesTest {
     }
 
     /**
-     * Writes one issue through the adapter: GitHub shows it as {@code change} leaves it, its board
-     * time moved by the write, and the copy lays it read back.
+     * Writes one issue's parent through the adapter: GitHub shows it as {@code change} leaves it,
+     * with no time moved, neither the issue's, its item's nor the board's, as measured, and the
+     * copy lays it read back.
      */
     private void written(final String reference, final Runnable change) {
         final BoardCopies.Write write =
                 copies.beforeWrite(scene.call, changes.holder(scene.call.token()));
         change.run();
-        scene.withBoardChangedAt(changedAt);
         changes.forget();
         copies.afterWrite(scene.call, write, List.of(reference));
         changes.forget();

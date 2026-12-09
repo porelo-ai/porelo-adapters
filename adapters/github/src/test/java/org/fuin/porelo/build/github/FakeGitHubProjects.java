@@ -154,7 +154,7 @@ public final class FakeGitHubProjects implements GitHubProjects {
      * @param method The method's name.
      * @return Them, in order.
      */
-    public List<Read> reads(final String method) {
+    public synchronized List<Read> reads(final String method) {
         return reads.stream().filter(read -> read.method().equals(method)).toList();
     }
 
@@ -396,12 +396,21 @@ public final class FakeGitHubProjects implements GitHubProjects {
         final int to = Math.min(all.size(), from + first);
         final boolean more = to < all.size() || stuckCursor != null;
         final String next = stuckCursor != null ? stuckCursor : "i" + to;
-        return new GitHubGraphQl.ProjectItems(
-                all.subList(from, to),
-                new GitHubGraphQl.PageInfo(more, more ? next : null),
-                COST,
-                all.size());
+        final GitHubGraphQl.ProjectItems page =
+                new GitHubGraphQl.ProjectItems(
+                        all.subList(from, to),
+                        new GitHubGraphQl.PageInfo(more, more ? next : null),
+                        COST,
+                        all.size());
+        final @Nullable Runnable answered = afterItemPage;
+        if (answered != null) {
+            answered.run();
+        }
+        return page;
     }
+
+    /** Runs once an item page's answer stands, before it is returned; null for nothing. */
+    public volatile @Nullable Runnable afterItemPage;
 
     @Override
     public GitHubGraphQl.IssueBoard issueBoard(
@@ -636,5 +645,99 @@ public final class FakeGitHubProjects implements GitHubProjects {
             outcomes.add(Batch.Outcome.of(""));
         }
         return new Batch<>(outcomes, null, Duration.ofSeconds(1));
+    }
+
+    /** How the next {@code look} calls answer, one function per call, in order. */
+    public final java.util.Deque<java.util.function.Supplier<GitHubGraphQl.Look>> lookAnswers =
+            new java.util.ArrayDeque<>();
+
+    @Override
+    public GitHubGraphQl.Look look(
+            final String token,
+            final String projectId,
+            final List<String> repositories,
+            final List<String> issueIds) {
+        asked("look", token, projectId, List.copyOf(repositories), List.copyOf(issueIds));
+        final var answer = lookAnswers.poll();
+        if (answer == null) {
+            throw new UnsupportedOperationException("look is not scripted in this test");
+        }
+        return answer.get();
+    }
+
+    /**
+     * How the next {@code changeIssuesReadBack} calls answer, one function per call, in order; a
+     * test that writes through it scripts its read-back.
+     */
+    public final java.util.Deque<
+                    java.util.function.Function<
+                            List<GitHubGraphQl.ItemChange>, GitHubGraphQl.Written>>
+            readBackAnswers = new java.util.ArrayDeque<>();
+
+    @Override
+    public GitHubGraphQl.Written changeIssuesReadBack(
+            final String token,
+            final String projectId,
+            final List<GitHubGraphQl.ItemChange> changes) {
+        asked("changeIssuesReadBack", token, projectId, List.copyOf(changes));
+        final var answer = readBackAnswers.poll();
+        if (answer == null) {
+            throw new UnsupportedOperationException(
+                    "changeIssuesReadBack is not scripted in this test");
+        }
+        return answer.apply(changes);
+    }
+
+    /**
+     * The board's items as GitHub's REST item list summarizes them: an item's time is the latest of
+     * its issue's and its values', as this fake keeps no time of the item itself.
+     *
+     * @param board The board, {@code <org>/<number>}.
+     * @return Its items in order.
+     */
+    public List<org.fuin.porelo.forge.github.ProjectItemSummary> summaries(final String board) {
+        final List<org.fuin.porelo.forge.github.ProjectItemSummary> list = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : items.getOrDefault(board, List.of())) {
+            final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+            Instant at = issue == null ? Instant.EPOCH : issue.updatedAt();
+            // An item's own time, as GitHub's item list shows it, moves its summary too.
+            final @Nullable Instant own = itemTimes.get(item.id());
+            if (own != null && own.isAfter(at)) {
+                at = own;
+            }
+            final List<org.fuin.porelo.forge.github.ProjectItemSummary.ValueSummary> values =
+                    new ArrayList<>();
+            for (final GitHubGraphQl.ItemValue value : item.values()) {
+                if (value.updatedAt() != null && value.updatedAt().isAfter(at)) {
+                    at = value.updatedAt();
+                }
+                values.add(
+                        new org.fuin.porelo.forge.github.ProjectItemSummary.ValueSummary(
+                                value.fieldId() == null ? 0 : value.fieldId().hashCode(),
+                                "single_select",
+                                value.optionId(),
+                                value.text(),
+                                value.number()));
+            }
+            list.add(
+                    new org.fuin.porelo.forge.github.ProjectItemSummary(
+                            item.id(),
+                            at,
+                            item.archived(),
+                            issue == null ? "DraftIssue" : "Issue",
+                            issue == null
+                                    ? null
+                                    : new org.fuin.porelo.forge.github.ProjectItemSummary
+                                            .IssueSummary(
+                                            issue.id(),
+                                            issue.repository(),
+                                            issue.number(),
+                                            issue.updatedAt(),
+                                            issue.state().toLowerCase(java.util.Locale.ROOT),
+                                            null,
+                                            null),
+                            values));
+        }
+        return list;
     }
 }

@@ -1,0 +1,2 @@
+title: The GitHub adapter keeps its board copy in its file after every change, finds what changed on a board by walking its REST item list with each page's ETag, never GitHub's search filter, and answers a restart, a token it cannot place and a whole read from that copy brought up to date, logging each whole answer and each dropped copy file with its cause.
+type: changed

@@ -1089,6 +1089,13 @@ public final class FakeGitHub implements GitHub {
      */
     public final Map<String, List<TaggedPage>> projectItemPages = new HashMap<>();
 
+    /**
+     * When set, the REST item list of a board, by {@code <org>/<number>}, answered a hundred items
+     * a page, each page tagged by what it holds, in place of {@link #projectItemPages}.
+     */
+    public volatile java.util.function.@Nullable Function<String, List<ProjectItemSummary>>
+            itemList;
+
     /** What every conditional answer says of the rate limit, or null for nothing. */
     public org.fuin.porelo.forge.github.@Nullable RateLimit conditionalLimit;
 
@@ -1313,6 +1320,25 @@ public final class FakeGitHub implements GitHub {
             final int perPage,
             final @Nullable String etag) {
         asked("projectItemsIfChanged", token, "", "", org, projectNumber, after, perPage, etag);
+        final java.util.function.@Nullable Function<String, List<ProjectItemSummary>> list =
+                itemList;
+        if (list != null) {
+            final List<ProjectItemSummary> all = list.apply(org + "/" + projectNumber);
+            final int from =
+                    after == null ? 0 : Integer.parseInt(after.substring("rest-".length()));
+            final int to = Math.min(all.size(), from + perPage);
+            final List<ProjectItemSummary> page = List.copyOf(all.subList(from, to));
+            final String tag = "W/\"" + Integer.toHexString(page.hashCode()) + "\"";
+            if (tag.equals(etag)) {
+                return new Conditional<>(null, etag, false, conditionalLimit, null);
+            }
+            return new Conditional<>(
+                    new CursorPage<>(page, to < all.size() ? "rest-" + to : null),
+                    tag,
+                    true,
+                    conditionalLimit,
+                    null);
+        }
         final List<TaggedPage> pages =
                 projectItemPages.getOrDefault(org + "/" + projectNumber, List.of());
         final int index = after == null ? 0 : Integer.parseInt(after.substring("after-".length()));

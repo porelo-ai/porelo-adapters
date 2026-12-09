@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.github.issues;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.BOARD;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.ORG;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.item;
@@ -21,6 +22,7 @@ import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.issues.api.BoardSide;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssuePage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -193,13 +195,16 @@ class BoardPartsReadsTest {
                 .as("the first page and each part's two pages of 100")
                 .hasSize(1 + pagesOfParts);
         assertThat(scene.call.meter().requests())
-                .as("every request counted, the workers' among them")
-                .isEqualTo(scene.projects.reads.size());
+                .as("every request counted, the workers' and the item list's among them")
+                .isEqualTo(
+                        scene.projects.reads.size()
+                                + scene.rest.calls("projectItemsIfChanged").size());
     }
 
     @Test
-    void aSecondaryLimitAnswerMakesTheRestOfTheWalkSerialAfterTheWaitAndLosesNothing() {
-        // Harm: going on in parallel after GitHub asked to slow down, or a part lost with its page.
+    void aSecondaryLimitFailsTheWalkWithGitHubsWaitAndTheWalkAfterItLosesNothing() {
+        // Harm: a second gate beside the pace that sleeps out GitHub's wait inside the call, or a
+        // part lost with its page.
         scene.projects.items.put(ORG + "/1", interleaved(450));
         final List<String> serial =
                 readWhole(
@@ -213,9 +218,19 @@ class BoardPartsReadsTest {
                         "You have exceeded a secondary rate limit",
                         named);
 
+        assertThatThrownBy(() -> readWhole(byParts()))
+                .as("the walk fails with GitHub's wait")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
+                            assertThat(refused.retryAfterSeconds()).isEqualTo(45);
+                        });
+        assertThat(waits).as("nothing waited for inside the call").isEmpty();
+        clock.pass(named);
         final List<String> parts = readWhole(byParts());
 
-        assertThat(waits).as("waited what GitHub named, before asking again").contains(named);
         assertThat(parts).as("every issue in the end").containsExactlyInAnyOrderElementsOf(serial);
     }
 

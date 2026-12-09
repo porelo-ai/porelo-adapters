@@ -3,75 +3,17 @@ package org.fuin.porelo.issues.api;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
-import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The issues contract between Porelo and an issue tracker adapter, served on the adapter's one
- * socket beside its other services or alone: issues read, created, edited and commented on, and a
- * scope's board read and written.
+ * The bounds and checks an issue tracker adapter holds its answers and the issues it reads to: the
+ * sizes of a page, a text and a cursor, the shape of a reference, and a tracker's words without the
+ * token lent.
  */
 public final class IssuesProtocol {
 
-    /** Varlink interface both sides implement. */
-    public static final String INTERFACE = IssuesContract.ISSUES.varlinkInterface();
-
-    /**
-     * Version of this contract; raised when a change would make an older Porelo misread a newer
-     * adapter, or the reverse.
-     */
-    public static final int VERSION = IssuesContract.ISSUES.version();
-
-    /** Answers the account the lent token stands for. */
-    public static final String ACCOUNT = INTERFACE + ".Account";
-
-    /** Answers how the tracker grants a token to a person's sign-in. */
-    public static final String SIGN_IN = INTERFACE + ".SignIn";
-
-    /** Reads one issue. */
-    public static final String ISSUE = INTERFACE + ".Issue";
-
-    /** Creates an issue and places it on the scope's board. */
-    public static final String CREATE = INTERFACE + ".Create";
-
-    /** Changes an issue at the version read. */
-    public static final String EDIT = INTERFACE + ".Edit";
-
-    /** Posts a comment to an issue. */
-    public static final String COMMENT = INTERFACE + ".Comment";
-
-    /** Reads one page of an issue's comments. */
-    public static final String COMMENTS = INTERFACE + ".Comments";
-
-    /** Reads a scope's labels. */
-    public static final String LABELS = INTERFACE + ".Labels";
-
-    /** Adds a label to a scope. */
-    public static final String ADD_LABEL = INTERFACE + ".AddLabel";
-
-    /** Deletes a scope's label. */
-    public static final String DELETE_LABEL = INTERFACE + ".DeleteLabel";
-
-    /** Updates a scope's label. */
-    public static final String UPDATE_LABEL = INTERFACE + ".UpdateLabel";
-
-    /** Reads one page of a scope's board. */
-    public static final String BOARD = INTERFACE + ".Board";
-
-    /** Reads one page of the open issues not on a board, of several repositories. */
-    public static final String UNLISTED = INTERFACE + ".Unlisted";
-
     /** The most repositories one {@code Unlisted} read names. */
     public static final int MAX_UNLISTED_SCOPES = 50;
-
-    /** Reads issues of a scope's board by their references. */
-    public static final String BOARD_ISSUES = INTERFACE + ".BoardIssues";
-
-    /** Writes changes to a scope's board. */
-    public static final String BOARD_WRITE = INTERFACE + ".BoardWrite";
-
-    /** The error of a call needing a function the adapter does not serve. */
-    public static final String NOT_SUPPORTED = INTERFACE + "." + FunctionNotSupported.ERROR;
 
     /** The most changes one board write carries. */
     public static final int MAX_BOARD_CHANGES = 100;
@@ -261,15 +203,5 @@ public final class IssuesProtocol {
                 && (issue.parent() == null || isReference(issue.parent()))
                 && issue.children().stream().allMatch(IssuesProtocol::isReference)
                 && issue.blockedBy().stream().allMatch(IssuesProtocol::isReference);
-    }
-
-    /**
-     * Returns a refusal's fully qualified error name.
-     *
-     * @param reason One of {@link ForgeIssuesRefused.Reason}.
-     * @return The name on the wire.
-     */
-    static String error(final ForgeIssuesRefused.Reason reason) {
-        return INTERFACE + "." + reason.wire();
     }
 }

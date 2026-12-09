@@ -303,6 +303,101 @@ class BoardWritesTest {
     }
 
     @Test
+    void anIssueNamedTwiceIsWrittenWhollyInItsOrderSoTheLaterChangeStands() {
+        // Harm: the later change of an issue sent first and overwritten by the earlier one, so
+        // the board holds what the planner replaced while both are answered Done.
+        projects.fieldPages.add(board());
+        shown("acme/app#1", 1001L, "I_1");
+        projects.onBoard.put("I_1", onBoard("I_1", "PVTI_I_1"));
+
+        final BoardWrites.Written written =
+                writes.written(
+                        call,
+                        PROJECT,
+                        List.of(
+                                new BoardChange(
+                                        "acme/app#1",
+                                        BoardChange.Place.ADD,
+                                        Map.of("Status", "Todo")),
+                                new BoardChange(
+                                        "acme/app#1",
+                                        BoardChange.Place.KEEP,
+                                        Map.of("Status", "Done"))),
+                        null);
+
+        assertThat(projects.calls("setFieldValues"))
+                .as("both changes sent one after the other, the later one last")
+                .extracting(called -> called.arguments().get(1))
+                .containsExactly(
+                        List.of(
+                                GitHubGraphQl.FieldValue.option(
+                                        "PVTI_I_1", "F_status", "opt-todo")),
+                        List.of(
+                                GitHubGraphQl.FieldValue.option(
+                                        "PVTI_I_1", "F_status", "opt-done")));
+        assertThat(projects.calls("changeIssuesReadBack"))
+                .as("no part of the issue sent beside the others")
+                .isEmpty();
+        assertThat(written.unsure())
+                .as("the issue read by name before the copy answers it")
+                .containsExactly("acme/app#1");
+    }
+
+    @Test
+    void movesSavedBeforeALaterChangeFailsWholeAreAnsweredAsTheyStand() {
+        // Harm: moves that stand on the board answered as a failed call, so the planner believes
+        // nothing was written.
+        projects.fieldPages.add(board());
+        projects.byNumber.put(
+                "acme/app#3",
+                IssueFixtures.onBoard(
+                        new IssueFixtures.Built("I_3", 3).issue(),
+                        List.of(IssueFixtures.option("F_status", "Todo"))));
+        projects.readBackAnswers.add(
+                changes ->
+                        new GitHubGraphQl.Written(
+                                new Batch<>(
+                                        changes.stream()
+                                                .map(
+                                                        change ->
+                                                                Batch.Outcome
+                                                                        .<GitHubGraphQl.ProjectItem>
+                                                                                savedWithout())
+                                                .toList(),
+                                        null,
+                                        Duration.ofSeconds(1)),
+                                WHEN));
+        shown("acme/app#1", 1001L, "I_1");
+        rest.failingOnce.put(
+                "issue",
+                GitHubException.of(FailureKind.RATE_LIMITED, "API rate limit exceeded", null));
+
+        final BoardWrites.Written written =
+                writes.written(
+                        call,
+                        PROJECT,
+                        List.of(
+                                new BoardChange(
+                                        "acme/app#3",
+                                        BoardChange.Place.KEEP,
+                                        Map.of("Status", "Done")),
+                                new BoardChange(
+                                        "acme/app#1",
+                                        BoardChange.Place.ADD,
+                                        Map.of("Status", "Todo"))),
+                        null);
+
+        assertThat(written.outcomes())
+                .as("the move as it stands, the change that failed as unknown")
+                .containsExactly(
+                        new BoardOutcome("acme/app#3", BoardOutcome.Outcome.DONE, null),
+                        new BoardOutcome("acme/app#1", BoardOutcome.Outcome.UNKNOWN, null));
+        assertThat(written.unsure())
+                .as("the change that failed read by name before the copy answers it")
+                .contains("acme/app#1");
+    }
+
+    @Test
     void aBoardWriteSentWithoutAnAnswerIsUnknownAndNotSentAgain() {
         projects.fieldPages.add(board());
         shown("acme/app#1", 1001L, "I_1");

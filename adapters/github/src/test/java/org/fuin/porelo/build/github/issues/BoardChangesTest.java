@@ -177,19 +177,26 @@ class BoardChangesTest {
     }
 
     @Test
-    void aFailedReadOfTheFieldsIsAChangeAndKeptButARateLimitIsAnswered() {
-        // Harm: a board answered unchanged while its fields could not be read, or a spent rate
-        // limit taken as a change and the board read whole into it.
+    void aFailedReadOfTheFieldsAndARateLimitAreAnsweredNeverTakenAsAChange() {
+        // Harm: a board answered unchanged while its fields could not be read, or a failed look
+        // or a spent rate limit taken as a change and the board read whole into it.
         final String token = changes.mark(call, board);
         final GitHubException failure =
                 GitHubException.of(FailureKind.UNAVAILABLE, "GitHub failed", null);
         projects.failingOnce.put("projectFields", failure);
 
-        assertThat(look(call, board, token)).as("the fields could not be read").isFalse();
-        assertThat(changes.lastFailure())
-                .as("the refusal kept, GitHub's failure as its cause")
-                .isInstanceOf(ForgeIssuesRefused.class)
-                .hasCause(failure);
+        assertThatThrownBy(() -> look(call, board, token))
+                .as("the fields could not be read")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .as("GitHub was not reached")
+                                    .isEqualTo(ForgeIssuesRefused.Reason.UNREACHABLE);
+                            assertThat(refused)
+                                    .as("GitHub's failure as its cause")
+                                    .hasCause(failure);
+                        });
 
         projects.failingOnce.put(
                 "projectFields",
@@ -533,18 +540,25 @@ class BoardChangesTest {
     }
 
     @Test
-    void anotherFailureOfGitHubsIsAChange() {
-        // Harm: issues answered unchanged while GitHub could not tell, keeping stale ones.
+    void aListGitHubDidNotAnswerIsAnErrorNeverUnchangedNorAChange() {
+        // Harm: issues answered unchanged while GitHub could not tell, keeping stale ones, or
+        // the list read whole for a failure that tells nothing.
         openIssue("I_1", false, "\"i1\"");
         final String token = changes.mark(call, unlisted);
         final GitHubException failure =
                 GitHubException.of(FailureKind.UNAVAILABLE, "GitHub failed", null);
         rest.failingOnce.put("issuesIfChanged", failure);
 
-        assertThat(look(call, unlisted, token)).as("GitHub did not answer the page").isFalse();
-        assertThat(changes.lastFailure())
-                .as("GitHub's failure kept, its words not lost")
-                .isSameAs(failure);
+        assertThatThrownBy(() -> look(call, unlisted, token))
+                .as("GitHub did not answer the page")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .as("GitHub was not reached")
+                                    .isEqualTo(ForgeIssuesRefused.Reason.UNREACHABLE);
+                            assertThat(refused).as("GitHub's words kept").hasCause(failure);
+                        });
     }
 
     @Test

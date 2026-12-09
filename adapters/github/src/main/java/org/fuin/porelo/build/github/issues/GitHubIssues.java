@@ -48,6 +48,8 @@ public final class GitHubIssues implements IssuesReader {
 
     private final BoardCopies copies;
 
+    private final BoardCopyFiles files;
+
     private final Consumer<String> log;
 
     /**
@@ -78,6 +80,29 @@ public final class GitHubIssues implements IssuesReader {
     }
 
     /**
+     * Makes the issues service of a process that keeps its board copies and its lists' marks in a
+     * folder of its own, never in the account's cache.
+     *
+     * @param calls Makes one call's clients, bound to its deadline.
+     * @param pace The process's pace of GitHub's rate limit, kept between calls.
+     * @param files The folder; the copies go under {@code boards}, the marks under {@code lists}.
+     * @param log Takes one line for each board read.
+     * @return The service.
+     */
+    public static GitHubIssues inFolder(
+            final IssueCall.Maker calls,
+            final Pace pace,
+            final java.nio.file.Path files,
+            final Consumer<String> log) {
+        return new GitHubIssues(
+                calls,
+                pace,
+                new BoardChanges(pace, new ListMarkFiles(files.resolve("lists"))),
+                log,
+                new BoardCopyFiles(files.resolve("boards")));
+    }
+
+    /**
      * Constructor.
      *
      * @param calls Makes one call's clients, bound to its deadline.
@@ -96,6 +121,7 @@ public final class GitHubIssues implements IssuesReader {
         this.calls = calls;
         this.reads = new IssueReads(pace);
         this.copies = new BoardCopies(pace, files);
+        this.files = files;
         this.board = new BoardReads(pace, changes, copies);
         this.lists = new UnlistedReads(pace, board, changes, log);
         this.boardIssues = new BoardIssueReads(pace);
@@ -128,6 +154,8 @@ public final class GitHubIssues implements IssuesReader {
                                             this.board.page(
                                                     call, scope, which, board, cursor, since));
             outcome = page.unchanged() ? "unchanged" : page.issues().size() + " issues";
+            final @Nullable String whole = BoardReads.takeWhole(call);
+            outcome += whole == null ? "" : ", whole because " + whole;
             return page;
         } catch (final ForgeIssuesRefused e) {
             outcome = "refused " + e.reason();
@@ -180,7 +208,7 @@ public final class GitHubIssues implements IssuesReader {
      */
     private String unkept() {
         final @Nullable String why = copies.takeUnkept();
-        return why == null ? "" : "; board copy not kept in its file: " + why;
+        return why == null ? "" : "; " + why;
     }
 
     private String boardLine(
@@ -230,7 +258,7 @@ public final class GitHubIssues implements IssuesReader {
         String outcome = "failed";
         try {
             final UnlistedPage page = lists.page(call, board, scopes, since, cursor);
-            outcome = page.issues().size() + " issues" + summary(page.lists());
+            outcome = page.issues().size() + " issues" + summary(page.lists(), since);
             return page;
         } catch (final ForgeIssuesRefused e) {
             outcome = "refused " + e.reason();
@@ -242,19 +270,41 @@ public final class GitHubIssues implements IssuesReader {
     }
 
     /** How the lists of a last page came out, counted; nothing for a page that has none. */
-    private static String summary(final List<UnlistedList> lists) {
+    private static String summary(final List<UnlistedList> lists, final Map<String, String> since) {
         int unchanged = 0;
         int refused = 0;
+        int untokened = 0;
+        int changed = 0;
         for (final UnlistedList list : lists) {
             if (list.unchanged()) {
                 unchanged++;
             } else if (list.refused() != null) {
                 refused++;
+            } else if (since.containsKey(list.scope())) {
+                changed++;
+            } else {
+                untokened++;
             }
         }
+        // A list is answered whole or not at all, so each whole one is told with its cause.
         return lists.isEmpty()
                 ? ""
-                : " (" + unchanged + " unchanged, " + refused + " refused of " + lists.size() + ")";
+                : " ("
+                        + unchanged
+                        + " unchanged, "
+                        + refused
+                        + " refused of "
+                        + lists.size()
+                        + (untokened + changed == 0
+                                ? ""
+                                : "; "
+                                        + (untokened + changed)
+                                        + " whole because "
+                                        + untokened
+                                        + " came without a token and "
+                                        + changed
+                                        + " changed since theirs")
+                        + ")";
     }
 
     /** One unlisted read's line: what it read, what it answered, and what it asked of GitHub. */
@@ -279,7 +329,25 @@ public final class GitHubIssues implements IssuesReader {
     @Override
     public List<@Nullable TrackerIssue> boardIssues(
             final ForgeAccess access, final String scope, final List<String> references) {
-        return boardIssues.read(calls.start(access), scope, references);
+        // The board's fields are shared with its reads, so a read by name after a look asks none.
+        final IssueCall call = calls.start(access);
+        return boardIssues.read(call, tokens.fields(call, References.project(scope)), references);
+    }
+
+    /**
+     * Reads issues by reference within one call, with the board's fields the caller read once for
+     * all its rounds; the answer may stop early as {@link #boardIssues(ForgeAccess, String, List)}
+     * does.
+     *
+     * @param call The call.
+     * @param look The board's fields.
+     * @param references The issues, distinct.
+     * @return The leading issues in the order asked, null where GitHub shows none.
+     * @throws ForgeIssuesRefused When GitHub would not answer.
+     */
+    public List<@Nullable TrackerIssue> boardIssues(
+            final IssueCall call, final ProjectFieldsRead look, final List<String> references) {
+        return boardIssues.read(call, look, references);
     }
 
     @Override
@@ -329,12 +397,164 @@ public final class GitHubIssues implements IssuesReader {
     public List<BoardOutcome> boardWrite(
             final ForgeAccess access, final String scope, final List<BoardChange> changes) {
         final IssueCall call = calls.start(access);
-        final BoardCopies.Write write = before(call);
+        tokens.forget();
+        // The copy's own fields name the board's ids; what the write left is laid without a read.
+        final BoardCopies.Write write =
+                copies.beforeWrite(call, tokens.holder(call.token()), false);
+        final BoardWrites.Written written;
+        final References.Project project;
         try {
-            return boardWrites.write(call, References.project(scope), changes);
-        } finally {
+            project = References.project(scope);
+            written =
+                    boardWrites.written(call, project, changes, copies.keptFields(write, project));
+        } catch (final RuntimeException e) {
             after(call, write, changes.stream().map(BoardChange::reference).distinct().toList());
+            throw e;
         }
+        tokens.forget();
+        copies.afterLaidWrite(
+                call,
+                write,
+                project,
+                written.laid(),
+                written.placed(),
+                written.unsure(),
+                written.look(),
+                written.before());
+        return written.outcomes();
+    }
+
+    /**
+     * Readies the board copies of a call's credential for a run of writes on a board, and answers
+     * where the run lays what it wrote, so the next look finds only what others changed.
+     *
+     * @param call The run's call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @return Where the run lays what it wrote.
+     */
+    public WriteLaying laying(final IssueCall call, final String scope) {
+        final References.Project project = References.project(scope);
+        tokens.forget();
+        final BoardCopies.Write write =
+                copies.beforeWrite(call, tokens.holder(call.token()), false);
+        return new WriteLaying() {
+            @Override
+            public void laid(
+                    final List<String> references,
+                    final List<BoardIssueReads.@Nullable Placed> placed,
+                    final @Nullable ProjectFieldsRead look,
+                    final @Nullable BoardBefore before) {
+                tokens.forget();
+                copies.afterLaidWrite(
+                        call, write, project, references, placed, List.of(), look, before);
+            }
+
+            @Override
+            public void unsure(final List<String> references) {
+                tokens.forget();
+                copies.afterLaidWrite(
+                        call, write, project, List.of(), List.of(), references, null, null);
+            }
+
+            @Override
+            public @Nullable ProjectFieldsRead kept() {
+                return copies.keptFields(write, project);
+            }
+        };
+    }
+
+    /**
+     * Answers a board's fields and project id, read at most once a minute for a token and a board
+     * and shared with the board's own reads.
+     *
+     * @param access Where GitHub is and the token lent for the call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @return Its fields.
+     * @throws ForgeIssuesRefused NoSuchScope for a project GitHub does not show, or the error a
+     *     failure of GitHub's names.
+     */
+    public ProjectFieldsRead fields(final ForgeAccess access, final String scope) {
+        return tokens.fields(calls.start(access), References.project(scope));
+    }
+
+    /**
+     * Answers the short versions of the open issues a board's repository lists answered, kept
+     * beside the board's copy for the credential, each generation under the key of its list and the
+     * mark its answer came with, oldest first; none when nothing is kept.
+     *
+     * @param access Where GitHub is and the token lent for the call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @return Each generation's short versions by reference, under its key.
+     */
+    public Map<String, Map<String, String>> listedVersions(
+            final ForgeAccess access, final String scope) {
+        final References.Project project = References.project(scope);
+        return files.loadListed(
+                calls.start(access).web(), project.owner(), project.number(), access.token());
+    }
+
+    /**
+     * Keeps the generations of short versions of the open issues a board's repository lists
+     * answered, beside the board's copy for the credential.
+     *
+     * @param access Where GitHub is and the token lent for the call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @param generations Each generation's short versions by reference, under its key, oldest
+     *     first.
+     */
+    public void keepListed(
+            final ForgeAccess access,
+            final String scope,
+            final Map<String, Map<String, String>> generations) {
+        final References.Project project = References.project(scope);
+        files.storeListed(
+                calls.start(access).web(),
+                project.owner(),
+                project.number(),
+                access.token(),
+                generations);
+    }
+
+    /**
+     * Keeps the marks a short change token stands for, beside the board's copy for the credential.
+     *
+     * @param access Where GitHub is and the token lent for the call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @param digest The marks' digest, which the token carries.
+     * @param marks The marks' text.
+     * @throws java.io.IOException When the marks could not be kept.
+     */
+    public void keepMarks(
+            final ForgeAccess access, final String scope, final String digest, final String marks)
+            throws java.io.IOException {
+        final References.Project project = References.project(scope);
+        files.storeMarks(
+                calls.start(access).web(),
+                project.owner(),
+                project.number(),
+                access.token(),
+                digest,
+                marks);
+    }
+
+    /**
+     * Answers the marks a short change token stands for, as kept beside the board's copy for the
+     * credential; none when they were never kept here or were dropped since.
+     *
+     * @param access Where GitHub is and the token lent for the call.
+     * @param scope The board, {@code <owner>/<number>}.
+     * @param digest The marks' digest, which the token carries.
+     * @return The marks' text; null when not kept.
+     */
+    public @Nullable String marks(
+            final ForgeAccess access, final String scope, final String digest) {
+        final References.Project project = References.project(scope);
+        return files.loadMarks(
+                calls.start(access).web(),
+                project.owner(),
+                project.number(),
+                access.token(),
+                digest);
     }
 
     @Override

@@ -18,14 +18,19 @@ import org.jspecify.annotations.Nullable;
  * before the issue that would take its titles and bodies past the contract's 1 MiB, and always
  * holds at least one.
  */
-final class BoardIssueReads {
+public final class BoardIssueReads {
 
     private static final ForgeIssuesRefused.Reason MISSING =
             ForgeIssuesRefused.Reason.NO_SUCH_SCOPE;
 
     private final Pace pace;
 
-    BoardIssueReads(final Pace pace) {
+    /**
+     * Reads through a pace.
+     *
+     * @param pace The pace every request goes through.
+     */
+    public BoardIssueReads(final Pace pace) {
         this.pace = pace;
     }
 
@@ -43,13 +48,26 @@ final class BoardIssueReads {
     List<@Nullable TrackerIssue> read(
             final IssueCall call, final String scope, final List<String> references) {
         final References.Project project = References.project(scope);
+        return read(call, ProjectFieldsRead.read(call, project, pace), references);
+    }
+
+    /**
+     * Reads the issues as {@link #read(IssueCall, String, List)} does, with the board's fields the
+     * caller read, so rounds of reads of one call ask for them once.
+     *
+     * @param call The call.
+     * @param look The board's fields.
+     * @param references The issues' references, distinct.
+     * @return As {@link #read(IssueCall, String, List)} answers.
+     */
+    List<@Nullable TrackerIssue> read(
+            final IssueCall call, final ProjectFieldsRead look, final List<String> references) {
         // A reference of no GitHub issue holds its place as null, as one GitHub shows none for.
         final List<GitHubGraphQl.@Nullable IssueNumber> numbers = new ArrayList<>();
         for (final String reference : references) {
             numbers.add(numberOf(reference));
         }
-        final IssueAnswers.Board fields =
-                IssueAnswers.Board.of(ProjectFieldsRead.read(call, project, pace));
+        final IssueAnswers.Board fields = IssueAnswers.Board.of(look);
         final List<@Nullable TrackerIssue> answer = new ArrayList<>();
         long bytes = 0;
         int size = GitHubGraphQl.MAX_ISSUES;
@@ -133,9 +151,21 @@ final class BoardIssueReads {
     /**
      * An issue as a write left it on a board: its node id, its item there or null when it is not on
      * the board, its answer with the board's values, and the latest time GitHub gave the issue or
-     * one of its values there.
+     * one of its values there, and the node ids of the issues its parent, first sub-issues and
+     * first blockers are, by reference, which a write of its links names them by.
+     *
+     * @param issueId Its node id.
+     * @param itemId Its item on the board, or null.
+     * @param issue Its answer.
+     * @param newest The latest time GitHub gave it or one of its values.
+     * @param links Node ids of its linked issues, by reference.
      */
-    record Placed(String issueId, @Nullable String itemId, TrackerIssue issue, Instant newest) {}
+    public record Placed(
+            String issueId,
+            @Nullable String itemId,
+            TrackerIssue issue,
+            Instant newest,
+            Map<String, String> links) {}
 
     /**
      * Reads back issues a write touched, with their place and values on a board, 100 a request.
@@ -146,7 +176,7 @@ final class BoardIssueReads {
      * @return One entry per reference in order: null where GitHub shows no such issue.
      * @throws ForgeIssuesRefused The error a failure of GitHub's names.
      */
-    List<@Nullable Placed> readBack(
+    public List<@Nullable Placed> readBack(
             final IssueCall call, final ProjectFieldsRead look, final List<String> references) {
         final IssueAnswers.Board fields = IssueAnswers.Board.of(look);
         final List<@Nullable Placed> answer = new ArrayList<>();
@@ -197,11 +227,80 @@ final class BoardIssueReads {
                 answer.add(
                         on == null || issue == null
                                 ? null
-                                : new Placed(on.issue().id(), on.itemId(), issue, newest(on)));
+                                : new Placed(
+                                        on.issue().id(),
+                                        on.itemId(),
+                                        issue,
+                                        newest(on),
+                                        links(on.issue())));
             }
             from += chunk.size();
         }
         return answer;
+    }
+
+    /**
+     * Answers items a write read back with its mutation as issues placed on the board, without a
+     * read of their own unless a list of one was cut.
+     *
+     * @param call The call.
+     * @param look The board's fields.
+     * @param items The items read back, each of an issue.
+     * @return One entry per item, in order.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names, for a cut list read again.
+     */
+    public List<Placed> placed(
+            final IssueCall call,
+            final ProjectFieldsRead look,
+            final List<GitHubGraphQl.ProjectItem> items) {
+        final IssueAnswers.Board fields = IssueAnswers.Board.of(look);
+        final List<IssueLists.Read> reads = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : items) {
+            reads.add(
+                    new IssueLists.Read(
+                            java.util.Objects.requireNonNull(item.issue()),
+                            item.id(),
+                            item.values(),
+                            item.valuesPage(),
+                            item.archived()));
+        }
+        final List<IssueLists.Read> refreshed =
+                IssueLists.refresh(call, pace, reads, look.projectId(), MISSING);
+        final List<IssueAnswers.Whole> wholes = IssueLists.whole(call, pace, refreshed, MISSING);
+        final List<Placed> answer = new ArrayList<>();
+        for (int at = 0; at < wholes.size(); at++) {
+            final IssueLists.Read read = refreshed.get(at);
+            Instant newest = read.issue().updatedAt();
+            for (final GitHubGraphQl.ItemValue value : read.values()) {
+                final @Nullable Instant set = value.updatedAt();
+                if (set != null && set.isAfter(newest)) {
+                    newest = set;
+                }
+            }
+            answer.add(
+                    new Placed(
+                            read.issue().id(),
+                            read.itemId(),
+                            IssueAnswers.answer(call.web(), wholes.get(at), fields, null),
+                            newest,
+                            links(read.issue())));
+        }
+        return answer;
+    }
+
+    private static Map<String, String> links(final GitHubGraphQl.BoardIssue issue) {
+        final Map<String, String> ids = new java.util.HashMap<>();
+        final GitHubGraphQl.@Nullable IssueParent parent = issue.parent();
+        if (parent != null) {
+            ids.put(IssueAnswers.reference(parent.repository(), parent.number()), parent.id());
+        }
+        for (final GitHubGraphQl.IssueRef ref : issue.subIssues().nodes()) {
+            ids.put(IssueAnswers.reference(ref.repository(), ref.number()), ref.id());
+        }
+        for (final GitHubGraphQl.IssueRef ref : issue.blockedBy().nodes()) {
+            ids.put(IssueAnswers.reference(ref.repository(), ref.number()), ref.id());
+        }
+        return Map.copyOf(ids);
     }
 
     private static Instant newest(final GitHubGraphQl.IssueOnBoard on) {

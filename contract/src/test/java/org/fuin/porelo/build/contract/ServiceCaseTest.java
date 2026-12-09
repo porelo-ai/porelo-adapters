@@ -171,17 +171,7 @@ class ServiceCaseTest {
                         "close-pull-request-comment-forgejo",
                         "close-pull-request-comment-posted-forgejo",
                         "close-pull-request-closed-comment-forgejo",
-                        "close-pull-request-comment-lost-answer-forgejo",
-                        "issue-github",
-                        "issue-missing-github",
-                        "issue-rate-limited-github",
-                        "labels-github",
-                        "delete-label-github",
-                        "delete-label-missing-github",
-                        "update-label-github",
-                        "board-github",
-                        "unlisted-github",
-                        "board-issues-github");
+                        "close-pull-request-comment-lost-answer-forgejo");
         assertThat(cases)
                 .as("a case holds no forge exchange: a faked client answers it")
                 .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));

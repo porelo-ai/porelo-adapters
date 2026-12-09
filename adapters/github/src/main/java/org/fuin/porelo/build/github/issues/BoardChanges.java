@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 import org.fuin.porelo.forge.github.Conditional;
+import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.Issue;
@@ -189,8 +190,8 @@ public class BoardChanges {
     private record Walked(
             List<PageTag> pages, boolean changed, boolean whole, List<Issue> issues) {}
 
-    /** A board's fields as last read, and when. */
-    private record FieldsAt(ProjectFieldsRead read, Instant at) {}
+    /** A board's fields as last read, when, and within which poll's look; null outside one. */
+    private record FieldsAt(ProjectFieldsRead read, Instant at, @Nullable Object look) {}
 
     /** A key as this adapter can follow it: a board, or a repository's issues not on a board. */
     private record Followed(
@@ -457,7 +458,7 @@ public class BoardChanges {
                         || future(call, mark.readAt())) {
                     return false;
                 }
-                final ProjectFieldsRead read = fieldsAnew(call, followed.project());
+                final ProjectFieldsRead read = fieldsOfThisLook(call, followed.project());
                 return mark.updated() == read.updatedAt().getEpochSecond()
                         && Arrays.equals(
                                 mark.fields(), Arrays.copyOf(structureDigest(read), FIELDS));
@@ -576,6 +577,29 @@ public class BoardChanges {
     }
 
     /**
+     * Returns a board's fields as read within the running poll's look, reading them anew when it
+     * read none: a poll reads them once, and no poll takes those of another, since no change of a
+     * field or its options moves the board's time.
+     *
+     * @param call The call.
+     * @param project The board.
+     * @return Its fields.
+     */
+    private ProjectFieldsRead fieldsOfThisLook(
+            final IssueCall call, final References.Project project) {
+        final @Nullable Object look = Pace.openLook();
+        if (look != null) {
+            synchronized (this) {
+                final @Nullable FieldsAt last = fieldReads.get(name(call, project));
+                if (last != null && last.look() == look) {
+                    return last.read();
+                }
+            }
+        }
+        return fieldsAnew(call, project);
+    }
+
+    /**
      * Reads a board's fields from GitHub and keeps them for the reads after.
      *
      * @param call The call.
@@ -586,7 +610,7 @@ public class BoardChanges {
         final Instant now = pace.clock().instant();
         final ProjectFieldsRead read = ProjectFieldsRead.read(call, project, pace);
         synchronized (this) {
-            fieldReads.put(name(call, project), new FieldsAt(read, now));
+            fieldReads.put(name(call, project), new FieldsAt(read, now, Pace.openLook()));
         }
         return read;
     }
@@ -856,9 +880,15 @@ public class BoardChanges {
 
     /** Keeps a failure fallen back from; a spent rate limit is the caller's to answer instead. */
     private void fallBack(final RuntimeException failure) {
+        // A look GitHub did not answer is an error to the caller, never a change to walk for.
         if (failure instanceof ForgeIssuesRefused refused
-                && refused.reason() == ForgeIssuesRefused.Reason.RATE_LIMITED) {
+                && (refused.reason() == ForgeIssuesRefused.Reason.RATE_LIMITED
+                        || refused.reason() == ForgeIssuesRefused.Reason.UNREACHABLE)) {
             throw refused;
+        }
+        if (failure instanceof GitHubException e
+                && (e.kind() == FailureKind.UNAVAILABLE || e.kind() == FailureKind.MALFORMED)) {
+            throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
         }
         fellBack = failure;
     }

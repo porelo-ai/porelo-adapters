@@ -1,0 +1,299 @@
+package org.fuin.porelo.build.github.tracker;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.fuin.porelo.build.github.FakeGitHub;
+import org.fuin.porelo.build.github.FakeGitHubProjects;
+import org.fuin.porelo.build.github.Models;
+import org.fuin.porelo.build.github.issues.GitHubIssues;
+import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.IssuesForTests;
+import org.fuin.porelo.build.github.issues.Pace;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHub;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubProjects;
+import org.fuin.porelo.forge.github.model.AuthorAssociation;
+import org.fuin.porelo.forge.github.model.SimpleUser;
+import org.fuin.porelo.issues.api.Access;
+import org.fuin.porelo.issues.api.model.BoardRef;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * A GitHub project on the fakes, read through {@link GitHubIssueTracker}: its fields Status (Todo,
+ * Done), Estimate and Note, its items, and the issues GitHub reads by number or id.
+ */
+final class TrackerScene {
+
+    static final String WEB = "https://github.com/";
+
+    /** A token lent for the calls; harmless text a leak would show. */
+    static final String TOKEN = "lent-token-9e2d-marker";
+
+    static final String ORG = "porelo-ai";
+
+    static final String REPOSITORY = ORG + "/app";
+
+    static final String PROJECT_ID = "PVT_1";
+
+    static final BoardRef BOARD = new BoardRef(WEB + "orgs/" + ORG + "/projects/1");
+
+    static final Instant UPDATED = Instant.parse("2026-11-30T08:15:00Z");
+
+    static final Instant SET = Instant.parse("2026-11-29T10:00:00Z");
+
+    static final GitHubGraphQl.PageInfo END = new GitHubGraphQl.PageInfo(false, null);
+
+    final FakeGitHub rest = new FakeGitHub(WEB);
+
+    final FakeGitHubProjects projects = new FakeGitHubProjects(rest.guard);
+
+    final GitHubIssueTracker tracker;
+
+    /** Repositories, as {@code owner/repo}, whose open issues GitHub does not show to the token. */
+    final java.util.Set<String> hidden = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Shows the project.
+     *
+     * @param copies A test folder for the board's copies.
+     */
+    TrackerScene(final Path copies) {
+        // A look that sees the board just changed, so every poll here reads the board and lists.
+        for (int look = 0; look < 64; look++) {
+            projects.lookAnswers.add(
+                    () ->
+                            new GitHubGraphQl.Look(
+                                    java.time.Instant.now(),
+                                    0,
+                                    Map.of(),
+                                    Map.of(),
+                                    new org.fuin.porelo.forge.github.GraphQlCost(
+                                            1, 5000, java.time.Instant.now()),
+                                    java.time.Instant.now()));
+        }
+        projects.projects.put(
+                ORG + "/1",
+                new GitHubGraphQl.ProjectFields(
+                        PROJECT_ID,
+                        "Plan",
+                        UPDATED,
+                        List.of(
+                                new GitHubGraphQl.ProjectField(
+                                        "F_title", "Title", "TITLE", List.of(), 1),
+                                new GitHubGraphQl.ProjectField(
+                                        "F_status",
+                                        "Status",
+                                        "SINGLE_SELECT",
+                                        List.of(
+                                                new GitHubGraphQl.FieldOption(
+                                                        "O_todo", "Todo", null, null),
+                                                new GitHubGraphQl.FieldOption(
+                                                        "O_done", "Done", null, null)),
+                                        2),
+                                new GitHubGraphQl.ProjectField(
+                                        "F_estimate", "Estimate", "NUMBER", List.of(), 3),
+                                new GitHubGraphQl.ProjectField(
+                                        "F_note", "Note", "TEXT", List.of(), 4)),
+                        END,
+                        FakeGitHubProjects.COST));
+        projects.items.put(ORG + "/1", new ArrayList<>());
+        final Object lock = new Object();
+        // The pace times its waits by the system clock, so the calls' deadlines are on it too.
+        final Clock clock = Clock.systemUTC();
+        final Pace pace = new Pace();
+        final IssueCall.Maker calls =
+                new IssueCall.Maker(
+                        web -> locked(GitHub.class, listing(rest), lock),
+                        web -> locked(GitHubProjects.class, projects, lock),
+                        Duration.ofMinutes(5),
+                        clock);
+        final GitHubIssues issues = IssuesForTests.make(calls, pace, line -> {}, copies);
+        tracker =
+                new GitHubIssueTracker(
+                        issues, calls, pace, new Access(URI.create(WEB), TOKEN), BOARD);
+    }
+
+    /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
+    private static <T> T locked(final Class<T> type, final T target, final Object lock) {
+        return type.cast(
+                Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (proxy, method, arguments) -> {
+                            synchronized (lock) {
+                                try {
+                                    final Object answer = method.invoke(target, arguments);
+                                    // A client bound to a deadline is the same fake, still taken
+                                    // in turn.
+                                    return answer == target ? proxy : answer;
+                                } catch (final InvocationTargetException e) {
+                                    throw e.getCause();
+                                }
+                            }
+                        }));
+    }
+
+    /** The REST fake, refusing the open issues of a hidden repository as GitHub does. */
+    private GitHub listing(final GitHub target) {
+        return (GitHub)
+                Proxy.newProxyInstance(
+                        GitHub.class.getClassLoader(),
+                        new Class<?>[] {GitHub.class},
+                        (proxy, method, arguments) -> {
+                            if ((method.getName().equals("issues")
+                                            || method.getName().equals("issuesIfChanged"))
+                                    && hidden.contains(arguments[1] + "/" + arguments[2])) {
+                                throw GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null);
+                            }
+                            try {
+                                final Object answer = method.invoke(target, arguments);
+                                return answer == target ? proxy : answer;
+                            } catch (final InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+    }
+
+    /** Every request the fakes were asked, REST and GraphQL. */
+    int requests() {
+        return projects.calls.size() + rest.calls.size();
+    }
+
+    /** An issue as GitHub's GraphQL reads show it, its parts set by a test. */
+    static final class Built {
+
+        final String id;
+
+        final int number;
+
+        String repository = REPOSITORY;
+
+        String title = "Read the board";
+
+        String state = "OPEN";
+
+        List<String> labels = List.of();
+
+        GitHubGraphQl.@Nullable IssueParent parent;
+
+        List<GitHubGraphQl.IssueRef> children = List.of();
+
+        List<GitHubGraphQl.IssueRef> blockedBy = List.of();
+
+        @Nullable String type = "Task";
+
+        List<String> assignees = List.of();
+
+        Built(final int number) {
+            this.id = "I_" + number;
+            this.number = number;
+        }
+
+        GitHubGraphQl.BoardIssue issue() {
+            return new GitHubGraphQl.BoardIssue(
+                    id,
+                    number,
+                    number,
+                    title,
+                    "Body",
+                    state,
+                    null,
+                    UPDATED,
+                    repository,
+                    labels,
+                    parent,
+                    new GitHubGraphQl.IssueRefs(children, END, children.size()),
+                    new GitHubGraphQl.IssueRefs(blockedBy, END, blockedBy.size()),
+                    END,
+                    type,
+                    null,
+                    List.of(),
+                    labels.size(),
+                    assignees,
+                    "alice",
+                    "OWNER");
+        }
+    }
+
+    static GitHubGraphQl.IssueRef ref(final int number) {
+        return new GitHubGraphQl.IssueRef("I_" + number, number, number, REPOSITORY);
+    }
+
+    static GitHubGraphQl.ItemValue option(final String fieldId, final String name) {
+        return new GitHubGraphQl.ItemValue(fieldId, "O_" + name, name, null, null, SET);
+    }
+
+    static GitHubGraphQl.ItemValue number(final String fieldId, final double number) {
+        return new GitHubGraphQl.ItemValue(fieldId, null, null, null, number, SET);
+    }
+
+    /** Puts an issue on the board with its values, where every read of GitHub finds it. */
+    void onBoard(final Built built, final GitHubGraphQl.ItemValue... values) {
+        final GitHubGraphQl.BoardIssue issue = built.issue();
+        projects.items
+                .get(ORG + "/1")
+                .add(
+                        new GitHubGraphQl.ProjectItem(
+                                "ITEM_" + issue.id(),
+                                false,
+                                issue,
+                                List.of(values),
+                                END,
+                                values.length));
+        final GitHubGraphQl.IssueOnBoard on =
+                new GitHubGraphQl.IssueOnBoard(
+                        issue, "ITEM_" + issue.id(), List.of(values), END, values.length, false);
+        projects.byNumber.put(built.repository + "#" + built.number, on);
+        projects.onBoard.put(PROJECT_ID + " " + issue.id(), on);
+    }
+
+    /** Keeps an issue off the board, open in its repository, where every read finds it. */
+    void offBoard(final Built built) {
+        final GitHubGraphQl.BoardIssue issue = built.issue();
+        final GitHubGraphQl.IssueOnBoard off =
+                new GitHubGraphQl.IssueOnBoard(issue, null, List.of(), END, 0, false);
+        projects.byNumber.put(built.repository + "#" + built.number, off);
+        projects.onBoard.put(PROJECT_ID + " " + issue.id(), off);
+        rest.openIssues
+                .computeIfAbsent(built.repository, r -> new ArrayList<>())
+                .add(restIssue(built));
+    }
+
+    /** Opens a repository's list of open issues, with none yet. */
+    void openList(final String repository) {
+        rest.openIssues.computeIfAbsent(repository, r -> new ArrayList<>());
+    }
+
+    static org.fuin.porelo.forge.github.model.Issue restIssue(final Built built) {
+        return Models.of(
+                org.fuin.porelo.forge.github.model.Issue.class,
+                "nodeId",
+                built.id,
+                "number",
+                built.number,
+                "htmlUrl",
+                URI.create(WEB + built.repository + "/issues/" + built.number),
+                "state",
+                "open",
+                "title",
+                built.title,
+                "updatedAt",
+                OffsetDateTime.ofInstant(UPDATED, ZoneOffset.UTC),
+                "user",
+                Models.of(SimpleUser.class, "login", "alice"),
+                "authorAssociation",
+                AuthorAssociation.OWNER);
+    }
+}

@@ -23,7 +23,6 @@ import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.GitHubClients;
-import org.fuin.porelo.build.github.GitHubReader;
 import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.CursorPage;
@@ -47,6 +46,7 @@ import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Reads a board of the operator's size through the adapter as the planner does, on fakes that count
@@ -169,6 +169,12 @@ class BoardScaleSimulationTest {
 
     private Duration spent = Duration.ZERO;
 
+    /**
+     * The time of the requests of the board's REST item list read beside its walk: a chain of its
+     * own, which the read waits on only where it is longer.
+     */
+    private Duration beside = Duration.ZERO;
+
     private final FakeGitHub fakeRest = new FakeGitHub(WEB);
 
     private final FakeGitHubProjects fakeProjects = new FakeGitHubProjects(fakeRest.guard);
@@ -182,8 +188,30 @@ class BoardScaleSimulationTest {
 
     private final GitHubProjects projectsClient = proxy(GitHubProjects.class, fakeProjects, true);
 
-    private final GitHubReader reader =
-            new GitHubReader(limits -> clients(), clock, LimitFactors.DEFAULT);
+    /**
+     * Where this run keeps its board copies and list tokens: never the build's shared cache, where
+     * a file an earlier run left holds a board other than this run's fake and is taken on.
+     */
+    @TempDir static Path files;
+
+    private final GitHubIssues reader = issues();
+
+    /** The issues service wired as the adapter's reader wires it, on this test's fakes. */
+    private GitHubIssues issues() {
+        final GitHubClients made = clients();
+        final Pace pace = new Pace(clock, LimitFactors.DEFAULT);
+        final Path own = files.resolve(java.util.UUID.randomUUID().toString());
+        return new GitHubIssues(
+                new IssueCall.Maker(
+                        made::forWeb,
+                        made::projectsForWeb,
+                        LimitFactors.DEFAULT.services(Duration.ofSeconds(300)),
+                        clock),
+                pace,
+                new BoardChanges(pace, new ListMarkFiles(own.resolve("lists"))),
+                System.err::println,
+                new BoardCopyFiles(own.resolve("boards")));
+    }
 
     private final Map<String, String> rows = new LinkedHashMap<>();
 
@@ -255,7 +283,7 @@ class BoardScaleSimulationTest {
         }
     }
 
-    private void count(final boolean isGraphQl, final @Nullable Object answer) {
+    private synchronized void count(final boolean isGraphQl, final @Nullable Object answer) {
         if (isGraphQl) {
             graphQl++;
         } else {
@@ -267,8 +295,12 @@ class BoardScaleSimulationTest {
         final long size = size(answer);
         bytes += size;
         final Duration cost = Duration.ofMillis(LATENCY_MILLIS + size * 1000 / BYTES_PER_SECOND);
-        spent = spent.plus(cost);
-        clock.pass(cost);
+        if (!BoardCopies.LIST_THREAD.equals(Thread.currentThread().getName())) {
+            spent = spent.plus(cost);
+            clock.pass(cost);
+        } else {
+            beside = beside.plus(cost);
+        }
     }
 
     private static long size(final @Nullable Object answer) {
@@ -372,6 +404,11 @@ class BoardScaleSimulationTest {
         return (ITEMS + 99) / 100;
     }
 
+    /** {@return how many pages the board's REST item list fills, as its delta walks it} */
+    private static int listPages() {
+        return (ITEMS + BoardDeltas.PAGE - 1) / BoardDeltas.PAGE;
+    }
+
     /** How many pages the repositories' open issues fill, all together. */
     private int openPages;
 
@@ -465,13 +502,23 @@ class BoardScaleSimulationTest {
 
     private void measure(final String name, final Runnable run) {
         final Figures before = now();
+        final Duration besideBefore = beside;
         String outcome = "";
         try {
             run.run();
         } catch (final RuntimeException e) {
             outcome = " (refused: " + e.getClass().getSimpleName() + ")";
         }
-        final Figures after = now().minus(before);
+        final Figures counted = now().minus(before);
+        final Duration aside = beside.minus(besideBefore);
+        // The two chains run side by side: the read takes the longer.
+        final Figures after =
+                new Figures(
+                        counted.rest(),
+                        counted.graphQl(),
+                        counted.notModified(),
+                        counted.bytes(),
+                        aside.compareTo(counted.time()) > 0 ? aside : counted.time());
         figures.put(name, after);
         rows.put(name, after.row(name + outcome));
     }
@@ -532,6 +579,18 @@ class BoardScaleSimulationTest {
                         set.valuesPage(),
                         set.valueCount()));
         fakeProjects.itemUpdatedAt.put(set.id(), clock.instant());
+        final ProjectItemSummary listed = restItems.get(1_234);
+        restItems.set(
+                1_234,
+                new ProjectItemSummary(
+                        listed.id(),
+                        clock.instant(),
+                        listed.archived(),
+                        listed.contentType(),
+                        listed.issue(),
+                        List.of(
+                                new ProjectItemSummary.ValueSummary(
+                                        1, "single_select", "O_Done", null, null))));
         fields(clock.instant());
         measure(
                 "Poll, one Status changed: Board BOARD (token) changed, 21 x UNLISTED (token),"
@@ -582,19 +641,24 @@ class BoardScaleSimulationTest {
                 .satisfies(
                         whole -> {
                             assertThat(whole.time()).isLessThan(Duration.ofSeconds(130));
-                            // The item pages, each repository's open issues' pages, and five.
+                            // The item pages, the REST item list's pages read beside them for
+                            // the tags of later deltas, each repository's open issues' pages,
+                            // and five.
                             assertThat(whole.rest() + whole.graphQl())
-                                    .isLessThanOrEqualTo(itemPages() + openPages + 5);
+                                    .isLessThanOrEqualTo(itemPages() + listPages() + openPages + 5);
                         });
         assertThat(
                         figures.get(
                                 "Poll, one Status changed: Board BOARD (token) changed, 21 x"
                                         + " UNLISTED (token), rest of BOARD"))
-                .as("a poll with one change: what each look costs, and five")
+                .as(
+                        "a poll with one change: what each look costs, the item list's pages"
+                                + " asked by their tags, and five")
                 .satisfies(
                         change ->
                                 assertThat(change.rest() + change.graphQl())
-                                        .isLessThanOrEqualTo(1 + REPOSITORIES.size() + 5));
+                                        .isLessThanOrEqualTo(
+                                                1 + listPages() + REPOSITORIES.size() + 5));
         assertThat(figures.get("board BOARD, token, unchanged"))
                 .as("a poll whose copy is due for its check: the stamps' pages, the look, and five")
                 .satisfies(

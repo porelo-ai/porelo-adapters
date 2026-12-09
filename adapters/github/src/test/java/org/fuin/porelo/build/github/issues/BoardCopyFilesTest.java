@@ -13,6 +13,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.github.FakeGitHub;
@@ -55,7 +56,8 @@ class BoardCopyFilesTest {
                 Path.of(System.getProperty("user.home")).resolve(".cache").toAbsolutePath();
         final Path build = Path.of("target").toAbsolutePath();
 
-        final Path used = BoardCopyFiles.defaultDirectory(System::getenv).toAbsolutePath();
+        final Path used =
+                BoardCopyFiles.defaultDirectory(System::getenv).toAbsolutePath().normalize();
 
         assertThat(used)
                 .as(
@@ -63,7 +65,8 @@ class BoardCopyFilesTest {
                                 + " so it must lie in the build's own folder, not the account's"
                                 + " cache %s",
                         account)
-                .startsWith(build);
+                // Compared as written: the folder exists only once a test wrote to it.
+                .startsWithRaw(build.normalize());
     }
 
     @TempDir Path dir;
@@ -124,6 +127,72 @@ class BoardCopyFilesTest {
         assertThat(scene.projects.reads("projectItems"))
                 .as("no item page asked after the restart")
                 .hasSize(walked);
+    }
+
+    @Test
+    void theListedVersionsAreKeptPerCredentialAndNoneWithoutAFileOrFromAnOtherOne()
+            throws IOException {
+        // Harm: a lost or foreign file of versions hides a change of an issue off the board.
+        final BoardCopyFiles files = new BoardCopyFiles(dir);
+        assertThat(files.loadListed("https://github.com/", "org", 1, "one"))
+                .as("no file")
+                .isEmpty();
+
+        files.storeListed(
+                "https://github.com/",
+                "org",
+                1,
+                "one",
+                Map.of(
+                        "https://github.com/org/app u2_mark",
+                        Map.of("org/app#9", "0123456789abcdef")));
+
+        assertThat(files.loadListed("https://github.com/", "org", 1, "one"))
+                .as("kept for the credential, under the list's mark")
+                .containsExactly(
+                        Map.entry(
+                                "https://github.com/org/app u2_mark",
+                                Map.of("org/app#9", "0123456789abcdef")));
+        assertThat(files.loadListed("https://github.com/", "org", 1, "two"))
+                .as("another credential's")
+                .isEmpty();
+        try (java.util.stream.Stream<Path> listed = Files.list(dir)) {
+            for (final Path file :
+                    listed.filter(each -> each.toString().endsWith(".listed")).toList()) {
+                Files.writeString(file, "porelo listed versions 1\norg/app#9\tx\n");
+            }
+        }
+        assertThat(files.loadListed("https://github.com/", "org", 1, "one"))
+                .as("a file of another form")
+                .isEmpty();
+        files.storeListed(
+                "https://github.com/",
+                "org",
+                1,
+                "one",
+                Map.of(
+                        "https://github.com/org/app u2_mark",
+                        Map.of("org/app#9", "0123456789abcdef")));
+        files.delete("https://github.com/", "org", 1, "one");
+        assertThat(files.loadListed("https://github.com/", "org", 1, "one"))
+                .as("after the board's files of the credential were deleted")
+                .isEmpty();
+        files.storeMarks("https://github.com/", "org", 1, "one", "digest", "b\tboard\n");
+        assertThat(files.loadMarks("https://github.com/", "org", 1, "one", "digest"))
+                .as("the marks kept for the credential")
+                .isEqualTo("b\tboard\n");
+        assertThat(files.loadMarks("https://github.com/", "org", 1, "two", "digest"))
+                .as("none for another credential")
+                .isNull();
+        files.delete("https://github.com/", "org", 1, "one");
+        assertThat(files.loadMarks("https://github.com/", "org", 1, "one", "digest"))
+                .as("after the board's files of the credential were deleted")
+                .isNull();
+        files.storeMarks("https://github.com/", "org", 1, "one", "digest", "b\tboard\n");
+        files.deleteAll();
+        assertThat(files.loadMarks("https://github.com/", "org", 1, "one", "digest"))
+                .as("after every file was deleted")
+                .isNull();
     }
 
     @Test
@@ -301,15 +370,118 @@ class BoardCopyFilesTest {
     }
 
     @Test
-    void aWriteThroughTheAdapterDeletesTheFiles() throws IOException {
-        // Harm: a restart after the adapter's own write answering from a file made before it.
+    void aWriteThroughTheAdapterLeavesTheFilesForARestartToBringUpToDate() throws IOException {
+        // Harm: a label write deleting every board's file, so each board is walked anew after the
+        // next restart.
         scene.projects.items.put(ORG + "/1", items(3));
         restartedRead(call);
         final BoardCopies copies = new BoardCopies(pace, new BoardCopyFiles(dir));
+        final int walked = scene.projects.reads("projectItems").size();
 
         copies.forget();
 
-        assertThat(boardFiles()).as("no file left to be read after the write").isEmpty();
+        assertThat(boardFiles()).as("the board's file is still there").hasSize(1);
+        restartedRead(call);
+        assertThat(scene.projects.reads("projectItems"))
+                .as("a restart takes the file on, no item page asked")
+                .hasSize(walked);
+    }
+
+    @Test
+    void aCopyThatEndedBeforeItsFileWasMovedIntoPlaceWritesNoFile() throws IOException {
+        // Harm: a copy a write ended landing in the file after the write, so a restart answers
+        // the board as it stood before the write.
+        scene.projects.items.put(ORG + "/1", items(3));
+        restartedRead(call);
+        final Path file = onlyFile();
+        final byte[] before = Files.readAllBytes(file);
+        Files.delete(file);
+        final BoardCopyFiles files = new BoardCopyFiles(dir);
+        final BoardCopyFiles.Loaded loaded = parsed(file.getFileName(), before);
+
+        final String why =
+                files.store(
+                        WEB,
+                        ORG,
+                        1,
+                        IssueFixtures.TOKEN,
+                        new BoardCopyFiles.Kept(
+                                loaded.fields(),
+                                loaded.readAt(),
+                                loaded.checkedAt(),
+                                loaded.issues(),
+                                loaded.members(),
+                                loaded.items(),
+                                loaded.itemOf(),
+                                loaded.laid(),
+                                loaded.sure(),
+                                loaded.laidOnHeld(),
+                                loaded.pages()),
+                        () -> false);
+
+        assertThat(why).as("told why no file was written").isNotNull();
+        try (Stream<Path> all = Files.list(dir)) {
+            assertThat(all).as("no file, not even a temporary one").isEmpty();
+        }
+    }
+
+    /** {@return a file's content as a load reads it, from the bytes given} */
+    private BoardCopyFiles.Loaded parsed(final Path name, final byte[] bytes) throws IOException {
+        final Path other = Files.createTempDirectory(dir.getParent(), "parsed-");
+        final BoardCopyFiles files = new BoardCopyFiles(other);
+        Files.write(other.resolve(name), bytes);
+        return java.util.Objects.requireNonNull(
+                files.loadAny(WEB, ORG, 1, IssueFixtures.TOKEN, Long.MAX_VALUE, why -> {}));
+    }
+
+    @Test
+    void aLoadDropsOnlyTheFileItReadNeverOneStoredThereSince() throws IOException {
+        // Harm: a load that found an old file unfit deleting the good file a walk stored there
+        // meanwhile, so the next restart walks the board anew.
+        scene.projects.items.put(ORG + "/1", items(3));
+        restartedRead(call);
+        final Path file = onlyFile();
+        final byte[] good = Files.readAllBytes(file);
+        final byte[] other = Arrays.copyOf(good, good.length);
+        other[7] = (byte) (other[7] + 1);
+        Files.write(file, other);
+        final BoardCopyFiles files = new BoardCopyFiles(dir);
+        files.afterRead =
+                () -> {
+                    try {
+                        final Path fresh = Files.createTempFile(dir, "fresh-", ".part");
+                        Files.write(fresh, good);
+                        Files.move(fresh, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                    } catch (final IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                };
+
+        files.loadAny(WEB, ORG, 1, IssueFixtures.TOKEN, Long.MAX_VALUE, why -> {});
+
+        assertThat(file).as("the file stored after the read stands").exists();
+        assertThat(Files.readAllBytes(file)).as("as it was stored").isEqualTo(good);
+    }
+
+    @Test
+    void aTemporaryFileAKilledProcessLeftIsSweptAndAFreshOneKept() throws IOException {
+        // Harm: half-written copies of up to 64 MiB each, holding issue texts, piling up in the
+        // cache after every kill.
+        Files.createDirectories(dir);
+        final Path old = dir.resolve(".board-left.tmp");
+        final Path fresh = dir.resolve(".board-writing.tmp");
+        Files.write(old, new byte[] {1});
+        Files.write(fresh, new byte[] {1});
+        Files.setLastModifiedTime(
+                old,
+                java.nio.file.attribute.FileTime.from(
+                        java.time.Instant.now().minus(java.time.Duration.ofDays(2))));
+
+        new BoardCopyFiles(dir)
+                .loadAny(WEB, ORG, 1, IssueFixtures.TOKEN, Long.MAX_VALUE, why -> {});
+
+        assertThat(old).as("the left-over file").doesNotExist();
+        assertThat(fresh).as("a file another adapter may be writing now").exists();
     }
 
     @Test

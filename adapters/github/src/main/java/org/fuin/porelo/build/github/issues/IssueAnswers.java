@@ -505,7 +505,7 @@ final class IssueAnswers {
         return name;
     }
 
-    private static String number(final double n) {
+    static String number(final double n) {
         return Double.isFinite(n) && n == Math.rint(n) && Math.abs(n) < 1e15
                 ? Long.toString((long) n)
                 : Double.toString(n);

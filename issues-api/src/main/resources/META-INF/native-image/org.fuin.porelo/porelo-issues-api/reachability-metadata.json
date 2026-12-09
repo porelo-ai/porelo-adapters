@@ -1,13 +1,10 @@
 {
   "comment": [
-    "IssuesContract reads the issues interface descriptions as resources, for the server to serve them."
+    "IssuesContract reads the issues interface description as a resource, for the server to serve them."
   ],
   "resources": [
     {
       "glob": "org/fuin/porelo/issues/api/org.fuin.porelo.Issues1.varlink"
-    },
-    {
-      "glob": "org/fuin/porelo/issues/api/org.fuin.porelo.Issues2.varlink"
     }
   ]
 }

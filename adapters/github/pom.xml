@@ -71,6 +71,14 @@
 
         <!-- test -->
 
+        <!-- Gorge's fake GitHub, which the board event tests drive the tracker against. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-client-github-test</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-build-contract</artifactId>
@@ -460,6 +468,34 @@
             </resource>
         </resources>
         <plugins>
+            <plugin>
+                <!-- The tests' cache starts empty in every run: a board copy or list token an earlier run left there
+                     holds a board other than the fakes of this run and would be taken on. The reader builds its
+                     folders from XDG_CACHE_HOME, also in the adapter processes the contract tests start. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-clean-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>empty-test-cache</id>
+                        <phase>process-test-classes</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                        <configuration>
+                            <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                            <filesets>
+                                <fileset>
+                                    <directory>${project.build.directory}/test-cache</directory>
+                                    <!-- Its content, not the folder: a test checks where the folder lies. -->
+                                    <includes>
+                                        <include>**/*</include>
+                                    </includes>
+                                </fileset>
+                            </filesets>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <!-- The adapter keeps board copies under XDG_CACHE_HOME: a test never reaches the account's own. -->
                 <groupId>org.apache.maven.plugins</groupId>

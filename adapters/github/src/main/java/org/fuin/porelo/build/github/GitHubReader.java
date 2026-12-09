@@ -25,27 +25,15 @@ import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.review.GitHubPullRequests;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
+import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
 import org.fuin.porelo.build.http.directory.DirectoryServing;
 import org.fuin.porelo.build.http.directory.ForgeDirectory;
 import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
-import org.fuin.porelo.issues.api.BoardChange;
-import org.fuin.porelo.issues.api.BoardOutcome;
-import org.fuin.porelo.issues.api.BoardSide;
-import org.fuin.porelo.issues.api.CommentPage;
-import org.fuin.porelo.issues.api.IssueChanges;
-import org.fuin.porelo.issues.api.IssueComment;
-import org.fuin.porelo.issues.api.IssueLabel;
-import org.fuin.porelo.issues.api.IssuePage;
 import org.fuin.porelo.issues.api.IssuesContract;
-import org.fuin.porelo.issues.api.IssuesReader;
 import org.fuin.porelo.issues.api.IssuesService;
-import org.fuin.porelo.issues.api.LabelChanges;
-import org.fuin.porelo.issues.api.NewIssue;
-import org.fuin.porelo.issues.api.TrackerIssue;
-import org.fuin.porelo.issues.api.UnlistedPage;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -57,7 +45,7 @@ import org.jspecify.annotations.Nullable;
  * the forge client of {@code porelo-forge-clients}, which keeps the token from a log's blob host.
  */
 public final class GitHubReader
-        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing, IssuesReader {
+        implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing {
 
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
@@ -109,14 +97,10 @@ public final class GitHubReader
                                     IssuesContract.ISSUES,
                                     List.of("token"),
                                     "read",
-                                    "create",
-                                    "edit",
-                                    "comment",
-                                    "board",
+                                    "unlisted",
+                                    "comments",
                                     "labels",
-                                    "label-edit",
-                                    "account",
-                                    "sign-in"))
+                                    "execute"))
                     .withFacts(
                             new ForgeFacts(
                                     List.of(".github/workflows/", ".github/actions/"),
@@ -160,6 +144,8 @@ public final class GitHubReader
     private final BoardChanges changes;
 
     private final GitHubIssues issues;
+
+    private final IssueCall.Maker calls;
 
     /**
      * Constructor.
@@ -206,11 +192,19 @@ public final class GitHubReader
         this.admin = new GitHubAdmin(made::forWeb, call, clock);
         this.pace = pace;
         this.changes = changes;
-        this.issues =
-                new GitHubIssues(
-                        new IssueCall.Maker(made::forWeb, made::projectsForWeb, call, clock),
-                        pace,
-                        changes);
+        this.calls = new IssueCall.Maker(made::forWeb, made::projectsForWeb, call, clock);
+        this.issues = new GitHubIssues(calls, pace, changes);
+    }
+
+    /**
+     * Returns the commands-and-views issues service, each call's board answered by a tracker on
+     * this process's board copies, tokens and pace.
+     *
+     * @return The service.
+     */
+    public IssuesService issues() {
+        return new IssuesService(
+                (access, board) -> new GitHubIssueTracker(issues, calls, pace, access, board));
     }
 
     /**
@@ -255,7 +249,7 @@ public final class GitHubReader
         final GitHubReader reader =
                 new GitHubReader(
                         GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
-        BuildMain.run(reader, arguments, List.of(new IssuesService(reader)));
+        BuildMain.run(reader, arguments, List.of(reader.issues()));
     }
 
     /** Returns a pull request's facts, as {@link GitHubReviewReader} reads them. */
@@ -337,106 +331,5 @@ public final class GitHubReader
     @Override
     public Build build(final Target target, final String commit, final Build.Logs logs) {
         return builds.build(target, commit, logs);
-    }
-
-    /** Reads one issue with its own fields. */
-    @Override
-    public TrackerIssue issue(final ForgeAccess access, final String reference) {
-        return issues.issue(access, reference);
-    }
-
-    /** Creates an issue and places it on its board. */
-    @Override
-    public TrackerIssue create(final ForgeAccess access, final String scope, final NewIssue issue) {
-        return issues.create(access, scope, issue);
-    }
-
-    /** Edits an issue at the version read. */
-    @Override
-    public TrackerIssue edit(
-            final ForgeAccess access,
-            final String reference,
-            final IssueChanges changes,
-            final String version) {
-        return issues.edit(access, reference, changes, version);
-    }
-
-    /** Posts a comment to an issue, once. */
-    @Override
-    public IssueComment comment(
-            final ForgeAccess access, final String reference, final String text) {
-        return issues.comment(access, reference, text);
-    }
-
-    /** Returns one page of an issue's comments. */
-    @Override
-    public CommentPage issueComments(
-            final ForgeAccess access, final String reference, final @Nullable String cursor) {
-        return issues.issueComments(access, reference, cursor);
-    }
-
-    /** Returns one page of a project's board, or of a repository's issues not on it. */
-    @Override
-    public IssuePage board(
-            final ForgeAccess access,
-            final String scope,
-            final BoardSide which,
-            final @Nullable String board,
-            final @Nullable String cursor,
-            final @Nullable String since) {
-        return issues.board(access, scope, which, board, cursor, since);
-    }
-
-    /** Returns one page of several repositories' issues not on a board. */
-    @Override
-    public UnlistedPage unlisted(
-            final ForgeAccess access,
-            final String board,
-            final List<String> scopes,
-            final java.util.Map<String, String> since,
-            final @Nullable String cursor) {
-        return issues.unlisted(access, board, scopes, since, cursor);
-    }
-
-    /** Returns named issues with their values on a project's board. */
-    @Override
-    public List<@Nullable TrackerIssue> boardIssues(
-            final ForgeAccess access, final String scope, final List<String> references) {
-        return issues.boardIssues(access, scope, references);
-    }
-
-    /** Writes a board's changes, each answered by its own outcome. */
-    @Override
-    public List<BoardOutcome> boardWrite(
-            final ForgeAccess access, final String scope, final List<BoardChange> changes) {
-        return issues.boardWrite(access, scope, changes);
-    }
-
-    /** Lists a repository's labels. */
-    @Override
-    public List<IssueLabel> labels(final ForgeAccess access, final String scope) {
-        return issues.labels(access, scope);
-    }
-
-    /** Adds a label a repository lacks. */
-    @Override
-    public boolean addLabel(final ForgeAccess access, final String scope, final IssueLabel label) {
-        return issues.addLabel(access, scope, label);
-    }
-
-    /** Deletes a repository's label. */
-    @Override
-    public boolean deleteLabel(final ForgeAccess access, final String scope, final String name) {
-        return issues.deleteLabel(access, scope, name);
-    }
-
-    /** Updates a repository's label. */
-    @Override
-    public @Nullable IssueLabel updateLabel(
-            final ForgeAccess access,
-            final String scope,
-            final String name,
-            final LabelChanges changes) {
-        return issues.updateLabel(access, scope, name, changes);
     }
 }

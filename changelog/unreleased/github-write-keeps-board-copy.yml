@@ -1,2 +1,2 @@
-title: Keep a GitHub board's copy through a create, edit or board write and answer the next poll as a delta of exactly the issues written, read back after the write, instead of walking the board anew.
+title: Keep a GitHub board's copy through the adapter's own writes, laying the issues read back after them on it, so the next ChangedSince answers exactly the issues written instead of reading the whole board again.
 type: changed

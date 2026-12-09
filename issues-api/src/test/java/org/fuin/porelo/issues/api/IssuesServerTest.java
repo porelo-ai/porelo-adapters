@@ -1,77 +1,171 @@
 package org.fuin.porelo.issues.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import org.fuin.porelo.build.api.ForgeAccess;
-import org.fuin.porelo.build.api.ForgeReviewRefused;
-import org.fuin.porelo.build.api.ReviewAccount;
+import org.fuin.porelo.build.api.BuildReaderException;
+import org.fuin.porelo.issues.api.command.Batch;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.model.BoardRef;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.Comment;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.Label;
+import org.fuin.porelo.issues.api.model.ScopeRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.IssueSet;
+import org.fuin.porelo.issues.api.view.Related;
+import org.fuin.porelo.issues.api.view.UnlistedContent;
+import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterProtocol;
-import org.fuin.porelo.wire.adapter.AdapterRefused;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.fuin.porelo.wire.varlink.VarlinkServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The adapter's side of the issues contract, through a server with a stand-in tracker. */
+/** The issues service on a real socket with a stand-in tracker, read through the client side. */
 class IssuesServerTest {
 
-    private static final String API = "https://tracker.example/";
+    private static final String TOKEN = "s3cr3t-marker";
 
-    private static final String TOKEN = "marker";
+    private static final Access ACCESS = new Access(URI.create("https://tracker.example/"), TOKEN);
 
-    private static final String IFACE = IssuesProtocol.INTERFACE;
+    private static final BoardRef BOARD = new BoardRef("acme/board");
+
+    private static final String IFACE = IssuesContract.ISSUES.varlinkInterface();
+
+    private static final Duration PATIENCE = Duration.ofSeconds(20);
 
     @TempDir Path directory;
 
-    @Test
-    void aDescribeNamingIssuesAtVersionOneWithReadIsAccepted() {
-        assertThatCode(
-                        () ->
-                                describing(
-                                                new AdapterDescription.Service(
-                                                        "issues",
-                                                        "Issues",
-                                                        1,
-                                                        List.of("read"),
-                                                        List.of("token")))
-                                        .checked(List.of(IssuesContract.ISSUES)))
-                .doesNotThrowAnyException();
+    /** A tracker that answers what a test sets and remembers what it was asked. */
+    private static final class FakeTracker implements IssueTracker {
+
+        final List<View<?>> views = new CopyOnWriteArrayList<>();
+
+        final List<List<Batch>> executed = new CopyOnWriteArrayList<>();
+
+        Function<View<?>, Object> reads =
+                view -> {
+                    throw new AssertionError("A read nobody expected: " + view);
+                };
+
+        Function<List<Batch>, List<BatchResult>> writes =
+                batches -> {
+                    throw new AssertionError("A write nobody expected: " + batches);
+                };
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <R> R read(final View<R> view, final Progress progress) {
+            views.add(view);
+            return (R) reads.apply(view);
+        }
+
+        @Override
+        public List<BatchResult> execute(final List<Batch> batches) {
+            executed.add(batches);
+            return writes.apply(batches);
+        }
+    }
+
+    /** A server on a socket, the tracker it opens for each call and the clients opened to it. */
+    private final class Rig implements AutoCloseable {
+
+        final FakeTracker tracker = new FakeTracker();
+
+        final List<Map.Entry<Access, BoardRef>> opened = new CopyOnWriteArrayList<>();
+
+        final VarlinkServer server;
+
+        private final List<VarlinkClient> clients = new ArrayList<>();
+
+        Rig(final String... functions) {
+            server = new VarlinkServer(directory.resolve("i.sock"), AdapterProtocol.INTERFACE);
+            final AdapterDescription description =
+                    AdapterDescription.of(
+                                    "tracker",
+                                    List.of(),
+                                    AdapterDescription.Service.of(
+                                            IssuesContract.ISSUES, List.of("token"), functions))
+                            .checked(List.of(IssuesContract.ISSUES));
+            new IssuesService(
+                            (access, board) -> {
+                                opened.add(Map.entry(access, board));
+                                return tracker;
+                            })
+                    .register(server, description);
+            Thread.ofPlatform().daemon().start(server);
+        }
+
+        Rig() {
+            this("read", "unlisted", "comments", "labels", "execute");
+        }
+
+        InstalledIssueTracker tracker() {
+            return new InstalledIssueTracker(client(), ACCESS, BOARD, PATIENCE);
+        }
+
+        VarlinkClient client() {
+            final VarlinkClient client = new VarlinkClient(server.socketPath());
+            clients.add(client);
+            return client;
+        }
+
+        @Override
+        public void close() throws IOException {
+            for (final VarlinkClient each : clients) {
+                each.close();
+            }
+            server.close();
+        }
+    }
+
+    private static Map<String, Object> parameters() {
+        return new java.util.LinkedHashMap<>(
+                Map.of(
+                        "access",
+                        Map.of("api", ACCESS.api().toString(), "token", TOKEN),
+                        "board",
+                        BOARD.value()));
+    }
+
+    private static List<Issue> bigIssues(final int count) {
+        final List<Issue> issues = new ArrayList<>();
+        for (int number = 1; number <= count; number++) {
+            issues.add(IssuesExamples.sized(number, 200_000));
+        }
+        return issues;
+    }
+
+    private static int bytes(final Object reply) {
+        return Json.write(reply).getBytes(StandardCharsets.UTF_8).length;
     }
 
     @Test
-    void aDescribeOfAnotherVersionAnUnknownFunctionOrNoReadIsRefusedByName() {
-        assertRefused(
-                new AdapterDescription.Service(
-                        "issues", "Issues", 2, List.of("read"), List.of("token")),
-                AdapterRefused.Reason.VERSION_UNKNOWN,
-                "describes its issues service as Issues version 2");
-        assertRefused(
-                new AdapterDescription.Service(
-                        "issues", "Issues", 1, List.of("read", "transition"), List.of("token")),
-                AdapterRefused.Reason.FUNCTION_UNKNOWN,
-                "names the function transition, which the issues contract does not know");
-        assertRefused(
-                new AdapterDescription.Service(
-                        "issues", "Issues", 1, List.of("create", "edit"), List.of("token")),
-                AdapterRefused.Reason.LACKS_FUNCTION,
-                "lacks the function read, which every issues service serves");
-    }
-
-    @Test
-    void theRegisteredMethodsAreThePublishedDescriptionsAndEachFunctionsMethodsAreAmongThem()
+    void everyMethodOfTheDescriptionIsRegisteredAndEveryRegisteredMethodIsDescribed()
             throws IOException {
+        // Harm: a method is described and never served, or served and never described.
         final Set<String> declared =
                 Pattern.compile("(?m)^method (\\w+)\\(")
                         .matcher(IssuesContract.idl())
@@ -85,610 +179,676 @@ class IssuesServerTest {
                                 .collect(Collectors.toSet()))
                 .as("every method a function covers is published, and every published one covered")
                 .isEqualTo(declared);
-        final FakeIssuesReader tracker = new FakeIssuesReader();
-        try (VarlinkServer server = registered(tracker, "i.sock")) {
-            assertThat(server.methodNames().stream().filter(name -> name.startsWith(IFACE + ".")))
+        assertThat(IssuesContract.idl())
+                .as("the description names the interface the contract names")
+                .contains("interface " + IFACE);
+        try (Rig rig = new Rig()) {
+            assertThat(
+                            rig.server.methodNames().stream()
+                                    .filter(name -> name.startsWith(IFACE + ".")))
                     .as("registered issues methods match the published description")
                     .containsExactlyInAnyOrderElementsOf(declared);
-            Thread.ofPlatform().daemon().start(server);
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
-                assertThat(client.call(IssuesProtocol.ISSUE, lent(Map.of("reference", "T-1"))))
-                        .isEqualTo(Map.of("issue", FakeIssuesReader.ISSUE.asMap()));
+        }
+        assertThat(IssuesContract.ISSUES.mandatory())
+                .as("read is the one mandatory function")
+                .containsExactly("read");
+    }
+
+    @Test
+    void aWholeBoardTooLongForOneReplyArrivesWholeInOrderWithTheTokenOfTheLastReplyOnly()
+            throws IOException {
+        // Harm: a long board is cut short, reordered or sent as one reply no reader accepts.
+        final List<Issue> issues = bigIssues(30);
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> new BoardContent(issues, new ChangeToken("board-7"));
+            final List<Map<String, Object>> replies = new ArrayList<>();
+            rig.client()
+                    .callMore(
+                            IFACE + ".WholeBoard",
+                            parameters(),
+                            reply -> {
+                                replies.add(reply);
+                                return true;
+                            });
+            assertThat(replies.size())
+                    .as("a board of about 6 MB needs several replies")
+                    .isGreaterThan(2);
+            long sent = 0;
+            for (int at = 0; at < replies.size(); at++) {
+                final Map<String, Object> reply = replies.get(at);
+                final boolean last = at == replies.size() - 1;
+                sent += ((List<?>) reply.get("issues")).size();
+                assertThat(bytes(reply))
+                        .as("reply %d holds under 1 MiB of JSON", at)
+                        .isLessThan(1024 * 1024);
+                assertThat(reply.get("continues"))
+                        .as("reply %d continues unless it is the last", at)
+                        .isEqualTo(!last);
+                assertThat(reply.get("read"))
+                        .as("reply %d counts the issues sent so far", at)
+                        .isEqualTo(sent);
+                assertThat(reply.get("token") != null)
+                        .as("reply %d carries the token only when it is the last", at)
+                        .isEqualTo(last);
+            }
+            assertThat(sent).as("every issue was sent").isEqualTo(issues.size());
+
+            final List<Integer> progress = new ArrayList<>();
+            final BoardContent whole = rig.tracker().read(new View.WholeBoard(), progress::add);
+            assertThat(whole.issues())
+                    .as("the board arrives whole and in the board's order")
+                    .isEqualTo(issues);
+            assertThat(whole.token())
+                    .as("the token of the last reply is the board's")
+                    .isEqualTo(new ChangeToken("board-7"));
+            assertThat(progress)
+                    .as("progress is told after each reply, never falling, ending at the count")
+                    .isSorted()
+                    .hasSizeGreaterThan(2)
+                    .endsWith(30);
+        }
+    }
+
+    @Test
+    void anEmptyBoardIsOneReplyWithItsToken() throws IOException {
+        // Harm: a board without issues is answered with nothing and its token is lost.
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> new BoardContent(List.of(), new ChangeToken("empty"));
+            assertThat(rig.tracker().read(new View.WholeBoard()))
+                    .as("an empty board with its token")
+                    .isEqualTo(new BoardContent(List.of(), new ChangeToken("empty")));
+        }
+    }
+
+    @Test
+    void aCallThatDidNotAskForMoreIsAnsweredInOneReplyWithTheTokenOnIt() throws IOException {
+        // Harm: a caller without more reads the first of several replies and loses the connection.
+        final List<Issue> issues = bigIssues(3);
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> new BoardContent(issues, new ChangeToken("board-1"));
+            final Map<String, Object> reply =
+                    rig.client().call(IFACE + ".WholeBoard", parameters());
+            assertThat(((List<?>) reply.get("issues")).size())
+                    .as("all issues are in the one reply")
+                    .isEqualTo(3);
+            assertThat(reply)
+                    .as("the one reply is the last")
+                    .containsEntry("continues", false)
+                    .containsEntry("token", "board-1")
+                    .containsEntry("read", 3L);
+        }
+    }
+
+    @Test
+    void unlistedAnswersTheWholePictureWithItsFailedScopes() throws IOException {
+        // Harm: a scope that failed is read as one without issues, and what the caller held of it
+        // is
+        // dropped.
+        final UnlistedContent content =
+                new UnlistedContent(
+                        List.of(IssuesExamples.FULL, IssuesExamples.BARE),
+                        Map.of(
+                                new ScopeRef("acme/lib"),
+                                new Failure.RateLimited(Duration.ofSeconds(30), "Slow down"),
+                                new ScopeRef("acme/old"),
+                                new Failure.NotFound("acme/old", "Gone")));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> content;
+            assertThat(rig.tracker().read(new View.Unlisted()))
+                    .as("the whole picture and the failed scopes")
+                    .isEqualTo(content);
+            assertThat(rig.tracker.views)
+                    .as("the tracker was asked for the whole picture")
+                    .containsExactly(new View.Unlisted());
+        }
+    }
+
+    @Test
+    void unlistedInSeveralRepliesKeepsEveryIssueAndItsFailedScopes() throws IOException {
+        // Harm: what comes after the issues, the failed scopes, is lost with the last reply.
+        final UnlistedContent content =
+                new UnlistedContent(
+                        bigIssues(12),
+                        Map.of(new ScopeRef("acme/lib"), new Failure.Unreachable("Down")));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> content;
+            assertThat(rig.tracker().read(new View.Unlisted()))
+                    .as("a long answer arrives whole")
+                    .isEqualTo(content);
+        }
+    }
+
+    @Test
+    void changedSinceAnswersTheChangedTheGoneWhetherItIsWholeAndTheFailedScopes()
+            throws IOException {
+        // Harm: a caller told of changes it was not, or of the whole board as a delta, drops or
+        // keeps wrongly.
+        final Changes changes =
+                new Changes(
+                        new ChangeToken("c-4"),
+                        bigIssues(11),
+                        List.of(new IssueRef("acme/app#7")),
+                        true,
+                        Map.of(
+                                new ScopeRef("acme/lib"),
+                                new Failure.NotFound("acme/lib", "Gone"),
+                                new ScopeRef("acme/old"),
+                                new Failure.Refused(null, "Forbidden")));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> changes;
+            assertThat(rig.tracker().read(new View.ChangedSince(new ChangeToken("c-3"))))
+                    .as("the changes since a token")
+                    .isEqualTo(changes);
+            assertThat(rig.tracker.views)
+                    .as("the tracker was given the token")
+                    .containsExactly(new View.ChangedSince(new ChangeToken("c-3")));
+        }
+    }
+
+    @Test
+    void issuesAreAnsweredByTheReferenceAskedEvenForAScopeRenamedSince() throws IOException {
+        // Harm: an issue asked by its old reference comes back under the new one and its caller
+        // finds nothing.
+        final Issue renamed = IssuesExamples.issue("new/app#1", "Renamed", "b", false);
+        final IssueRef old = new IssueRef("old/app#1");
+        final IssueRef plain = new IssueRef("acme/app#12");
+        final IssueRef parent = new IssueRef("acme/app#1");
+        final IssueSet set =
+                new IssueSet(
+                        Map.of(
+                                old,
+                                renamed,
+                                plain,
+                                IssuesExamples.FULL,
+                                parent,
+                                IssuesExamples.BARE),
+                        List.of(new IssueRef("acme/app#99")));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> set;
+            final List<IssueRef> refs = List.of(old, plain, new IssueRef("acme/app#99"));
+            final IssueSet answered =
+                    rig.tracker()
+                            .read(new View.Issues(refs, Set.of(Related.PARENT, Related.BLOCKERS)));
+            assertThat(answered)
+                    .as("the issues keyed by the references asked, and the missing one")
+                    .isEqualTo(set);
+            assertThat(answered.issue(old).orElseThrow().ref())
+                    .as("the renamed issue is the one asked by the old reference")
+                    .isEqualTo(new IssueRef("new/app#1"));
+            assertThat(rig.tracker.views)
+                    .as("the tracker was asked for the references and what comes with them")
+                    .containsExactly(
+                            new View.Issues(refs, Set.of(Related.PARENT, Related.BLOCKERS)));
+
+            final List<Map<String, Object>> replies = new ArrayList<>();
+            final Map<String, Object> raw = parameters();
+            raw.put("refs", List.of(old.value(), plain.value(), "acme/app#99"));
+            raw.put("related", List.of());
+            rig.client()
+                    .callMore(
+                            IFACE + ".Issues",
+                            raw,
+                            reply -> {
+                                replies.add(reply);
+                                return true;
+                            });
+            final List<?> asked = (List<?>) replies.getFirst().get("issues");
+            assertThat(asked.stream().<Object>map(each -> ((Map<?, ?>) each).get("asked")).toList())
+                    .as("the asked ones come in the order asked, the others after them")
+                    .containsExactly("old/app#1", "acme/app#12", "acme/app#1");
+        }
+    }
+
+    @Test
+    void manyIssuesAskedAreAnsweredInSeveralRepliesAndKeepTheirKeys() throws IOException {
+        // Harm: a long answer of issues by reference is cut at the first reply.
+        final Map<IssueRef, Issue> issues = new java.util.LinkedHashMap<>();
+        for (final Issue each : bigIssues(12)) {
+            issues.put(each.ref(), each);
+        }
+        final IssueSet set = new IssueSet(issues, List.of(new IssueRef("acme/app#99")));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> set;
+            final List<Integer> progress = new ArrayList<>();
+            assertThat(
+                            rig.tracker()
+                                    .read(
+                                            new View.Issues(List.copyOf(issues.keySet()), Set.of()),
+                                            progress::add))
+                    .as("a long answer arrives whole")
+                    .isEqualTo(set);
+            assertThat(progress).as("it took several replies").hasSizeGreaterThan(1).endsWith(12);
+        }
+    }
+
+    @Test
+    void theSchemaTheCommentsAndTheLabelsArriveEqual() throws IOException {
+        // Harm: the board's schema, an issue's comments or a scope's labels change on the way.
+        final List<Comment> comments = new ArrayList<>();
+        for (int number = 0; number < 6; number++) {
+            comments.add(
+                    new Comment(
+                            new org.fuin.porelo.issues.api.model.CommentRef("c-" + number),
+                            null,
+                            IssuesExamples.AUTHOR,
+                            java.time.Instant.parse("2026-01-01T00:00:00Z"),
+                            "y".repeat(300_000)));
+        }
+        final List<Label> labels =
+                List.of(new Label("bug", "d73a4a", "Broken"), new Label("plain", null, null));
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads =
+                    view ->
+                            switch (view) {
+                                case View.BoardSchema schema -> IssuesExamples.SCHEMA;
+                                case View.Comments asked -> comments;
+                                case View.Labels asked -> labels;
+                                default -> throw new AssertionError(view);
+                            };
+            final InstalledIssueTracker tracker = rig.tracker();
+            assertThat(tracker.read(new View.BoardSchema()))
+                    .as("the schema")
+                    .isEqualTo(IssuesExamples.SCHEMA);
+            assertThat(tracker.read(new View.Comments(new IssueRef("acme/app#12"))))
+                    .as("the comments, which took several replies")
+                    .isEqualTo(comments);
+            assertThat(tracker.read(new View.Labels(new ScopeRef("acme/app"))))
+                    .as("the labels")
+                    .isEqualTo(labels);
+            assertThat(rig.tracker.views)
+                    .as("the tracker was asked what the caller asked")
+                    .containsExactly(
+                            new View.BoardSchema(),
+                            new View.Comments(new IssueRef("acme/app#12")),
+                            new View.Labels(new ScopeRef("acme/app")));
+        }
+    }
+
+    @Test
+    void eachFailureCaseOfAReadArrivesAsTheSameFailure() throws IOException {
+        // Harm: a rate limit arrives as an unknown error and the caller does not wait.
+        for (final Failure failure : IssuesExamples.failures()) {
+            try (Rig rig = new Rig()) {
+                rig.tracker.reads =
+                        view -> {
+                            throw new TrackerException(failure);
+                        };
+                assertThatThrownBy(() -> rig.tracker().read(new View.WholeBoard()))
+                        .as("the failure %s", failure)
+                        .isInstanceOfSatisfying(
+                                TrackerException.class,
+                                thrown ->
+                                        assertThat(thrown.failure())
+                                                .as("the failure that arrived")
+                                                .isEqualTo(failure));
+            }
+            Thread.yield();
+            directory.resolve("i.sock").toFile().delete();
+        }
+    }
+
+    @Test
+    void everyViewArrivesAFailureOfItsReadAsTheSameFailure() throws IOException {
+        // Harm: one method answers a failure in a way the others do not.
+        final Failure failure =
+                new Failure.NotSupported(
+                        org.fuin.porelo.issues.api.model.Capability.UNLISTED, "None");
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads =
+                    view -> {
+                        throw new TrackerException(failure);
+                    };
+            final InstalledIssueTracker tracker = rig.tracker();
+            for (final View<?> view :
+                    List.<View<?>>of(
+                            new View.BoardSchema(),
+                            new View.WholeBoard(),
+                            new View.Unlisted(),
+                            new View.Issues(new IssueRef("a#1")),
+                            new View.ChangedSince(new ChangeToken("t")),
+                            new View.Comments(new IssueRef("a#1")),
+                            new View.Labels(new ScopeRef("a/b")))) {
+                assertThatThrownBy(() -> tracker.read(view))
+                        .as("the view %s", view)
+                        .isInstanceOfSatisfying(
+                                TrackerException.class,
+                                thrown ->
+                                        assertThat(thrown.failure())
+                                                .as("the failure of %s", view)
+                                                .isEqualTo(failure));
             }
         }
-        assertThat(tracker.called).containsExactly("issue T-1");
     }
 
     @Test
-    void aFunctionTheDescribeLeavesOutIsAnsweredNotSupportedAndTheTrackerIsNeverCalled()
-            throws IOException {
-        final FakeIssuesReader tracker = new FakeIssuesReader(List.of("read"));
-        final Map<String, String> functions = new LinkedHashMap<>();
-        functions.put(IssuesProtocol.CREATE, "create");
-        functions.put(IssuesProtocol.EDIT, "edit");
-        functions.put(IssuesProtocol.COMMENT, "comment");
-        functions.put(IssuesProtocol.COMMENTS, "comment");
-        functions.put(IssuesProtocol.BOARD, "board");
-        functions.put(IssuesProtocol.BOARD_ISSUES, "board");
-        functions.put(IssuesProtocol.BOARD_WRITE, "board");
-        functions.put(IssuesProtocol.LABELS, "labels");
-        functions.put(IssuesProtocol.ADD_LABEL, "labels");
-        functions.put(IssuesProtocol.DELETE_LABEL, "label-edit");
-        functions.put(IssuesProtocol.UPDATE_LABEL, "label-edit");
-        functions.put(IssuesProtocol.ACCOUNT, "account");
-        functions.put(IssuesProtocol.SIGN_IN, "sign-in");
-        serve(
-                tracker,
-                client -> {
-                    for (final Map.Entry<String, String> function : functions.entrySet()) {
-                        assertThatThrownBy(
-                                        () ->
-                                                client.call(
-                                                        function.getKey(),
-                                                        everyCall().get(function.getKey())))
-                                .as(function.getKey())
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused -> {
-                                            assertThat(refused.getErrorName())
-                                                    .isEqualTo(IssuesProtocol.NOT_SUPPORTED);
-                                            assertThat(refused.getParameters())
-                                                    .isEqualTo(
-                                                            Map.of(
-                                                                    "function",
-                                                                    function.getValue()));
-                                        });
-                    }
-                    assertThat(
-                                    client.call(
-                                            IssuesProtocol.ISSUE,
-                                            everyCall().get(IssuesProtocol.ISSUE)))
-                            .as("the function it serves is called")
-                            .containsKey("issue");
-                });
-        assertThat(tracker.called).containsExactly("issue T-1");
-    }
-
-    @Test
-    void eachRefusalCarriesWhatTheContractDeclaresAndNoMore() throws IOException {
-        serve(
-                new FakeIssuesReader(),
-                client -> {
-                    assertError(
-                            client,
-                            IssuesProtocol.EDIT,
-                            edit("conflict"),
-                            "Conflict",
-                            Map.of("version", "v9"));
-                    assertError(
-                            client,
-                            IssuesProtocol.CREATE,
-                            create("refused"),
-                            "Refused",
-                            Map.of("field", "board", "reference", "T-7"));
-                    assertError(
-                            client,
-                            IssuesProtocol.ISSUE,
-                            lent(Map.of("reference", "limited")),
-                            "RateLimited",
-                            Map.of(
-                                    "retryAfter",
-                                    30L,
-                                    "detail",
-                                    "You have exceeded a secondary rate limit."));
-                    assertError(
-                            client,
-                            IssuesProtocol.ISSUE,
-                            lent(Map.of("reference", "gone")),
-                            "NoSuchIssue",
-                            Map.of());
-                    assertError(
-                            client,
-                            IssuesProtocol.LABELS,
-                            lent(Map.of("scope", "nowhere")),
-                            "NoSuchScope",
-                            Map.of());
-                });
-    }
-
-    @Test
-    void aReaderServingReviewAndIssuesRefusesAnAccountAsTheIssuesContractNamesIt()
-            throws IOException {
-        // One class serves both: its account and sign-in refuse as the review contract does.
-        final Map<ForgeReviewRefused, String> refusals =
-                Map.of(
-                        new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_ACCOUNT), "NoAccount",
-                        new ForgeReviewRefused(ForgeReviewRefused.Reason.CREDENTIAL_REFUSED),
-                                "CredentialRefused",
-                        new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_SUCH_THREAD), "Failed");
-        for (final Map.Entry<ForgeReviewRefused, String> refusal : refusals.entrySet()) {
-            serve(
-                    new FakeIssuesReader() {
-                        @Override
-                        public ReviewAccount account(final ForgeAccess access) {
-                            throw refusal.getKey();
-                        }
-                    },
-                    client ->
-                            assertThatThrownBy(
-                                            () ->
-                                                    client.call(
-                                                            IssuesProtocol.ACCOUNT, lent(Map.of())))
-                                    .isInstanceOfSatisfying(
-                                            VarlinkException.class,
-                                            refused ->
-                                                    assertThat(refused.getErrorName())
-                                                            .isEqualTo(
-                                                                    IFACE
-                                                                            + "."
-                                                                            + refusal.getValue())));
+    void aBatchOfEachKindOfResultArrivesEqualAndTheTrackerGotTheBatchesAsSent() throws IOException {
+        // Harm: a written batch, a conflict or a refusal changes on the way, or a command is
+        // altered when sent.
+        final List<Batch> batches = new ArrayList<>();
+        for (final String id : List.of("b1", "b2", "b3", "b4", "b5")) {
+            batches.add(IssuesExamples.batch(id));
         }
-        serve(
-                new FakeIssuesReader() {
-                    @Override
-                    public ReviewAccount account(final ForgeAccess access) {
-                        throw ForgeReviewRefused.rateLimited(12);
-                    }
-                },
-                client ->
-                        assertError(
-                                client,
-                                IssuesProtocol.ACCOUNT,
-                                lent(Map.of()),
-                                "RateLimited",
-                                Map.of("retryAfter", 12L)));
-    }
-
-    @Test
-    void aWriteWhoseOutcomeIsUnknownSaysSoAndAReadSayingItIsTheAdaptersFailure()
-            throws IOException {
-        serve(
-                new FakeIssuesReader(),
-                client -> {
-                    for (final Map.Entry<String, Map<String, Object>> write :
-                            List.of(
-                                    Map.entry(IssuesProtocol.CREATE, create("lost")),
-                                    Map.entry(IssuesProtocol.EDIT, edit("lost")),
-                                    Map.entry(
-                                            IssuesProtocol.COMMENT,
-                                            lent(Map.of("reference", "lost", "text", "Done."))))) {
-                        assertError(
-                                client,
-                                write.getKey(),
-                                write.getValue(),
-                                "WriteOutcomeUnknown",
-                                Map.of());
-                    }
-                    for (final Map.Entry<String, Map<String, Object>> read :
-                            List.of(
-                                    Map.entry(
-                                            IssuesProtocol.ISSUE,
-                                            lent(Map.of("reference", "lost"))),
-                                    Map.entry(IssuesProtocol.LABELS, lent(Map.of("scope", "lost"))),
-                                    Map.entry(
-                                            IssuesProtocol.COMMENTS,
-                                            lent(Map.of("reference", "lost"))))) {
-                        assertThatThrownBy(() -> client.call(read.getKey(), read.getValue()))
-                                .as(read.getKey())
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused -> {
-                                            assertThat(refused.getErrorName())
-                                                    .isEqualTo(IFACE + ".Failed");
-                                            assertThat(String.valueOf(refused.getParameters()))
-                                                    .contains("WriteOutcomeUnknown");
-                                        });
-                    }
-                });
-    }
-
-    @Test
-    void aTrackerFailingWithTheTokenInItsMessageIsAnsweredFailedWithoutIt() throws IOException {
-        serve(
-                new FakeIssuesReader(),
-                client -> {
-                    for (final Map.Entry<String, Map<String, Object>> call :
-                            List.of(
-                                    Map.entry(
-                                            IssuesProtocol.ISSUE,
-                                            lent(Map.of("reference", "leak"))),
-                                    Map.entry(IssuesProtocol.EDIT, edit("leak")),
-                                    Map.entry(IssuesProtocol.CREATE, create("leak")),
-                                    Map.entry(
-                                            IssuesProtocol.LABELS,
-                                            lent(Map.of("scope", "leak"))))) {
-                        assertThatThrownBy(() -> client.call(call.getKey(), call.getValue()))
-                                .as(call.getKey())
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused -> {
-                                            assertThat(refused.getErrorName())
-                                                    .isEqualTo(IFACE + ".Failed");
-                                            assertThat(String.valueOf(refused.getParameters()))
-                                                    .contains("is no good")
-                                                    .doesNotContain(TOKEN);
-                                        });
-                    }
-                });
-    }
-
-    @Test
-    void moreThanAHundredBoardChangesAreRefusedBeforeTheTrackerIsCalled() throws IOException {
-        final FakeIssuesReader tracker = new FakeIssuesReader();
-        final List<Object> changes =
-                java.util.stream.IntStream.range(0, IssuesProtocol.MAX_BOARD_CHANGES + 1)
-                        .mapToObj(
-                                at ->
-                                        (Object)
-                                                Map.of(
-                                                        "reference",
-                                                        "T-" + at,
-                                                        "place",
-                                                        "keep",
-                                                        "fields",
-                                                        Map.of()))
-                        .toList();
-        serve(
-                tracker,
-                client ->
-                        assertThatThrownBy(
-                                        () ->
-                                                client.call(
-                                                        IssuesProtocol.BOARD_WRITE,
-                                                        lent(
-                                                                Map.of(
-                                                                        "scope", "o/r", "changes",
-                                                                        changes))))
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused ->
-                                                assertThat(refused.getErrorName())
-                                                        .isEqualTo(IFACE + ".Failed")));
-        assertThat(tracker.called).isEmpty();
-    }
-
-    @Test
-    void aRefusalHoldingTheLentTokenReachesTheWireWithoutIt() throws IOException {
-        serve(
-                new FakeIssuesReader(),
-                client -> {
-                    for (final Map.Entry<String, Map<String, Object>> call :
-                            List.of(
-                                    Map.entry(IssuesProtocol.CREATE, create("denied")),
-                                    Map.entry(IssuesProtocol.EDIT, edit("conflict-leak")),
-                                    Map.entry(IssuesProtocol.CREATE, create("refused-leak")))) {
-                        assertThatThrownBy(() -> client.call(call.getKey(), call.getValue()))
-                                .as("%s %s", call.getKey(), call.getValue())
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused ->
-                                                assertThat(String.valueOf(refused.getParameters()))
-                                                        .doesNotContain(TOKEN));
-                    }
-                });
-    }
-
-    @Test
-    void aReferenceTextOrCursorOutsideTheContractsBoundsIsInvalidBeforeTheTrackerIsCalled()
-            throws IOException {
-        final FakeIssuesReader tracker = new FakeIssuesReader();
-        final String over = "x".repeat(IssuesProtocol.MAX_TEXT_BYTES + 1);
-        serve(
-                tracker,
-                client -> {
-                    for (final String reference : List.of("bad ref", "x".repeat(65), "T-1\n")) {
-                        assertInvalid(
-                                client,
-                                IssuesProtocol.ISSUE,
-                                lent(Map.of("reference", reference)),
-                                "reference");
-                    }
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.COMMENT,
-                            lent(Map.of("reference", "T-1", "text", over)),
-                            "text");
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.CREATE,
-                            lent(Map.of("scope", "o/r", "issue", newIssue(over, null))),
-                            "issue");
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.CREATE,
-                            lent(Map.of("scope", "o/r", "issue", newIssue("", "bad ref"))),
-                            "issue");
-                    for (final Map<String, Object> changes :
-                            List.<Map<String, Object>>of(
-                                    Map.of("body", over),
-                                    Map.of("children", List.of("bad ref")),
-                                    Map.of("blockedBy", List.of("")),
-                                    Map.of("parent", "bad ref"))) {
-                        assertInvalid(
-                                client,
-                                IssuesProtocol.EDIT,
-                                lent(
-                                        Map.of(
-                                                "reference",
-                                                "T-1",
-                                                "version",
-                                                "v1",
-                                                "changes",
-                                                changes)),
-                                "changes");
-                    }
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.BOARD_WRITE,
-                            lent(
-                                    Map.of(
-                                            "scope",
-                                            "o/r",
-                                            "changes",
-                                            List.of(
-                                                    Map.of(
-                                                            "reference",
-                                                            "bad ref",
-                                                            "place",
-                                                            "add",
-                                                            "fields",
-                                                            Map.of())))),
-                            "changes");
-                    for (final String name : List.of("cursor", "since")) {
-                        for (final String cursor : List.of(" ", "c".repeat(257), "a\tb")) {
-                            assertInvalid(
-                                    client,
-                                    IssuesProtocol.BOARD,
-                                    lent(Map.of("scope", "o/r", "which", "board", name, cursor)),
-                                    name);
-                        }
-                    }
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.COMMENTS,
-                            lent(Map.of("reference", "T-1", "cursor", "c".repeat(257))),
-                            "cursor");
-                    assertInvalid(
-                            client,
-                            IssuesProtocol.BOARD,
-                            lent(Map.of("scope", "o/r", "which", "unlisted")),
-                            "board");
-                });
-        assertThat(tracker.called).as("no call reached the tracker").isEmpty();
-        final FakeIssuesReader unlisted = new FakeIssuesReader();
-        serve(
-                unlisted,
-                client ->
-                        client.call(
-                                IssuesProtocol.BOARD,
-                                lent(
-                                        Map.of(
-                                                "scope",
-                                                "o/r",
-                                                "which",
-                                                "unlisted",
-                                                "board",
-                                                "https://tracker.example/orgs/o/projects/1"))));
-        assertThat(unlisted.called).hasSize(1);
-    }
-
-    @Test
-    void anAnswerOutsideTheContractsBoundsIsTheAdaptersFailure() throws IOException {
-        serve(
-                new FakeIssuesReader(),
-                client -> {
-                    for (final Map.Entry<String, Map<String, Object>> call :
-                            List.of(
-                                    Map.entry(
-                                            IssuesProtocol.ISSUE,
-                                            lent(Map.of("reference", "badref"))),
-                                    Map.entry(
-                                            IssuesProtocol.BOARD,
-                                            lent(Map.of("scope", "long", "which", "board"))),
-                                    Map.entry(
-                                            IssuesProtocol.COMMENTS,
-                                            lent(Map.of("reference", "long"))))) {
-                        assertThatThrownBy(() -> client.call(call.getKey(), call.getValue()))
-                                .as(call.getKey())
-                                .isInstanceOfSatisfying(
-                                        VarlinkException.class,
-                                        refused ->
-                                                assertThat(refused.getErrorName())
-                                                        .isEqualTo(IFACE + ".Failed"));
-                    }
-                });
-    }
-
-    private static Map<String, Object> newIssue(final String body, final String parent) {
-        final Map<String, Object> issue = new LinkedHashMap<>();
-        issue.put("title", "New");
-        issue.put("body", body);
-        issue.put("labels", List.of());
-        issue.put("assignees", List.of());
-        issue.put("fields", Map.of());
-        issue.put("blockedBy", List.of());
-        if (parent != null) {
-            issue.put("parent", parent);
+        final List<BatchResult> results = IssuesExamples.batchResults();
+        try (Rig rig = new Rig()) {
+            rig.tracker.writes = sent -> results;
+            final List<BatchResult> answered = rig.tracker().execute(batches);
+            assertThat(answered)
+                    .as("a written, an empty written, a conflict and two not written batches")
+                    .isEqualTo(results);
+            assertThat(rig.tracker.executed)
+                    .as("the tracker was given the batches as the caller built them")
+                    .containsExactly(batches);
         }
-        return issue;
     }
 
-    private static void assertInvalid(
-            final VarlinkClient client,
-            final String method,
-            final Map<String, Object> parameters,
-            final String parameter) {
-        assertThatThrownBy(() -> client.call(method, parameters))
-                .as("%s with %s", method, parameters.keySet())
-                .isInstanceOfSatisfying(
-                        VarlinkException.class,
-                        refused -> {
-                            assertThat(refused.getErrorName()).isEqualTo(Parameters.INVALID);
-                            assertThat(refused.getParameters())
-                                    .containsEntry("parameter", parameter);
+    @Test
+    void anExecuteWithoutAnAnswerLeavesEveryCommandUnknownAndASingleBatchIsOneCall()
+            throws IOException {
+        // Harm: a batch whose write may have happened is reported as not written, and sent again.
+        final Batch batch = IssuesExamples.batch("b1");
+        try (Rig rig = new Rig()) {
+            rig.tracker.writes =
+                    sent -> {
+                        throw new IllegalStateException("The tracker broke with " + TOKEN);
+                    };
+            final BatchResult result = rig.tracker().execute(batch);
+            assertThat(result)
+                    .as("every command is unknown, nothing is claimed of what was written")
+                    .isInstanceOfSatisfying(
+                            BatchResult.Written.class,
+                            written -> {
+                                assertThat(written.commands())
+                                        .as("a result for each command")
+                                        .hasSameSizeAs(batch.commands())
+                                        .allMatch(each -> each instanceof CommandResult.Unknown);
+                                assertThat(written.whole())
+                                        .as("such a batch is not whole")
+                                        .isFalse();
+                            });
+        }
+    }
+
+    @Test
+    void theLentTokenNeverShowsInAnyExceptionMessage() throws IOException {
+        // Harm: a tracker's message echoing the token reaches a log through an exception.
+        final List<Throwable> thrown = new ArrayList<>();
+        final List<Function<View<?>, Object>> trackers =
+                List.of(
+                        view -> {
+                            throw new IllegalStateException("broke with " + TOKEN + " inside");
+                        },
+                        view -> {
+                            throw new TrackerException(
+                                    new Failure.Unreachable("down at " + TOKEN + "@host"));
+                        },
+                        view -> {
+                            throw new TrackerException(new Failure.NotFound(TOKEN, "no " + TOKEN));
+                        },
+                        view -> {
+                            throw new TrackerException(
+                                    new Failure.Refused(null, "refused for " + TOKEN),
+                                    new IllegalStateException(TOKEN));
                         });
-    }
-
-    /** One call of each method, with every parameter valid. */
-    private static Map<String, Map<String, Object>> everyCall() {
-        final Map<String, Map<String, Object>> calls = new LinkedHashMap<>();
-        calls.put(IssuesProtocol.ISSUE, lent(Map.of("reference", "T-1")));
-        calls.put(IssuesProtocol.CREATE, create("o/r"));
-        calls.put(IssuesProtocol.EDIT, edit("T-1"));
-        calls.put(IssuesProtocol.COMMENT, lent(Map.of("reference", "T-1", "text", "Done.")));
-        calls.put(IssuesProtocol.COMMENTS, lent(Map.of("reference", "T-1")));
-        calls.put(IssuesProtocol.BOARD, lent(Map.of("scope", "o/r", "which", "board")));
-        calls.put(
-                IssuesProtocol.BOARD_ISSUES,
-                lent(Map.of("scope", "o/r", "references", List.of("T-1"))));
-        calls.put(
-                IssuesProtocol.BOARD_WRITE,
-                lent(
-                        Map.of(
-                                "scope",
-                                "o/r",
-                                "changes",
-                                List.of(
-                                        Map.of(
-                                                "reference",
-                                                "T-1",
-                                                "place",
-                                                "add",
-                                                "fields",
-                                                Map.of())))));
-        calls.put(IssuesProtocol.LABELS, lent(Map.of("scope", "o/r")));
-        calls.put(
-                IssuesProtocol.ADD_LABEL,
-                lent(Map.of("scope", "o/r", "label", Map.of("name", "new"))));
-        calls.put(IssuesProtocol.DELETE_LABEL, lent(Map.of("scope", "o/r", "name", "bug")));
-        calls.put(
-                IssuesProtocol.UPDATE_LABEL,
-                lent(Map.of("scope", "o/r", "name", "bug", "changes", Map.of("color", "00ff00"))));
-        calls.put(IssuesProtocol.ACCOUNT, lent(Map.of()));
-        calls.put(IssuesProtocol.SIGN_IN, Map.of("api", API));
-        return calls;
-    }
-
-    private static Map<String, Object> create(final String scope) {
-        return lent(
-                Map.of(
-                        "scope",
-                        scope,
-                        "issue",
-                        Map.of(
-                                "title",
-                                "New",
-                                "body",
-                                "",
-                                "labels",
-                                List.of(),
-                                "assignees",
-                                List.of(),
-                                "fields",
-                                Map.of(),
-                                "blockedBy",
-                                List.of())));
-    }
-
-    private static Map<String, Object> edit(final String reference) {
-        return lent(
-                Map.of(
-                        "reference",
-                        reference,
-                        "version",
-                        "v1",
-                        "changes",
-                        Map.of("title", "Renamed")));
-    }
-
-    private static Map<String, Object> lent(final Map<String, Object> parameters) {
-        final Map<String, Object> with = new LinkedHashMap<>(parameters);
-        with.put("api", API);
-        with.put("token", TOKEN);
-        return with;
-    }
-
-    private static AdapterDescription describing(final AdapterDescription.Service service) {
-        return new AdapterDescription("tracker", List.of(service), List.of());
-    }
-
-    private void assertRefused(
-            final AdapterDescription.Service service,
-            final AdapterRefused.Reason reason,
-            final String message) {
-        final FakeIssuesReader tracker =
-                new FakeIssuesReader() {
-                    @Override
-                    public AdapterDescription describe() {
-                        return describing(service);
-                    }
-                };
-        assertThatThrownBy(() -> tracker.describe().checked(List.of(IssuesContract.ISSUES)))
-                .as(message)
-                .isInstanceOfSatisfying(
-                        AdapterRefused.class,
-                        refused -> {
-                            assertThat(refused.reason()).isEqualTo(reason);
-                            assertThat(refused.getMessage()).contains("tracker").contains(message);
-                        });
-    }
-
-    private static void assertError(
-            final VarlinkClient client,
-            final String method,
-            final Map<String, Object> parameters,
-            final String error,
-            final Map<String, Object> said) {
-        assertThatThrownBy(() -> client.call(method, parameters))
-                .as("%s answering %s", method, error)
-                .isInstanceOfSatisfying(
-                        VarlinkException.class,
-                        refused -> {
-                            assertThat(refused.getErrorName()).isEqualTo(IFACE + "." + error);
-                            assertThat(said(refused)).isEqualTo(said);
-                        });
-    }
-
-    /** An error's parameters, each number as a {@link Long}, as the wire reads them back. */
-    static Map<String, Object> said(final VarlinkException refused) {
-        final Map<String, Object> said = new LinkedHashMap<>();
-        refused.getParameters()
-                .forEach(
-                        (name, value) ->
-                                said.put(
-                                        name,
-                                        value instanceof Number number
-                                                ? Long.valueOf(number.longValue())
-                                                : value));
-        return said;
-    }
-
-    /** What a test asks of the served tracker. */
-    interface Calls {
-        void with(VarlinkClient client) throws IOException;
-    }
-
-    /**
-     * Returns a server with the tracker's issues methods registered, not yet serving.
-     *
-     * @param tracker The tracker.
-     * @param socket The socket's name in the test's directory.
-     * @return The server.
-     */
-    private VarlinkServer registered(final FakeIssuesReader tracker, final String socket) {
-        final VarlinkServer server =
-                new VarlinkServer(directory.resolve(socket), AdapterProtocol.INTERFACE);
-        IssuesMethods.register(
-                server, tracker, tracker.describe().checked(List.of(IssuesContract.ISSUES)));
-        return server;
-    }
-
-    private void serve(final FakeIssuesReader tracker, final Calls calls) throws IOException {
-        try (VarlinkServer server = registered(tracker, "c.sock")) {
-            Thread.ofPlatform().daemon().start(server);
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
-                calls.with(client);
+        for (final Function<View<?>, Object> reads : trackers) {
+            try (Rig rig = new Rig()) {
+                rig.tracker.reads = reads;
+                try {
+                    rig.tracker().read(new View.WholeBoard());
+                    thrown.add(new AssertionError("a read that did not fail"));
+                } catch (RuntimeException ex) {
+                    thrown.add(ex);
+                }
+                assertThat(rig.opened)
+                        .as(
+                                "the token was lent to the tracker, so its absence below means something")
+                        .singleElement()
+                        .satisfies(each -> assertThat(each.getKey().token()).isEqualTo(TOKEN));
             }
+            directory.resolve("i.sock").toFile().delete();
+        }
+        assertThat(thrown).as("each read failed").hasSize(4);
+        for (final Throwable each : thrown) {
+            for (Throwable link = each; link != null; link = link.getCause()) {
+                assertThat(String.valueOf(link.getMessage()))
+                        .as("the message of %s", link.getClass().getSimpleName())
+                        .doesNotContain(TOKEN);
+                assertThat(link.toString()).as("the text of %s", link).doesNotContain(TOKEN);
+            }
+        }
+        assertThat(ACCESS.toString()).as("an access shown").doesNotContain(TOKEN);
+    }
+
+    @Test
+    void anAdapterThatEchoesTheTokenInAnErrorOrABadReplyIsScrubbedOnTheClientToo()
+            throws IOException {
+        // Harm: a misbehaving adapter puts the token into the exception its caller logs.
+        try (VarlinkServer server =
+                new VarlinkServer(directory.resolve("m.sock"), AdapterProtocol.INTERFACE)) {
+            server.serving(IFACE, IssuesContract.idl());
+            server.method(
+                    IFACE,
+                    "WholeBoard",
+                    (parameters, replies) -> {
+                        throw new VarlinkException(IFACE + ".Bogus", Map.of("message", TOKEN));
+                    });
+            server.method(
+                    IFACE,
+                    "Schema",
+                    (parameters, replies) -> {
+                        throw new VarlinkException(
+                                IFACE + ".NotFound",
+                                Map.of("what", TOKEN, "message", "no " + TOKEN));
+                    });
+            server.method(
+                    IFACE,
+                    "Labels",
+                    (parameters, replies) -> {
+                        throw new VarlinkException(
+                                IFACE + ".RateLimited", Map.of("message", TOKEN));
+                    });
+            Thread.ofPlatform().daemon().start(server);
+            final List<Throwable> thrown = new ArrayList<>();
+            for (final View<?> view :
+                    List.<View<?>>of(
+                            new View.WholeBoard(),
+                            new View.BoardSchema(),
+                            new View.Labels(new ScopeRef("a/b")))) {
+                try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+                    new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE).read(view);
+                    thrown.add(new AssertionError("a read that did not fail"));
+                } catch (RuntimeException ex) {
+                    thrown.add(ex);
+                }
+            }
+            assertThat(thrown.get(0))
+                    .as("an error the interface does not declare")
+                    .isInstanceOf(BuildReaderException.class);
+            assertThat(thrown.get(1))
+                    .as("a declared error with the token in it")
+                    .isInstanceOfSatisfying(
+                            TrackerException.class,
+                            ex ->
+                                    assertThat(ex.failure())
+                                            .as("the failure without the token")
+                                            .isEqualTo(
+                                                    new Failure.NotFound("[token]", "no [token]")));
+            assertThat(thrown.get(2))
+                    .as("a declared error out of its shape")
+                    .isInstanceOf(BuildReaderException.class);
+            for (final Throwable each : thrown) {
+                assertThat(String.valueOf(each.getMessage()))
+                        .as("the message of %s", each)
+                        .doesNotContain(TOKEN);
+            }
+        }
+    }
+
+    @Test
+    void aReplyThatBreaksTheStreamRulesIsRefusedAsTheAdaptersFaultNotAsANullPointer()
+            throws IOException {
+        // Harm: a stream that lies about its count, token or end is believed and the board is
+        // wrong.
+        final Map<String, Object> ok = new java.util.LinkedHashMap<>();
+        ok.put("issues", List.of());
+        ok.put("read", 0L);
+        ok.put("continues", false);
+        ok.put("token", "t");
+        final List<Map<String, List<Map<String, Object>>>> cases = new ArrayList<>();
+        cases.add(Map.of("no continues", List.of(without(ok, "continues"))));
+        cases.add(Map.of("no token on the last", List.of(without(ok, "token"))));
+        cases.add(Map.of("a wrong count", List.of(with(ok, "read", 5L))));
+        cases.add(Map.of("no count", List.of(without(ok, "read"))));
+        cases.add(Map.of("issues no list", List.of(with(ok, "issues", "x"))));
+        cases.add(
+                Map.of(
+                        "a token before the end",
+                        List.of(with(with(ok, "continues", true), "token", "t"))));
+        cases.add(
+                Map.of(
+                        "the last still continues",
+                        List.of(with(without(ok, "token"), "continues", true))));
+        cases.add(Map.of("a reply after the last", List.of(ok, ok)));
+        try (VarlinkServer server =
+                new VarlinkServer(directory.resolve("s.sock"), AdapterProtocol.INTERFACE)) {
+            server.serving(IFACE, IssuesContract.idl());
+            final java.util.concurrent.atomic.AtomicReference<List<Map<String, Object>>> script =
+                    new java.util.concurrent.atomic.AtomicReference<>(List.of());
+            server.method(
+                    IFACE,
+                    "WholeBoard",
+                    (parameters, replies) -> {
+                        final List<Map<String, Object>> frames = script.get();
+                        for (int at = 0; at < frames.size() - 1; at++) {
+                            replies.more(frames.get(at));
+                        }
+                        replies.last(frames.getLast());
+                    });
+            Thread.ofPlatform().daemon().start(server);
+            for (final Map<String, List<Map<String, Object>>> each : cases) {
+                final String name = each.keySet().iterator().next();
+                script.set(each.get(name));
+                try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+                    assertThatThrownBy(
+                                    () ->
+                                            new InstalledIssueTracker(
+                                                            client, ACCESS, BOARD, PATIENCE)
+                                                    .read(new View.WholeBoard()))
+                            .as("a stream with %s", name)
+                            .isInstanceOf(BuildReaderException.class);
+                }
+            }
+        }
+    }
+
+    private static Map<String, Object> without(final Map<String, Object> map, final String key) {
+        final Map<String, Object> copy = new java.util.LinkedHashMap<>(map);
+        copy.remove(key);
+        return copy;
+    }
+
+    private static Map<String, Object> with(
+            final Map<String, Object> map, final String key, final Object value) {
+        final Map<String, Object> copy = new java.util.LinkedHashMap<>(map);
+        copy.put(key, value);
+        return copy;
+    }
+
+    @Test
+    void aFunctionTheDescribeLeavesOutIsAnsweredNotSupportedAndTheTrackerIsNeverOpened()
+            throws IOException {
+        // Harm: a function the adapter did not declare is served, past what Porelo checked of it.
+        try (Rig rig = new Rig("read")) {
+            final InstalledIssueTracker tracker = rig.tracker();
+            assertThatThrownBy(() -> tracker.read(new View.Unlisted()))
+                    .as("unlisted is left out")
+                    .isInstanceOfSatisfying(
+                            FunctionNotSupported.class,
+                            ex ->
+                                    assertThat(ex.function())
+                                            .as("the function")
+                                            .isEqualTo("unlisted"));
+            assertThatThrownBy(() -> tracker.read(new View.Comments(new IssueRef("a#1"))))
+                    .as("comments are left out")
+                    .isInstanceOf(FunctionNotSupported.class);
+            assertThatThrownBy(() -> tracker.read(new View.Labels(new ScopeRef("a/b"))))
+                    .as("labels are left out")
+                    .isInstanceOf(FunctionNotSupported.class);
+            assertThatThrownBy(() -> tracker.execute(IssuesExamples.batch("b1")))
+                    .as("execute is left out")
+                    .isInstanceOf(FunctionNotSupported.class);
+            assertThat(rig.opened).as("no tracker was opened for any of them").isEmpty();
+            assertThat(rig.tracker.views).as("nothing was read").isEmpty();
+        }
+    }
+
+    @Test
+    void aCallWithAMisshapenParameterIsAnsweredInvalidParameterNamingItAndNoTrackerIsOpened()
+            throws IOException {
+        // Harm: a call without its access reaches a tracker as null.
+        try (Rig rig = new Rig()) {
+            final VarlinkClient client = rig.client();
+            final Map<String, Object> noAccess = parameters();
+            noAccess.remove("access");
+            assertThatThrownBy(() -> client.call(IFACE + ".Schema", noAccess))
+                    .as("a call without its access")
+                    .isInstanceOfSatisfying(
+                            VarlinkException.class,
+                            ex -> {
+                                assertThat(ex.getErrorName())
+                                        .as("the error")
+                                        .isEqualTo("org.varlink.service.InvalidParameter");
+                                assertThat(ex.getParameters())
+                                        .as("it names the parameter")
+                                        .isEqualTo(Map.of("parameter", "access"));
+                            });
+            final Map<String, Object> noToken = parameters();
+            noToken.put("access", Map.of("api", "https://tracker.example/"));
+            assertThatThrownBy(() -> client.call(IFACE + ".Schema", noToken))
+                    .as("an access without its token")
+                    .isInstanceOf(VarlinkException.class)
+                    .hasMessageContaining("access");
+            final Map<String, Object> badBatch = parameters();
+            badBatch.put(
+                    "batches",
+                    List.of(Map.of("id", "b1", "expectations", List.of(), "commands", List.of())));
+            assertThatThrownBy(() -> client.call(IFACE + ".Execute", badBatch))
+                    .as("a batch without a command")
+                    .isInstanceOfSatisfying(
+                            VarlinkException.class,
+                            ex ->
+                                    assertThat(ex.getParameters())
+                                            .as("it names the parameter")
+                                            .isEqualTo(Map.of("parameter", "batches")));
+            final Map<String, Object> badSince = parameters();
+            badSince.put("since", "line\nbreak");
+            assertThatThrownBy(() -> client.call(IFACE + ".ChangedSince", badSince))
+                    .as("a since token that is no plain text")
+                    .isInstanceOfSatisfying(
+                            VarlinkException.class,
+                            ex ->
+                                    assertThat(ex.getParameters())
+                                            .as("it names the parameter")
+                                            .isEqualTo(Map.of("parameter", "since")));
+            assertThat(rig.opened).as("no tracker was opened for any of them").isEmpty();
+        }
+    }
+
+    @Test
+    void theBoardAndTheAccessOfEveryCallReachTheTrackerOpenedForIt() throws IOException {
+        // Harm: a call is carried out on another board or with another token than the caller's.
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> IssuesExamples.SCHEMA;
+            rig.tracker().read(new View.BoardSchema());
+            final Access nowhere = new Access(null, "other");
+            try (VarlinkClient client = new VarlinkClient(rig.server.socketPath())) {
+                new InstalledIssueTracker(client, nowhere, new BoardRef("acme/other"), PATIENCE)
+                        .read(new View.BoardSchema());
+            }
+            assertThat(rig.opened)
+                    .as("each call opened the tracker with its own board and access")
+                    .containsExactly(
+                            Map.entry(ACCESS, BOARD),
+                            Map.entry(nowhere, new BoardRef("acme/other")));
         }
     }
 }

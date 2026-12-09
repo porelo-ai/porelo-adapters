@@ -14,14 +14,12 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
-import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubClient;
@@ -35,18 +33,23 @@ import org.fuin.porelo.forge.github.fake.CostModel;
 import org.fuin.porelo.forge.github.fake.Edits;
 import org.fuin.porelo.forge.github.fake.FakeGitHub;
 import org.fuin.porelo.forge.github.fake.Served;
-import org.fuin.porelo.issues.api.BoardSide;
-import org.fuin.porelo.issues.api.IssuePage;
-import org.fuin.porelo.issues.api.TrackerIssue;
-import org.fuin.porelo.issues.api.UnlistedList;
-import org.fuin.porelo.issues.api.UnlistedPage;
+import org.fuin.porelo.issues.api.Access;
+import org.fuin.porelo.issues.api.IssueTracker;
+import org.fuin.porelo.issues.api.model.BoardRef;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The shipped GitHub adapter's issues service on the real GitHub client against the forge clients'
+ * The shipped GitHub adapter's issue tracker on the real GitHub client against the forge clients'
  * fake GitHub, on a generated board of real size, with the board copies in a directory of the
- * test's own. It reads, polls and measures what each step asked of GitHub.
+ * test's own. It reads, polls and writes only through {@link IssueTracker}, as the planner does,
+ * and measures what each step asked of GitHub.
  */
 final class ScaleRig implements AutoCloseable {
 
@@ -59,7 +62,7 @@ final class ScaleRig implements AutoCloseable {
 
     static final String BOARD = WEB + "orgs/" + ORG + "/projects/1";
 
-    static final ForgeAccess ACCESS = new ForgeAccess(WEB, "fake-token-of-the-scale-test");
+    static final Access ACCESS = new Access(URI.create(WEB), "fake-token-of-the-scale-test");
 
     static final BoardShape SHAPE = BoardShape.real();
 
@@ -107,7 +110,8 @@ final class ScaleRig implements AutoCloseable {
 
     final List<String> log = Collections.synchronizedList(new ArrayList<>());
 
-    GitHubIssues issues;
+    /** The board as the planner reaches it; a new one after a restart, on the same files. */
+    IssueTracker tracker;
 
     private final List<Step> steps = new ArrayList<>();
 
@@ -160,11 +164,13 @@ final class ScaleRig implements AutoCloseable {
         }
     }
 
-    /** What a reader of the board holds between polls: tokens, the board's issues, its blockers. */
+    /**
+     * What a reader of the board holds between polls: the tokens in memory and the board's issues,
+     * as the planner holds them.
+     */
     static final class Held {
-        @Nullable String board;
-        final Map<String, String> lists = new LinkedHashMap<>();
-        final Map<String, TrackerIssue> issues = new LinkedHashMap<>();
+        @Nullable ChangeToken board;
+        final Map<String, Issue> issues = new LinkedHashMap<>();
     }
 
     /** How the board's first page of a poll came out. */
@@ -179,9 +185,9 @@ final class ScaleRig implements AutoCloseable {
      *
      * @param answer How the board came out.
      * @param issues The board's issues it answered.
-     * @param lists How each repository's list came out, counted by kind.
+     * @param lists The repositories whose lists the answer named failed.
      */
-    record Poll(Answer answer, List<TrackerIssue> issues, Map<String, Integer> lists) {}
+    record Poll(Answer answer, List<Issue> issues, Map<String, Integer> lists) {}
 
     /** The board's clock, so the adapter's time is the time the fake's board shows. */
     private static final class BoardClock extends Clock {
@@ -224,7 +230,7 @@ final class ScaleRig implements AutoCloseable {
         Edits.advance(board, SETTLED);
         this.github = FakeGitHub.start(board, CostModel.measured().waiting(WAITING));
         this.clock = new BoardClock(board);
-        this.issues = adapter();
+        this.tracker = adapter();
     }
 
     /**
@@ -232,16 +238,19 @@ final class ScaleRig implements AutoCloseable {
      * same files.
      */
     void restart() {
-        issues = adapter();
+        tracker = adapter();
     }
 
-    private GitHubIssues adapter() {
+    private IssueTracker adapter() {
         // The pace waits for a write's turn by moving the board's clock, never on real time.
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
         final BoardChanges changes =
                 new BoardChanges(pace, new ListMarkFiles(files.resolve("lists")));
+        // GitHub's answers carry GitHub's clock, here the board's.
         final HttpClient http =
-                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+                new BoardDateHttpClient(
+                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                        board::now);
         final GitHub rest =
                 new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
@@ -250,13 +259,35 @@ final class ScaleRig implements AutoCloseable {
                 new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
                         .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
-        return new GitHubIssues(
+        final IssueCall.Maker calls =
                 new IssueCall.Maker(
-                        web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC()),
-                pace,
-                changes,
-                log::add,
-                new BoardCopyFiles(files.resolve("boards")));
+                        web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
+        final GitHubIssues issues =
+                new GitHubIssues(
+                        calls,
+                        pace,
+                        changes,
+                        log::add,
+                        new BoardCopyFiles(files.resolve("boards")));
+        return new GitHubIssueTracker(issues, calls, pace, ACCESS, new BoardRef(BOARD));
+    }
+
+    /**
+     * Removes, as someone else on GitHub, the last item of the first page of the board's REST item
+     * list, the item the next page's cursor names.
+     */
+    void removeLastOfFirstListPage() {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final GitHub rest =
+                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
+        final var first =
+                java.util.Objects.requireNonNull(
+                        rest.projectItemsIfChanged(ACCESS.token(), ORG, 1, null, 100, null)
+                                .value());
+        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                .deleteProjectItems(
+                        ACCESS.token(), board.projectId(), List.of(first.items().getLast().id()));
     }
 
     /** Moves the board's clock on. */
@@ -351,7 +382,10 @@ final class ScaleRig implements AutoCloseable {
         return met;
     }
 
-    /** Reads the board and its repositories' lists whole, as a reader with no tokens does. */
+    /**
+     * Opens the board as a reader with no token does: the board whole, which covers its items, the
+     * open issues of its repositories that are no items and the issues off it an item waits on.
+     */
     Held wholeRead() {
         final Held held = new Held();
         poll(held);
@@ -359,67 +393,44 @@ final class ScaleRig implements AutoCloseable {
     }
 
     /**
-     * Polls as the planner's quiet poll asks: the board with its token, page by page when it
-     * changed; every repository's list off the board with its token; and the board's issues that
-     * block one on it while not on it themselves.
+     * Polls as the planner's quiet poll asks: one question of what changed since its token, which
+     * covers the board's items, its repositories' lists and the blockers off it; the board whole at
+     * an opening.
      */
     Poll poll(final Held held) {
-        final List<TrackerIssue> answered = new ArrayList<>();
         final int before = log.size();
-        IssuePage page = issues.board(ACCESS, BOARD, BoardSide.BOARD, null, null, held.board);
-        final Answer answer =
-                page.unchanged() ? Answer.UNCHANGED : page.delta() ? Answer.DELTA : Answer.WHOLE;
+        final Answer answer;
+        final List<Issue> answered;
+        final Map<String, Integer> failed = new TreeMap<>();
+        final @Nullable ChangeToken since = held.board;
+        if (since == null) {
+            final BoardContent whole = tracker.read(new View.WholeBoard());
+            answer = Answer.WHOLE;
+            answered = whole.issues();
+            held.board = whole.token();
+        } else {
+            final Changes changes = tracker.read(new View.ChangedSince(since));
+            answer =
+                    changes.whole()
+                            ? Answer.WHOLE
+                            : changes.changed().isEmpty() && changes.gone().isEmpty()
+                                    ? Answer.UNCHANGED
+                                    : Answer.DELTA;
+            answered = changes.changed();
+            held.board = changes.token();
+            for (final IssueRef gone : changes.gone()) {
+                held.issues.remove(gone.value());
+            }
+            changes.failed().keySet().forEach(scope -> failed.put(scope.value(), 1));
+        }
         if (answer == Answer.WHOLE) {
             held.issues.clear();
-        }
-        while (true) {
-            answered.addAll(page.issues());
-            if (page.cursor() == null) {
-                break;
-            }
-            page = issues.board(ACCESS, BOARD, BoardSide.BOARD, null, page.cursor(), null);
-        }
-        if (answer == Answer.WHOLE) {
             ANSWERED.add(new Answered(name, "board", lines(before)));
         }
-        if (!page.unchanged()) {
-            held.board = page.changes();
+        for (final Issue issue : answered) {
+            held.issues.put(issue.ref().value(), issue);
         }
-        for (final TrackerIssue issue : answered) {
-            held.issues.put(issue.reference(), issue);
-        }
-        for (final String gone : page.gone()) {
-            held.issues.remove(gone);
-        }
-
-        final int listsBefore = log.size();
-        @Nullable String cursor = null;
-        UnlistedPage lists;
-        do {
-            lists = issues.unlisted(ACCESS, BOARD, SCOPES, Map.copyOf(held.lists), cursor);
-            cursor = lists.cursor();
-        } while (cursor != null);
-        final Map<String, Integer> kinds = new TreeMap<>();
-        for (final UnlistedList list : lists.lists()) {
-            final String kind =
-                    list.refused() != null
-                            ? "refused"
-                            : list.unchanged() ? "unchanged" : list.delta() ? "delta" : "whole";
-            kinds.merge(kind, 1, Integer::sum);
-            if (kind.equals("whole")) {
-                ANSWERED.add(new Answered(name, "list " + list.scope(), lines(listsBefore)));
-            }
-            if (list.changes() != null) {
-                held.lists.put(list.scope(), list.changes());
-            }
-        }
-
-        final List<String> blockers = offBoardBlockers(held);
-        for (int from = 0; from < blockers.size(); from += 100) {
-            issues.boardIssues(
-                    ACCESS, BOARD, blockers.subList(from, Math.min(blockers.size(), from + 100)));
-        }
-        return new Poll(answer, answered, kinds);
+        return new Poll(answer, answered, failed);
     }
 
     private List<String> lines(final int from) {
@@ -428,22 +439,14 @@ final class ScaleRig implements AutoCloseable {
         }
     }
 
-    /** The issues that block one on the board while not on it themselves. */
-    static List<String> offBoardBlockers(final Held held) {
-        final Set<String> blockers = new LinkedHashSet<>();
-        for (final TrackerIssue issue : held.issues.values()) {
-            for (final String blocker : issue.blockedBy()) {
-                if (!held.issues.containsKey(blocker)) {
-                    blockers.add(blocker);
-                }
-            }
-        }
-        return List.copyOf(blockers);
+    /** The first item of the board the reader holds. */
+    static Issue firstItem(final Held held) {
+        return held.issues.values().stream().filter(Issue::onBoard).findFirst().orElseThrow();
     }
 
     /** A status other than the one the issue has. */
-    static String otherStatus(final TrackerIssue issue) {
-        final String now = issue.fields().get("Status");
+    static String otherStatus(final Issue issue) {
+        final @Nullable String now = issue.column();
         return STATUSES.stream().filter(status -> !status.equals(now)).findFirst().orElseThrow();
     }
 

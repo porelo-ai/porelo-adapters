@@ -99,6 +99,9 @@ public class Pace {
         /** Whether the one request sent after a hold has not been answered yet. */
         private boolean probing;
 
+        /** The look the request after a hold belongs to, whose other requests go with it. */
+        private @Nullable Object probeLook;
+
         /** The requests GitHub last said are left, or null before an answer said so. */
         private @Nullable Long remaining;
 
@@ -225,29 +228,27 @@ public class Pace {
      * @throws GitHubException Any other failure of GitHub's, as the client threw it.
      */
     public <T> T read(final IssueCall call, final Supplier<T> read) {
-        return read(key(call.web(), call.token()), call.meter(), read);
-    }
-
-    private <T> T read(final String key, final CallMeter meter, final Supplier<T> read) {
+        final CallMeter meter = call.meter();
         final Limit limit;
         final long began;
         final boolean probe;
         synchronized (shared) {
-            limit = limit(key);
+            limit = limit(key(call.web(), call.token()));
             final Duration held = heldFor(limit);
             if (held != null) {
                 throw rateLimited(held);
             }
-            probe = admit(limit);
+            probe = admit(limit, openLook());
             began = limit.holds;
         }
         final T answer;
         try {
             ReadFault.Provided.before();
-            answer = read.get();
+            // The call's meter is told of the answer's bytes on whatever thread the read runs.
+            answer = meter.during(read);
         } catch (final GitHubException e) {
             meter.answered(null);
-            throw limited(limit, e, false);
+            throw limited(limit, e, false, began);
         } finally {
             settle(limit, probe);
         }
@@ -331,14 +332,14 @@ public class Pace {
             if (held != null) {
                 throw rateLimited(held);
             }
-            probe = admit(limit);
+            probe = admit(limit, null);
         }
         final T answer;
         try {
             answer = write.get();
         } catch (final GitHubException e) {
             call.meter().answered(null);
-            throw limited(limit, e, creates);
+            throw limited(limit, e, creates, began);
         } finally {
             settle(limit, probe);
         }
@@ -475,7 +476,10 @@ public class Pace {
      * thrown as it is.
      */
     private RuntimeException limited(
-            final Limit limit, final GitHubException failure, final boolean creates) {
+            final Limit limit,
+            final GitHubException failure,
+            final boolean creates,
+            final long began) {
         if (failure.kind() != FailureKind.RATE_LIMITED) {
             return failure;
         }
@@ -489,7 +493,7 @@ public class Pace {
                     limit.createsHeld = until;
                 }
             }
-            refused = rateLimited(spent(limit, failure.delay()), failure.getMessage());
+            refused = rateLimited(spent(limit, failure.delay(), began), failure.getMessage());
         }
         refused.initCause(failure);
         return refused;
@@ -499,12 +503,23 @@ public class Pace {
      * Holds every request of a key for the wait from now and answers the time the hold has left.
      */
     private Duration spent(final Limit limit, final @Nullable Duration wait) {
+        return spent(limit, wait, limit.holds);
+    }
+
+    /**
+     * Holds every request of a key for the wait from now and answers the time the hold has left; a
+     * refusal naming no wait of a request begun before the latest hold is of the burst that hold
+     * already counted, and doubles nothing.
+     */
+    private Duration spent(final Limit limit, final @Nullable Duration wait, final long began) {
         final Instant now = shared.clock.instant();
         // A wait of nothing is no wait GitHub named, and an endless one would hold for good; one
         // named by nobody doubles on each repeat, so a burst renewing GitHub's window backs off.
         final boolean none = wait == null || wait.isNegative() || wait.isZero();
-        final Duration named = wait == null || none ? doubled(limit.unnamed) : wait;
-        if (none) {
+        final boolean counted = none && began != limit.holds && limit.unnamed > 0;
+        final Duration named =
+                wait == null || none ? doubled(counted ? limit.unnamed - 1 : limit.unnamed) : wait;
+        if (none && !counted) {
             limit.unnamed++;
         }
         final Instant until = now.plus(named.compareTo(MOST_HOLD) > 0 ? MOST_HOLD : named);
@@ -533,20 +548,68 @@ public class Pace {
     }
 
     /**
-     * Lets a request go: after a hold only one, until GitHub answers it; the caller holds the lock.
+     * Lets a request go: after a hold only one, until GitHub answers it, or the one look it belongs
+     * to, whose requests go together; the caller holds the lock.
      *
+     * @param look The look the request belongs to, or null for one of none.
      * @return Whether it is the one request after a hold.
      * @throws ForgeIssuesRefused RateLimited for a second while that one is under way.
      */
-    private boolean admit(final Limit limit) {
+    private boolean admit(final Limit limit, final @Nullable Object look) {
         if (!limit.afterHold) {
             return false;
         }
         if (limit.probing) {
+            if (look != null && limit.probeLook == look) {
+                // A look is one unit: its requests go together, never trickled one by one.
+                return false;
+            }
             throw rateLimited(Duration.ofSeconds(1));
         }
         limit.probing = true;
+        limit.probeLook = look;
         return true;
+    }
+
+    /** The look the running thread's requests belong to; threads it starts inherit it. */
+    /** One look; it ends when the thread that began it leaves it, whoever inherited it. */
+    private static final class Look {
+
+        private volatile boolean open = true;
+    }
+
+    /** The look the running thread's requests belong to, or null when it has ended. */
+    static @Nullable Object openLook() {
+        final @Nullable Look look = LOOK.get();
+        return look != null && look.open ? look : null;
+    }
+
+    private static final InheritableThreadLocal<@Nullable Look> LOOK =
+            new InheritableThreadLocal<>();
+
+    /**
+     * Runs a look whose requests GitHub is asked side by side, on this thread and the threads it
+     * starts, as one unit: after a hold its requests go together as the one request after the hold
+     * would, and a refusal of any holds them all. A look within a look is part of it.
+     *
+     * @param look The look.
+     * @param <T> What it answers.
+     * @return Its answer.
+     */
+    public static <T> T oneLook(final Supplier<T> look) {
+        final @Nullable Look before = LOOK.get();
+        if (before != null && before.open) {
+            return look.get();
+        }
+        final Look mine = new Look();
+        LOOK.set(mine);
+        try {
+            return look.get();
+        } finally {
+            // A thread started within it and living on keeps no ended look.
+            mine.open = false;
+            LOOK.remove();
+        }
     }
 
     /** Ends the one request after a hold, answered or refused, so the next may go. */
@@ -556,6 +619,7 @@ public class Pace {
         }
         synchronized (shared) {
             limit.probing = false;
+            limit.probeLook = null;
         }
     }
 

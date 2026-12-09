@@ -1,0 +1,1031 @@
+package org.fuin.porelo.build.github.tracker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.fuin.porelo.build.github.issues.GitHubIssues;
+import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.Pace;
+import org.fuin.porelo.forge.github.CursorPage;
+import org.fuin.porelo.forge.github.GitHubClient;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.ProjectItemSummary;
+import org.fuin.porelo.forge.github.Strictness;
+import org.fuin.porelo.forge.github.fake.Board;
+import org.fuin.porelo.forge.github.fake.BoardGenerator;
+import org.fuin.porelo.forge.github.fake.BoardShape;
+import org.fuin.porelo.forge.github.fake.CostModel;
+import org.fuin.porelo.forge.github.fake.Edits;
+import org.fuin.porelo.forge.github.fake.FakeGitHub;
+import org.fuin.porelo.forge.github.fake.Fault;
+import org.fuin.porelo.forge.github.fake.Served;
+import org.fuin.porelo.issues.api.Access;
+import org.fuin.porelo.issues.api.Failure;
+import org.fuin.porelo.issues.api.command.Batch;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.command.Members;
+import org.fuin.porelo.issues.api.model.BatchId;
+import org.fuin.porelo.issues.api.model.BoardRef;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueId;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.Label;
+import org.fuin.porelo.issues.api.model.LocalId;
+import org.fuin.porelo.issues.api.model.ScopeRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.wire.LimitFactors;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * What the tracker tells after events on a board, through its public read and execute, on Gorge's
+ * fake GitHub, and what each costs GitHub, counted by request kind.
+ */
+class BoardEventsTest {
+
+    private static final String ORG = "fake-org";
+
+    private static final String WEB = "https://github.com/";
+
+    private static final BoardRef BOARD = new BoardRef(WEB + "orgs/" + ORG + "/projects/1");
+
+    private static final String TOKEN = "fake-token-of-the-event-test";
+
+    /** Four pages of the board's REST item list, so a change can touch one page of several. */
+    private static final BoardShape SHAPE = BoardShape.real().scaled(3, 350);
+
+    /** The adapter's settling of a board change, 60 s, and a second: a change then marks it. */
+    private static final Duration SETTLED = Duration.ofSeconds(61);
+
+    /** The adapter's page of the REST item list. */
+    private static final int PAGE = 100;
+
+    /** The look at the board and its repositories in one request. */
+    private static final String LOOK_ALL = "GraphQL Look";
+
+    private static final String REPOSITORY_LIST = "GET /repos/{owner}/{repo}/issues";
+
+    private static final String BY_NUMBER = "GraphQL IssueBoardByNumber";
+
+    /** The read of the board's fields, which every poll makes once. */
+    private static final String FIELDS_READ = "GraphQL ProjectFields";
+
+    private static final String BY_ID = "GraphQL IssueBoard";
+
+    private static final String REST_ITEMS = "GET /orgs/{org}/projectsV2/{number}/items";
+
+    private static final Set<String> WALKS =
+            Set.of("GraphQL ProjectItems", "GraphQL ProjectItemStamps");
+
+    @TempDir Path files;
+
+    private Board board;
+
+    private FakeGitHub github;
+
+    private Clock clock;
+
+    private GitHubIssueTracker tracker;
+
+    @BeforeEach
+    void start() throws IOException {
+        // Made as long ago as a change takes to settle, so the board's clock then stands with the
+        // system's, which the GitHub client reads a rate limit's reset against.
+        board =
+                BoardGenerator.generate(
+                        ORG, 1, SHAPE, 7, Clock.offset(Clock.systemUTC(), SETTLED.negated()));
+        Edits.advance(board, SETTLED);
+        github = FakeGitHub.start(board, CostModel.measured().waiting(0.0));
+        clock = new BoardClock(board);
+        tracker = opened();
+    }
+
+    @AfterEach
+    void stop() {
+        github.close();
+    }
+
+    @Test
+    void aLabelWriteChangesNoIssueAndKeepsTheCopyFile() throws IOException {
+        // Harm: a label write that drops the board copy's file costs the next restart a whole walk
+        // of the board, and one that the next poll tells as changed issues sends the planner
+        // updates for nothing.
+        final ScopeRef scope = new ScopeRef(WEB + firstRepository());
+        final ChangeToken token = whole().token();
+        final List<Path> before = copyFiles();
+        settle();
+        final Command label =
+                new Command.CreateLabel(
+                        new CommandId("l1"), scope, new Label("event-test", "d73a4a", null));
+        final List<BatchResult> written =
+                measured(
+                        "label write",
+                        () ->
+                                tracker.execute(
+                                        List.of(new Batch(new BatchId("label"), List.of(label)))));
+        assertThat(commands(written))
+                .as("the label written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        assertThat(copyFiles()).as("the board copy files after the label write").isEqualTo(before);
+        final Changes changes = poll(token);
+        assertThat(changes.changed()).as("issues told changed by a label write").isEmpty();
+        assertThat(changes.gone()).as("issues told gone by a label write").isEmpty();
+        // A label is no issue and moves no time of the board: the poll is the quiet one.
+        assertThat(kinds()).as("requests of the poll after a label write").isEqualTo(quiet());
+    }
+
+    @Test
+    void aCommentThroughExecuteChangesNoVersionAndCostsAtMostItsListAndItsPage() {
+        // Harm: a comment the planner wrote moves the issue's version unseen, or is told as a
+        // change, or costs the board's whole item list.
+        final ChangeToken primed = primed();
+        final Issue before = byName(onBoard(whole(), 0).ref());
+        final List<BatchResult> written =
+                measured(
+                        "comment",
+                        () ->
+                                tracker.execute(
+                                        List.of(
+                                                new Batch(
+                                                        new BatchId("comment"),
+                                                        List.of(
+                                                                new Command.AddComment(
+                                                                        new CommandId("c1"),
+                                                                        before.ref(),
+                                                                        "A comment of the event"
+                                                                                + " test"))))));
+        assertThat(commands(written))
+                .as("the comment written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        settle();
+        assertNothingToldAfterAComment(primed, before, true);
+    }
+
+    @Test
+    void someoneElsesCommentOnABoardIssueChangesNoVersionAndCostsAtMostItsListAndItsPage() {
+        // Harm: a comment written on GitHub outside Porelo moves the issue's version unseen, or is
+        // told as a change, or costs the board's whole item list.
+        final ChangeToken primed = primed();
+        final Issue before = byName(onBoard(whole(), 0).ref());
+        Edits.comment(board, before.ref().value(), "A comment by someone else");
+        settle();
+        assertNothingToldAfterAComment(primed, before, true);
+    }
+
+    @Test
+    void someoneElsesCommentOnAnOffBoardIssueChangesNoVersionAndCostsAtMostItsList() {
+        // Harm: a comment on an open issue off the board is told as a change, or costs the board's
+        // item pages.
+        final ChangeToken primed = primed();
+        final Issue before =
+                byName(
+                        whole().issues().stream()
+                                .filter(each -> !each.onBoard() && each.open())
+                                .findFirst()
+                                .orElseThrow()
+                                .ref());
+        Edits.comment(board, before.ref().value(), "A comment by someone else");
+        settle();
+        assertNothingToldAfterAComment(primed, before, false);
+    }
+
+    /**
+     * Polls after a comment on one issue: nothing is told, since the version is content alone, and
+     * the poll costs at most what GitHub moves for a comment: the issue's update time, so its
+     * repository's list of open issues and the look's newest time of that repository, and the one
+     * item page holding it, if it is on the board.
+     */
+    private void assertNothingToldAfterAComment(
+            final ChangeToken primed, final Issue before, final boolean onBoard) {
+        final Changes changes = poll(primed);
+        final Map<String, Integer> polled = kinds();
+        final Issue now = byName(before.ref());
+        assertThat(now.updated())
+                .as("GitHub's update time, which the comment moved")
+                .isAfter(before.updated());
+        // A comment is no part of the issue's content; the Comments view reads comments.
+        assertThat(now.version())
+                .as("the issue's version after a comment on it")
+                .isEqualTo(before.version());
+        assertThat(refs(changes.changed())).as("issues told changed after a comment").isEmpty();
+        assertThat(changes.gone()).as("issues told gone after a comment").isEmpty();
+        // The costs are upper bounds: the version stands, so a poll that reads nothing anew for
+        // the comment is right; what is guarded is a request too many.
+        assertThat(polled.getOrDefault(LOOK_ALL, 0)).as("looks of the poll").isLessThanOrEqualTo(1);
+        // At most the commented issue's repository moved: its list read anew, the rest 304 or
+        // standing on their marks.
+        assertThat(polled.getOrDefault(REPOSITORY_LIST, 0))
+                .as("repository lists answered anew")
+                .isLessThanOrEqualTo(1);
+        // The issue's item carries its update time: at most the page holding it changes, none for
+        // an issue off the board.
+        assertThat(polled.getOrDefault(REST_ITEMS, 0))
+                .as("item list pages answered anew")
+                .isLessThanOrEqualTo(onBoard ? 1 : 0);
+        // At most the commented issue is read by name, which proves its version stands.
+        assertThat(polled.getOrDefault(BY_NUMBER, 0) + polled.getOrDefault(BY_ID, 0))
+                .as("issues read by name")
+                .isLessThanOrEqualTo(1);
+        // The board's fields are read once by every poll: no change of them moves the board's time.
+        assertThat(polled.getOrDefault(FIELDS_READ, 0))
+                .as("reads of the board's fields")
+                .isLessThanOrEqualTo(1);
+        assertThat(polled.keySet())
+                .as("the kinds of request of the poll")
+                .isSubsetOf(
+                        LOOK_ALL,
+                        FIELDS_READ,
+                        REPOSITORY_LIST,
+                        REPOSITORY_LIST + " 304",
+                        REST_ITEMS,
+                        REST_ITEMS + " 304",
+                        BY_NUMBER,
+                        BY_ID);
+    }
+
+    /** Reads one issue by name, the record emptied after. */
+    private Issue byName(final IssueRef ref) {
+        try {
+            return tracker.read(new View.Issues(List.of(ref), Set.of())).issues().get(ref);
+        } finally {
+            github.clearServed();
+        }
+    }
+
+    @Test
+    void aRestartAfterAWriteTellsExactlyTheWrittenIssuesWithoutAWalk() {
+        // Harm: a restarted adapter walks the whole board, or tells a move it made before the
+        // restart not at all, and the planner's board stays as it was.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 3);
+        settle();
+        final List<BatchResult> written = tracker.execute(move(issue, otherColumn(whole, issue)));
+        assertThat(commands(written))
+                .as("the move written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        tracker = opened();
+        final Changes changes = poll(whole.token());
+        assertThat(changes.whole()).as("answered whole after the restart").isFalse();
+        assertThat(refs(changes.changed()))
+                .as("issues told changed after the restart")
+                .containsExactly(issue.ref());
+        // The settling second after our own write is checked against the board, never trusted.
+        assertThat(walked()).as("item pages walked after the restart").isZero();
+        // Every poll reads the board's fields once, a restarted adapter's first poll too.
+        assertThat(kinds().getOrDefault(FIELDS_READ, 0))
+                .as("reads of the board's fields by the poll after the restart")
+                .isLessThanOrEqualTo(1);
+        assertThat(pagesAnew())
+                .as("REST item pages answered anew: at most the one holding the moved issue")
+                .isLessThanOrEqualTo(1);
+        assertThat(listsRead())
+                .as("repository lists read: only that of the moved issue")
+                .isSubsetOf(repositoryOf(issue.ref()));
+        settle();
+        assertSettledThenQuiet(changes.token(), Set.of(repositoryOf(issue.ref())));
+    }
+
+    @Test
+    void aSecondWriteAfterARateLimitHoldIsToldWithTheFirstExactly() {
+        // Harm: a write cut by the rate limit is told as written or forgotten, and the copy then
+        // holds a board GitHub does not show.
+        final BoardContent whole = whole();
+        final Issue first = onBoard(whole, 1);
+        final Issue second = onBoard(whole, 2);
+        final ScopeRef scope = first.scope();
+        settle();
+        // The create goes by REST before the item changes' mutation, which the limit refuses:
+        // the batch is cut in its middle.
+        github.faults().next(1, "GraphQL mutation", Fault.RATE_LIMIT);
+        final List<BatchResult> cut =
+                measured(
+                        "cut write",
+                        () ->
+                                tracker.execute(
+                                        List.of(
+                                                new Batch(
+                                                        new BatchId("cut"),
+                                                        List.of(
+                                                                new Command.CreateIssue(
+                                                                        new CommandId("create"),
+                                                                        new LocalId("new"),
+                                                                        scope,
+                                                                        "Made before the limit",
+                                                                        "Body",
+                                                                        null),
+                                                                new Command.MoveTo(
+                                                                        new CommandId("move"),
+                                                                        first.ref(),
+                                                                        otherColumn(
+                                                                                whole, first)))))));
+        github.faults().clear();
+        System.out.println("cut write answered: " + cut + " first held " + first.column());
+        final List<CommandResult> told = commands(cut);
+        assertThat(told.get(0))
+                .as("the create, sent by REST before the mutation")
+                .isInstanceOf(CommandResult.Done.class);
+        assertThat(told.get(1))
+                .as("the move, refused by the rate limit")
+                .isInstanceOfAny(CommandResult.Failed.class, CommandResult.NotSent.class);
+        Edits.advance(board, held(told.get(1)).plusSeconds(1));
+        final List<BatchResult> later =
+                measured(
+                        "write after the hold",
+                        () -> tracker.execute(move(second, otherColumn(whole, second))));
+        assertThat(commands(later))
+                .as("the second write after the hold")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        final Changes changes = poll(whole.token());
+        // The refused move left the first as it was; the issue the cut write made is told as new,
+        // since the write's answer never reached the caller.
+        assertThat(changes.changed())
+                .as(
+                        "issues told changed: the one moved after the hold and the one the cut write made")
+                .hasSize(2)
+                .allMatch(
+                        each ->
+                                each.ref().equals(second.ref())
+                                        || "Made before the limit".equals(each.title()))
+                .extracting(Issue::ref)
+                .contains(second.ref());
+        // The settling second after our own write is checked against the board, never trusted.
+        assertThat(walked()).as("item pages walked by the poll after both writes").isZero();
+        assertThat(pagesAnew())
+                .as("REST item pages answered anew: at most the one holding the moved issue")
+                .isLessThanOrEqualTo(1);
+        assertThat(listsRead())
+                .as("repository lists read: only those of the issues the writes touched")
+                .isSubsetOf(
+                        changes.changed().stream()
+                                .map(each -> repositoryOf(each.ref()))
+                                .collect(Collectors.toSet()));
+        settle();
+        assertSettledThenQuiet(
+                changes.token(),
+                changes.changed().stream()
+                        .map(each -> repositoryOf(each.ref()))
+                        .collect(Collectors.toSet()));
+    }
+
+    @Test
+    void anIssueAddedToTheBoardAfterItWasMadeCostsOneItemPage() {
+        // Harm: an existing issue added to the board on GitHub outside Porelo costs the whole item
+        // list, or is not told.
+        final String repository = firstRepository();
+        final String added = Edits.newIssue(board, repository, "Made off the board", false);
+        // Making the issue moves its repository's open issue count on every page; the priming
+        // poll reads those pages anew, so the add below is measured alone.
+        final ChangeToken primed = primed();
+        addToBoard(added);
+        settle();
+        final Changes changes = poll(primed);
+        assertThat(refs(changes.changed()))
+                .as("issues told changed: the one added")
+                .containsExactly(new IssueRef(added));
+        // An add changes only the list's last page: one page answered anew, the rest 304.
+        assertThat(pagesAnew()).as("item list pages answered anew").isEqualTo(1);
+        assertThat(walked()).as("GraphQL item pages read").isZero();
+    }
+
+    @Test
+    void anIssueMadeOnTheBoardCostsThePagesOfItsRepositoryAndOneReadByName() {
+        // Harm: an issue made on the board on GitHub outside Porelo costs the whole item list read
+        // again by name, or is not told.
+        final ChangeToken primed = primed();
+        final String repository = firstRepository();
+        final String added = Edits.newIssue(board, repository, "Made on the board", true);
+        settle();
+        // GitHub moves the repository's open issue count, which every item of that repository
+        // carries, so each page holding one of them changes; the new item lies on the last.
+        final int holding = pagesHolding(repository);
+        final Changes changes = poll(primed);
+        assertThat(refs(changes.changed()))
+                .as("issues told changed: the one made")
+                .containsExactly(new IssueRef(added));
+        assertThat(pagesAnew())
+                .as("item list pages answered anew: those holding the repository's items")
+                .isEqualTo(holding);
+        // No other item changed its content, so only the new issue is read by name.
+        assertThat(kinds().getOrDefault(BY_NUMBER, 0))
+                .as("reads by name: the new issue's")
+                .isEqualTo(1);
+        assertThat(walked()).as("GraphQL item pages read").isZero();
+    }
+
+    @Test
+    void anItemRemovedBySomeoneElseCostsOneItemPage() {
+        // Harm: an item removed on GitHub outside Porelo costs the whole item list, or stays on
+        // the planner's board.
+        final BoardContent whole = whole();
+        final Issue removed = onBoard(whole, 0);
+        final ChangeToken primed = primed();
+        removeItemOf(removed);
+        settle();
+        final Changes changes = poll(primed);
+        assertThat(changes.gone()).as("issues told gone").containsExactly(removed.ref());
+        // A removal changes only its own page: one page answered anew, the rest 304.
+        assertThat(pagesAnew()).as("item list pages answered anew").isEqualTo(1);
+        assertThat(walked()).as("GraphQL item pages read").isZero();
+    }
+
+    /**
+     * Reads the board whole, then lets a first change on GitHub make the copy walk the item list
+     * once and keep its pages' tags.
+     *
+     * @return The token of the poll that kept them.
+     */
+    @Test
+    void aMoveOnABoardTheCopyHoldsCostsItsReadItsLookAndItsMutationAndNoFieldRead() {
+        // Harm: every write reads the board's fields the copy already holds, one request more
+        // than a move needs, and forty moves miss their bound.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        settle();
+        github.clearServed();
+        final List<BatchResult> written = tracker.execute(move(issue, otherColumn(whole, issue)));
+        final Map<String, Integer> asked = kinds();
+        assertThat(commands(written))
+                .as("the move written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        assertThat(asked)
+                .as("requests of a move on a held board: no read of the board's fields")
+                .doesNotContainKey("GraphQL ProjectFields");
+        assertThat(asked.values().stream().mapToInt(Integer::intValue).sum())
+                .as("requests of a move on a held board: the read, the look and the mutation")
+                .isLessThanOrEqualTo(3);
+    }
+
+    @Test
+    void writesAcrossTheBoardsRepositoriesAreEachAnsweredAndNeverLeftUnknown() {
+        // Harm: a move, a create or a blocker of an issue in another repository than the first
+        // comes back Unknown with nothing written, and the planner can neither tell nor retry.
+        final BoardContent whole = whole();
+        final Map<String, Issue> byRepository = new TreeMap<>();
+        for (final Issue each : whole.issues()) {
+            if (each.onBoard() && each.open() && each.parent() == null) {
+                byRepository.putIfAbsent(repositoryOf(each.ref()), each);
+            }
+        }
+        assertThat(byRepository).as("an open item in each of the board's repositories").hasSize(3);
+        final List<Issue> one = List.copyOf(byRepository.values());
+        final Issue own = one.get(0);
+        final Issue lib = one.get(1);
+        final Issue app = one.get(2);
+        // The story in the first repository holds the others as sub-issues; app waits on lib.
+        Edits.link(board, own.ref().value(), lib.ref().value());
+        Edits.link(board, own.ref().value(), app.ref().value());
+        settle();
+        final List<List<Batch>> writes =
+                List.of(
+                        List.of(
+                                new Batch(
+                                        new BatchId("moves"),
+                                        List.of(
+                                                new Command.MoveTo(
+                                                        new CommandId("m1"),
+                                                        lib.ref(),
+                                                        otherColumn(whole, lib)),
+                                                new Command.MoveTo(
+                                                        new CommandId("m2"),
+                                                        app.ref(),
+                                                        otherColumn(whole, app))))),
+                        List.of(
+                                new Batch(
+                                        new BatchId("create"),
+                                        List.of(
+                                                new Command.CreateIssue(
+                                                        new CommandId("c1"),
+                                                        new LocalId("made"),
+                                                        app.scope(),
+                                                        "Made in the third repository",
+                                                        "Body",
+                                                        null),
+                                                new Command.SetParent(
+                                                        new CommandId("c2"),
+                                                        new LocalId("made"),
+                                                        own.ref())))),
+                        List.of(
+                                new Batch(
+                                        new BatchId("blocker"),
+                                        List.of(
+                                                new Command.SetBlockers(
+                                                        new CommandId("b1"),
+                                                        own.ref(),
+                                                        Members.add(lib.ref()))))));
+        for (final List<Batch> write : writes) {
+            final List<BatchResult> results = tracker.execute(write);
+            System.out.println("cross-repository write: " + results);
+            assertThat(commands(results))
+                    .as("each command of " + write.getFirst().id() + " answered as written")
+                    .allMatch(each -> each instanceof CommandResult.Done);
+            settle();
+        }
+    }
+
+    @Test
+    void writesOfIssuesOffTheBoardAreEachAnsweredAndNeverLeftUnknown() {
+        // Harm: a move of an open issue off the board, a create, a blocker off the board or a
+        // parent of a new issue comes back Unknown with nothing written.
+        final List<String> repositories =
+                whole().issues().stream()
+                        .map(
+                                each ->
+                                        each.ref()
+                                                .value()
+                                                .substring(0, each.ref().value().indexOf('#')))
+                        .distinct()
+                        .sorted()
+                        .toList();
+        assertThat(repositories).as("the board's repositories").hasSize(3);
+        final IssueRef lib =
+                new IssueRef(Edits.newIssue(board, repositories.get(1), "Off lib", false));
+        final IssueRef app =
+                new IssueRef(Edits.newIssue(board, repositories.get(2), "Off app", false));
+        settle();
+        final BoardContent whole = whole();
+        final Issue own =
+                whole.issues().stream()
+                        .filter(each -> each.onBoard() && each.open() && each.parent() == null)
+                        .filter(each -> each.ref().value().startsWith(repositories.get(0) + "#"))
+                        .findFirst()
+                        .orElseThrow();
+        final Issue appIssue =
+                whole.issues().stream()
+                        .filter(each -> each.ref().equals(app))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(appIssue.onBoard()).as("the app issue is off the board").isFalse();
+        final List<List<Batch>> writes =
+                List.of(
+                        List.of(
+                                new Batch(
+                                        new BatchId("moves"),
+                                        List.of(
+                                                new Command.MoveTo(
+                                                        new CommandId("m1"),
+                                                        lib,
+                                                        otherColumn(whole, own)),
+                                                new Command.MoveTo(
+                                                        new CommandId("m2"),
+                                                        app,
+                                                        otherColumn(whole, own))))),
+                        List.of(
+                                new Batch(
+                                        new BatchId("create"),
+                                        List.of(
+                                                new Command.CreateIssue(
+                                                        new CommandId("c1"),
+                                                        new LocalId("made"),
+                                                        appIssue.scope(),
+                                                        "Made off the board",
+                                                        "Body",
+                                                        null),
+                                                new Command.MoveTo(
+                                                        new CommandId("c2"),
+                                                        new LocalId("made"),
+                                                        otherColumn(whole, own)),
+                                                new Command.SetParent(
+                                                        new CommandId("c3"),
+                                                        new LocalId("made"),
+                                                        own.ref())))),
+                        List.of(
+                                new Batch(
+                                        new BatchId("blocker"),
+                                        List.of(
+                                                new Command.SetBlockers(
+                                                        new CommandId("b1"),
+                                                        own.ref(),
+                                                        Members.add(lib))))));
+        for (final List<Batch> write : writes) {
+            final List<BatchResult> results = tracker.execute(write);
+            System.out.println("off-board write: " + results);
+            assertThat(commands(results))
+                    .as("each command of " + write.getFirst().id() + " answered as written")
+                    .allMatch(each -> each instanceof CommandResult.Done);
+            settle();
+        }
+    }
+
+    @Test
+    void aChildTakenOutOfAListAndAParentMovedAreInTheAnswerAsTheyStandAfterTheWrite() {
+        // Harm: the answer holds only the issue the command named, so the planner keeps a child
+        // whose parent the write cleared, or an old parent with a child it lost, at their old
+        // versions until it reads them again.
+        final BoardContent whole = whole();
+        final List<Issue> top =
+                whole.issues().stream()
+                        .filter(each -> each.onBoard() && each.open() && each.parent() == null)
+                        .filter(each -> each.children().isEmpty())
+                        .limit(3)
+                        .toList();
+        assertThat(top).as("three open items without parent or children").hasSize(3);
+        final Issue story = top.get(0);
+        final Issue child = top.get(1);
+        final Issue other = top.get(2);
+        Edits.link(board, story.ref().value(), child.ref().value());
+        Edits.link(board, story.ref().value(), other.ref().value());
+        settle();
+
+        final List<BatchResult> taken =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("out"),
+                                        List.of(
+                                                new Command.SetChildren(
+                                                        new CommandId("s1"),
+                                                        story.ref(),
+                                                        new Members.Exactly<IssueId>(
+                                                                List.of(other.ref())))))));
+        assertThat(commands(taken))
+                .as("the list set")
+                .allMatch(CommandResult.Done.class::isInstance);
+        final Map<IssueRef, Issue> answered = answered(taken);
+        assertThat(answered)
+                .as("the answer holds the story and the child that left its list")
+                .containsKeys(story.ref(), child.ref());
+        assertThat(answered.get(child.ref()).parent())
+                .as("the child taken out has no parent")
+                .isNull();
+        settle();
+
+        final List<BatchResult> moved =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("moved"),
+                                        List.of(
+                                                new Command.SetParent(
+                                                        new CommandId("p1"),
+                                                        other.ref(),
+                                                        child.ref())))));
+        assertThat(commands(moved))
+                .as("the parent set")
+                .allMatch(CommandResult.Done.class::isInstance);
+        final Map<IssueRef, Issue> after = answered(moved);
+        assertThat(after)
+                .as("the answer holds the issue, its old parent and its new parent")
+                .containsKeys(other.ref(), story.ref(), child.ref());
+        assertThat(after.get(story.ref()).children())
+                .as("the old parent no longer lists the issue")
+                .doesNotContain(other.ref());
+    }
+
+    private static Map<IssueRef, Issue> answered(final List<BatchResult> results) {
+        final Map<IssueRef, Issue> answered = new java.util.HashMap<>();
+        for (final BatchResult each : results) {
+            if (each instanceof BatchResult.Written written) {
+                for (final Issue issue : written.issues()) {
+                    answered.put(issue.ref(), issue);
+                }
+            }
+        }
+        return answered;
+    }
+
+    private ChangeToken primed() {
+        final BoardContent whole = whole();
+        Edits.move(board, 5, "Done");
+        settle();
+        final ChangeToken primed = poll(whole.token()).token();
+        settle();
+        return primed;
+    }
+
+    /** The pages of the board's REST item list answered anew, not 304. */
+    private int pagesAnew() {
+        return kinds().getOrDefault(REST_ITEMS, 0);
+    }
+
+    // ---------------------------------------------------------------- the rig
+
+    /** Opens the tracker anew on the same files, as a restarted adapter does. */
+    private GitHubIssueTracker opened() {
+        // The pace waits by moving the board's clock, never on real time.
+        final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
+        // GitHub's answers carry GitHub's clock, here the board's.
+        final HttpClient http =
+                new BoardDateHttpClient(
+                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                        board::now);
+        final GitHubClient rest =
+                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
+        final GitHubGraphQl projects = new GitHubGraphQl(github.base(), http, Strictness.LENIENT);
+        final IssueCall.Maker calls =
+                new IssueCall.Maker(
+                        web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
+        final GitHubIssues issues = GitHubIssues.inFolder(calls, pace, files, line -> {});
+        return new GitHubIssueTracker(
+                issues, calls, pace, new Access(URI.create(WEB), TOKEN), BOARD);
+    }
+
+    /** Reads the board whole, which makes the copy, and empties the record after. */
+    private BoardContent whole() {
+        try {
+            return tracker.read(new View.WholeBoard());
+        } finally {
+            github.clearServed();
+        }
+    }
+
+    /** Polls with a token, the record emptied before so it holds the poll alone. */
+    private Changes poll(final ChangeToken token) {
+        github.clearServed();
+        final Changes changes = tracker.read(new View.ChangedSince(token));
+        System.out.println(
+                "poll: "
+                        + kinds()
+                        + " "
+                        + changes.changed().stream()
+                                .map(each -> each.ref().value() + " " + each.column())
+                                .toList()
+                        + " gone "
+                        + changes.gone());
+        return changes;
+    }
+
+    private <T> T measured(final String step, final Supplier<T> work) {
+        github.clearServed();
+        try {
+            return work.get();
+        } finally {
+            System.out.println(step + ": " + kinds());
+            github.clearServed();
+        }
+    }
+
+    /** Moves the board's clock past a settling, so its last change marks it. */
+    private void settle() {
+        Edits.advance(board, SETTLED);
+    }
+
+    private Map<String, Integer> kinds() {
+        final Map<String, Integer> kinds = new TreeMap<>();
+        for (final Served one : github.served()) {
+            kinds.merge(
+                    one.kind()
+                            + (one.notModified() ? " 304" : "")
+                            + ("none".equals(one.fault()) ? "" : " fault " + one.fault()),
+                    1,
+                    Integer::sum);
+        }
+        return kinds;
+    }
+
+    /**
+     * The requests of a poll that finds nothing, the first after a whole read too: the look at the
+     * board and its repositories in one request. A whole read's token holds each repository's count
+     * and newest time as a look saw them right after its lists, so no list is asked. The board's
+     * fields are read once besides: no change of a field or its options moves the board's time, as
+     * measured on GitHub, so only their read tells such a change.
+     */
+    private Map<String, Integer> quiet() {
+        return Map.of(LOOK_ALL, 1, FIELDS_READ, 1);
+    }
+
+    /**
+     * Polls once the board settled, on the token the poll after our writes gave, and once more on
+     * the token that poll gave.
+     */
+    private void assertSettledThenQuiet(final ChangeToken token, final Set<String> written) {
+        // The first poll whose token holds the unsettled time of our own write confirms the copy
+        // once: the look, the fields check, at most the written repositories' lists.
+        final Changes settled = poll(token);
+        assertThat(settled.changed()).as("issues told once the board settled").isEmpty();
+        assertThat(kinds().keySet())
+                .as("kinds of request of the poll once the board settled")
+                .isSubsetOf(LOOK_ALL, FIELDS_READ, REPOSITORY_LIST, REPOSITORY_LIST + " 304");
+        assertThat(kinds().getOrDefault(FIELDS_READ, 0))
+                .as("reads of the board's fields once the board settled")
+                .isLessThanOrEqualTo(1);
+        assertThat(listsRead())
+                .as("repository lists read once the board settled: only those written")
+                .isSubsetOf(written);
+        assertThat(walked() + pagesAnew()).as("item pages read once the board settled").isZero();
+        assertThat(total())
+                .as("requests of the poll once the board settled")
+                .isLessThanOrEqualTo(3);
+        final Changes quiet = poll(settled.token());
+        assertThat(quiet.changed()).as("issues told by the next poll").isEmpty();
+        // No change of the board's fields moves its time, as measured: the quiet poll reads them.
+        assertThat(kinds()).as("requests of the next poll: a quiet board's").isEqualTo(quiet());
+    }
+
+    /** The repositories whose list of open issues was asked, answered anew or 304. */
+    private Set<String> listsRead() {
+        final Set<String> read = new TreeSet<>();
+        for (final Served one : github.served()) {
+            if (REPOSITORY_LIST.equals(one.kind())) {
+                final String path = one.path();
+                final int from = path.indexOf("/repos/") + "/repos/".length();
+                read.add(path.substring(from, path.indexOf("/issues", from)));
+            }
+        }
+        return read;
+    }
+
+    /** An issue's repository as a list's path names it: its owner and name. */
+    private static String repositoryOf(final IssueRef ref) {
+        final String value = ref.value();
+        final String repository = value.substring(0, value.indexOf('#'));
+        return repository.startsWith(WEB) ? repository.substring(WEB.length()) : repository;
+    }
+
+    private int total() {
+        return github.served().size();
+    }
+
+    /** The item pages read: GraphQL walks and REST pages answered anew. */
+    private int walked() {
+        int pages = 0;
+        for (final Served one : github.served()) {
+            if (WALKS.contains(one.kind())) {
+                pages++;
+            }
+        }
+        return pages;
+    }
+
+    private List<Path> copyFiles() throws IOException {
+        try (Stream<Path> listed = Files.list(files.resolve("boards"))) {
+            return listed.sorted().toList();
+        }
+    }
+
+    private String firstRepository() {
+        return whole().issues().stream()
+                .map(each -> each.ref().value().substring(0, each.ref().value().indexOf('#')))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static Issue onBoard(final BoardContent whole, final int index) {
+        return whole.issues().stream().filter(Issue::onBoard).skip(index).findFirst().orElseThrow();
+    }
+
+    private static String otherColumn(final BoardContent whole, final Issue issue) {
+        return whole.issues().stream()
+                .map(Issue::column)
+                .filter(each -> each != null && !each.equals(issue.column()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static List<Batch> move(final Issue issue, final String column) {
+        return List.of(
+                new Batch(
+                        new BatchId("move"),
+                        List.of(new Command.MoveTo(new CommandId("m1"), issue.ref(), column))));
+    }
+
+    private static List<CommandResult> commands(final List<BatchResult> results) {
+        final List<CommandResult> commands = new ArrayList<>();
+        for (final BatchResult each : results) {
+            if (each instanceof BatchResult.Written written) {
+                commands.addAll(written.commands());
+            } else {
+                throw new AssertionError("A batch not written: " + each);
+            }
+        }
+        return commands;
+    }
+
+    private static List<IssueRef> refs(final List<Issue> issues) {
+        return issues.stream().map(Issue::ref).collect(Collectors.toList());
+    }
+
+    /** How long GitHub's rate limit holds, as the refused command says. */
+    private static Duration held(final CommandResult refused) {
+        if (refused instanceof CommandResult.Failed failed
+                && failed.why() instanceof Failure.RateLimited limited) {
+            return limited.retryAfter();
+        }
+        return Duration.ofMinutes(1);
+    }
+
+    /** Adds an issue made off the board to it, as someone else on GitHub does. */
+    private void addToBoard(final String reference) {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final int hash = reference.indexOf('#');
+        final String[] repository = reference.substring(0, hash).split("/");
+        final String node =
+                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                        .issue(
+                                "someone-elses-token",
+                                repository[0],
+                                repository[1],
+                                Long.parseLong(reference.substring(hash + 1)))
+                        .nodeId();
+        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                .addProjectItems("someone-elses-token", board.projectId(), List.of(node));
+        github.clearServed();
+    }
+
+    /**
+     * Counts the pages of the board's REST item list, as the adapter pages it, that hold an item of
+     * a repository; read by a client of its own, the record emptied after.
+     */
+    private int pagesHolding(final String repository) {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final GitHubClient other =
+                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
+        int holding = 0;
+        @Nullable String after = null;
+        do {
+            final CursorPage<ProjectItemSummary> page =
+                    other.projectItemsIfChanged("someone-elses-token", ORG, 1, after, PAGE, null)
+                            .value();
+            if (page.items().stream()
+                    .anyMatch(
+                            item ->
+                                    item.issue() != null
+                                            && item.issue().repository().endsWith(repository))) {
+                holding++;
+            }
+            after = page.after();
+        } while (after != null);
+        github.clearServed();
+        return holding;
+    }
+
+    /** Takes an issue's item off the board as someone else on GitHub does, by its own client. */
+    private void removeItemOf(final Issue issue) {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final GitHubGraphQl other = new GitHubGraphQl(github.base(), http, Strictness.LENIENT);
+        final String number = issue.ref().value().substring(issue.ref().value().indexOf('#') + 1);
+        @Nullable String after = null;
+        while (true) {
+            final GitHubGraphQl.ProjectItems page =
+                    other.projectItems("someone-elses-token", ORG, 1, after);
+            for (final GitHubGraphQl.ProjectItem item : page.items()) {
+                if (item.issue() != null
+                        && String.valueOf(item.issue().number()).equals(number)
+                        && issue.ref().value().startsWith(item.issue().repository())) {
+                    other.deleteProjectItems(
+                            "someone-elses-token", board.projectId(), List.of(item.id()));
+                    github.clearServed();
+                    return;
+                }
+            }
+            if (!page.pageInfo().hasNextPage()) {
+                throw new IllegalStateException("No item of " + issue.ref());
+            }
+            after = page.pageInfo().endCursor();
+        }
+    }
+
+    /** The board's clock, so the adapter's time is the time the fake's board shows. */
+    private static final class BoardClock extends Clock {
+
+        private final Board board;
+
+        BoardClock(final Board board) {
+            this.board = board;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(final ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return board.now();
+        }
+    }
+}

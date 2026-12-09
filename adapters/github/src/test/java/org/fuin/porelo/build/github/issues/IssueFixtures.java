@@ -49,6 +49,10 @@ final class IssueFixtures {
 
         final FakeGitHubProjects projects = new FakeGitHubProjects(rest.guard);
 
+        {
+            rest.itemList = projects::summaries;
+        }
+
         final IssueCall call =
                 new IssueCall(WEB, TOKEN, rest, projects, Instant.parse("2026-12-01T00:00:00Z"));
 

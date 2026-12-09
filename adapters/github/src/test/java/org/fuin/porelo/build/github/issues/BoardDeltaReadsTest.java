@@ -103,6 +103,7 @@ class BoardDeltaReadsTest {
         final String token = firstToken();
         final int fieldReads = scene.projects.reads("projectFields").size();
         final int itemReads = scene.projects.reads("projectItems").size();
+        final int listReads = scene.rest.calls("projectItemsIfChanged").size();
         boardChanged(statusOfTwoDone());
 
         final List<IssuePage> pages = read(board, scene.call, token);
@@ -122,18 +123,12 @@ class BoardDeltaReadsTest {
         assertThat(scene.projects.reads("projectFields"))
                 .as("the look alone")
                 .hasSize(fieldReads + 1);
-        final List<FakeGitHubProjects.Read> asked =
-                scene.projects
-                        .reads("projectItems")
-                        .subList(itemReads, scene.projects.reads("projectItems").size());
-        assertThat(asked)
-                .as("a filtered page and a count of one item, no walk of the board")
-                .hasSize(2)
-                .anySatisfy(read -> assertThat(read.arguments().get(3)).isEqualTo(1))
-                .anySatisfy(
-                        read ->
-                                assertThat(String.valueOf(read.arguments().get(4)))
-                                        .startsWith("updated:>="));
+        assertThat(scene.projects.reads("projectItems"))
+                .as("no item page of GitHub's GraphQL, no walk of the board")
+                .hasSize(itemReads);
+        assertThat(scene.rest.calls("projectItemsIfChanged"))
+                .as("the board's REST item list, its one page, asked")
+                .hasSizeGreaterThan(listReads);
     }
 
     /**
@@ -384,8 +379,8 @@ class BoardDeltaReadsTest {
 
         assertThat(pages.get(0).delta()).as("answered as a delta").isTrue();
         assertThat(scene.projects.reads("projectItems"))
-                .as("a filtered page and a count, no walk of the items")
-                .hasSize(itemReads + 2);
+                .as("no item page of GitHub's GraphQL, no walk of the items")
+                .hasSize(itemReads);
     }
 
     @Test
@@ -603,8 +598,10 @@ class BoardDeltaReadsTest {
 
         final List<IssuePage> pages = read(board, scene.call, token);
 
-        assertThat(pages.get(0).delta()).as("answered whole").isFalse();
-        assertThat(references(pages)).as("the board whole").hasSize(40);
+        // The item list shows the item's own time as GitHub does, so its page tells the change.
+        assertThat(references(pages))
+                .as("the item whose time moved is in the answer")
+                .contains(REPOSITORY + "#5");
     }
 
     @Test
@@ -815,6 +812,7 @@ class BoardDeltaReadsTest {
         final String token = firstToken();
         final FakeGitHub otherRest = new FakeGitHub(WEB);
         final FakeGitHubProjects otherProjects = new FakeGitHubProjects(otherRest.guard);
+        otherRest.itemList = otherProjects::summaries;
         otherProjects.projects.putAll(scene.projects.projects);
         otherProjects.items.putAll(scene.projects.items);
         final IssueCall other =

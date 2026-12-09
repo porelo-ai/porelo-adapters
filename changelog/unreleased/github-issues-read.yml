@@ -1,2 +1,2 @@
-title: "The GitHub adapter serves the issues service's reads: an issue with its project's fields, and a project's board in pages, answered unchanged from GitHub's conditional reads at no rate cost."
+title: "The GitHub adapter answers the issues service's views: the whole board, what changed since a token, named issues, the open issues of its repositories not on it, an issue's comments, a repository's labels and the board's schema."
 type: added

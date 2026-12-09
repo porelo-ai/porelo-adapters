@@ -63,26 +63,19 @@ record ServiceCase(
                     Map.entry("CreateRepository", "repository-create"));
 
     /**
-     * The function each issues method needs; kept apart, since Account, SignIn and Comments are
-     * also review methods.
+     * The function each issues method needs; kept apart, since Comments and Labels are also method
+     * names of other services.
      */
     private static final Map<String, String> ISSUE_FUNCTIONS =
             Map.ofEntries(
-                    Map.entry("Issue", "read"),
-                    Map.entry("Create", "create"),
-                    Map.entry("Edit", "edit"),
-                    Map.entry("Comment", "comment"),
-                    Map.entry("Comments", "comment"),
-                    Map.entry("Board", "board"),
-                    Map.entry("Unlisted", "board"),
-                    Map.entry("BoardIssues", "board"),
-                    Map.entry("BoardWrite", "board"),
+                    Map.entry("Schema", "read"),
+                    Map.entry("WholeBoard", "read"),
+                    Map.entry("Issues", "read"),
+                    Map.entry("ChangedSince", "read"),
+                    Map.entry("Unlisted", "unlisted"),
+                    Map.entry("Comments", "comments"),
                     Map.entry("Labels", "labels"),
-                    Map.entry("AddLabel", "labels"),
-                    Map.entry("DeleteLabel", "label-edit"),
-                    Map.entry("UpdateLabel", "label-edit"),
-                    Map.entry("Account", "account"),
-                    Map.entry("SignIn", "sign-in"));
+                    Map.entry("Execute", "execute"));
 
     /** The services a case may name. */
     private static final List<String> SERVICES = List.of("review", "directory", "admin", "issues");

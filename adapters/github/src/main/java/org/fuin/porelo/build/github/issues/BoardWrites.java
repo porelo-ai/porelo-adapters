@@ -2,7 +2,9 @@ package org.fuin.porelo.build.github.issues;
 
 import java.io.Serial;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -38,7 +40,7 @@ import org.jspecify.annotations.Nullable;
  * before it writes any, so a member GitHub cannot hold is refused with nothing written; every write
  * is sent once, and one sent without an answer is never sent again.
  */
-final class BoardWrites {
+public final class BoardWrites {
 
     /** The most changes one board write takes, as the issues contract bounds it. */
     static final int MOST_CHANGES = 100;
@@ -370,7 +372,7 @@ final class BoardWrites {
      * @throws ForgeIssuesRefused Refused naming a field the owner lacks or whose value it cannot
      *     hold, or naming the first field given when a value held cannot be sent back.
      */
-    private static List<IssuesUpdateRequestIssueFieldValuesInner> fieldValues(
+    public static List<IssuesUpdateRequestIssueFieldValuesInner> fieldValues(
             final List<IssueField> org, final Issue held, final Map<String, String> fields) {
         final Map<String, IssueField> named = new HashMap<>();
         for (final IssueField field : org) {
@@ -758,6 +760,456 @@ final class BoardWrites {
     }
 
     /**
+     * What a board write left: each change's outcome, the issues known as the write left them, from
+     * the read before it and the values GitHub saved, and those to read by name.
+     *
+     * @param outcomes One per change, in order.
+     * @param laid The issues known as the write left them.
+     * @param placed Each of them as the write left it, in the order of {@code laid}.
+     * @param unsure The issues whose outcome is not known, or that a change wrote some other way.
+     * @param look The board's fields as read after the mutations, whose time holds the write; null
+     *     when none was read.
+     * @param before The board as a look found it right before the mutations; null when none was
+     *     sent or it failed.
+     */
+    record Written(
+            List<BoardOutcome> outcomes,
+            List<String> laid,
+            List<BoardIssueReads.@Nullable Placed> placed,
+            List<String> unsure,
+            @Nullable ProjectFieldsRead look,
+            @Nullable BoardBefore before) {}
+
+    /** One change kept where it is that only sets values of the board's own fields. */
+    private static final class Move {
+
+        final int at;
+
+        final List<Value> values;
+
+        BoardIssueReads.@Nullable Placed before;
+
+        final List<Value> sent = new ArrayList<>();
+
+        final List<SideBySideChanges.Sent> outcomes = new ArrayList<>();
+
+        Move(final int at, final List<Value> values) {
+            this.at = at;
+            this.values = values;
+        }
+    }
+
+    /**
+     * Writes a board's changes in few requests: the issues of those kept where they are and only
+     * setting the board's own fields are read by name at once, compared, and their values sent as
+     * mutations side by side; every other change goes as {@link #write} sends it.
+     *
+     * @param call The call.
+     * @param project The board's project.
+     * @param changes The changes, at most {@link #MOST_CHANGES}.
+     * @param kept The board's fields as a copy kept them, or null to read them.
+     * @return What the write left.
+     * @throws ForgeIssuesRefused A failure of the whole call, nothing written: a board GitHub does
+     *     not show, a rate limit, a refused token or GitHub's silence before the first write.
+     */
+    Written written(
+            final IssueCall call,
+            final References.Project project,
+            final List<BoardChange> changes,
+            final @Nullable ProjectFieldsRead kept) {
+        final Written first = writtenOn(call, project, changes, kept);
+        if (kept == null) {
+            return first;
+        }
+        // A field or option the kept fields name may have changed on GitHub since: a refused
+        // change is sent once more when a fresh read gives its fields other ids, never otherwise.
+        final List<Integer> refused = new ArrayList<>();
+        for (int at = 0; at < changes.size(); at++) {
+            if (first.outcomes().get(at).outcome() == BoardOutcome.Outcome.REFUSED) {
+                refused.add(at);
+            }
+        }
+        if (refused.isEmpty()) {
+            return first;
+        }
+        final ProjectFieldsRead fresh = ProjectFieldsRead.read(call, project, pace);
+        final List<Integer> again = new ArrayList<>();
+        for (final int at : refused) {
+            for (final String name : changes.get(at).fields().keySet()) {
+                if (!Objects.equals(kept.field(name), fresh.field(name))) {
+                    again.add(at);
+                    break;
+                }
+            }
+        }
+        if (again.isEmpty()) {
+            return first;
+        }
+        final Written second =
+                writtenOn(call, project, again.stream().map(changes::get).toList(), fresh);
+        final List<BoardOutcome> outcomes = new ArrayList<>(first.outcomes());
+        for (int index = 0; index < again.size(); index++) {
+            outcomes.set(again.get(index), second.outcomes().get(index));
+        }
+        final List<String> laid = new ArrayList<>(first.laid());
+        laid.addAll(second.laid());
+        final List<BoardIssueReads.@Nullable Placed> placed = new ArrayList<>(first.placed());
+        placed.addAll(second.placed());
+        final List<String> unsure = new ArrayList<>(first.unsure());
+        unsure.addAll(second.unsure());
+        final @Nullable ProjectFieldsRead look =
+                second.look() != null ? second.look() : first.look();
+        // Two looks vouch for no single moment: the copy is laid unsure.
+        return new Written(
+                List.copyOf(outcomes),
+                List.copyOf(laid),
+                placed,
+                unsure.stream().distinct().toList(),
+                look == null
+                        ? null
+                        : new ProjectFieldsRead(look.projectId(), look.updatedAt(), fresh.fields()),
+                null);
+    }
+
+    private Written writtenOn(
+            final IssueCall call,
+            final References.Project project,
+            final List<BoardChange> changes,
+            final @Nullable ProjectFieldsRead kept) {
+        if (changes.size() > MOST_CHANGES) {
+            throw new IllegalArgumentException("at most " + MOST_CHANGES + " board changes");
+        }
+        if (changes.isEmpty()) {
+            return new Written(List.of(), List.of(), List.of(), List.of(), null, null);
+        }
+        final ProjectFieldsRead board =
+                kept != null ? kept : ProjectFieldsRead.read(call, project, pace);
+        final @Nullable BoardOutcome[] outcomes = new BoardOutcome[changes.size()];
+        final List<Move> moves = new ArrayList<>();
+        final List<Integer> others = new ArrayList<>();
+        // An issue named more than once is written wholly one change after the other, in order.
+        final Set<String> seen = new HashSet<>();
+        final Set<String> twice = new HashSet<>();
+        for (final BoardChange change : changes) {
+            final String key = change.reference().toLowerCase(Locale.ROOT);
+            if (!seen.add(key)) {
+                twice.add(key);
+            }
+        }
+        for (int at = 0; at < changes.size(); at++) {
+            final BoardChange change = changes.get(at);
+            try {
+                References.issue(change.reference());
+            } catch (final ForgeIssuesRefused e) {
+                outcomes[at] =
+                        new BoardOutcome(
+                                change.reference(), BoardOutcome.Outcome.NO_SUCH_ISSUE, null);
+                continue;
+            }
+            final boolean own =
+                    change.place() == BoardChange.Place.KEEP
+                            && change.fields().keySet().stream()
+                                    .allMatch(name -> board.field(name) != null);
+            if (!own || twice.contains(change.reference().toLowerCase(Locale.ROOT))) {
+                others.add(at);
+                continue;
+            }
+            try {
+                moves.add(new Move(at, values(board, change.fields())));
+            } catch (final Outcome outcome) {
+                outcomes[at] = new BoardOutcome(change.reference(), outcome.outcome, outcome.field);
+            }
+        }
+        final List<String> laid = new ArrayList<>();
+        final List<BoardIssueReads.@Nullable Placed> placed = new ArrayList<>();
+        final List<String> unsure = new ArrayList<>();
+        // Only a kept copy is laid on, and only it needs the board as it stood before the write.
+        final @Nullable BoardBefore[] before = new @Nullable BoardBefore[1];
+        final @Nullable Instant writtenAt =
+                moves.isEmpty()
+                        ? null
+                        : move(
+                                call,
+                                board,
+                                changes,
+                                moves,
+                                outcomes,
+                                laid,
+                                placed,
+                                unsure,
+                                kept == null ? null : before);
+        // The board's time as the write's own answer gave it, so the copy laid and its file hold
+        // the write without a read after it.
+        final @Nullable ProjectFieldsRead look =
+                writtenAt == null
+                        ? null
+                        : new ProjectFieldsRead(board.projectId(), writtenAt, board.fields());
+        final Map<String, List<IssueField>> orgs = new HashMap<>();
+        for (int index = 0; index < others.size(); index++) {
+            final int at = others.get(index);
+            final BoardChange change = changes.get(at);
+            try {
+                outcomes[at] = change(call, board, orgs, change);
+            } catch (final RuntimeException e) {
+                if (Arrays.stream(outcomes)
+                        .noneMatch(
+                                one -> one != null && one.outcome() == BoardOutcome.Outcome.DONE)) {
+                    // Nothing stands yet: the whole call failed, as GitHub's failure says.
+                    throw e;
+                }
+                // What stands is answered as it stands; this change and those after it may or
+                // may not have been sent, and are read by name before the copy answers them.
+                for (final int rest : others.subList(index, others.size())) {
+                    outcomes[rest] =
+                            new BoardOutcome(
+                                    changes.get(rest).reference(),
+                                    BoardOutcome.Outcome.UNKNOWN,
+                                    null);
+                    unsure.add(changes.get(rest).reference());
+                }
+                break;
+            }
+            unsure.add(change.reference());
+        }
+        final List<BoardOutcome> answer = new ArrayList<>();
+        for (final @Nullable BoardOutcome outcome : outcomes) {
+            answer.add(Objects.requireNonNull(outcome));
+        }
+        return new Written(
+                List.copyOf(answer),
+                List.copyOf(laid),
+                new ArrayList<>(placed),
+                unsure.stream().distinct().toList(),
+                look,
+                before[0]);
+    }
+
+    /**
+     * Reads the moves' issues at once, then sends what differs side by side.
+     *
+     * @param lookBefore Where the board's look before the write is kept, sent beside the read by
+     *     name; null to send none.
+     * @return The board's time after the write as its answer gave it; null when nothing was saved
+     *     or GitHub named no time.
+     */
+    private @Nullable Instant move(
+            final IssueCall call,
+            final ProjectFieldsRead board,
+            final List<BoardChange> changes,
+            final List<Move> moves,
+            final @Nullable BoardOutcome[] outcomes,
+            final List<String> laid,
+            final List<BoardIssueReads.@Nullable Placed> placed,
+            final List<String> unsure,
+            final @Nullable BoardBefore @Nullable [] lookBefore) {
+        final List<String> references =
+                moves.stream().map(move -> changes.get(move.at).reference()).toList();
+        final List<BoardIssueReads.@Nullable Placed> read;
+        if (lookBefore == null) {
+            read = new BoardIssueReads(pace).readBack(call, board, references);
+        } else {
+            // The board's look goes side by side with the read by name, so it costs no wait.
+            final BoardBefore.Beside<List<BoardIssueReads.@Nullable Placed>> both =
+                    BoardBefore.beside(
+                            call,
+                            pace,
+                            board.projectId(),
+                            () -> new BoardIssueReads(pace).readBack(call, board, references));
+            read = both.read();
+            lookBefore[0] = both.before();
+        }
+        final List<String> issues = new ArrayList<>();
+        final List<GitHubGraphQl.ItemChange> sent = new ArrayList<>();
+        final List<Move> sending = new ArrayList<>();
+        for (int index = 0; index < moves.size(); index++) {
+            final Move move = moves.get(index);
+            final String reference = changes.get(move.at).reference();
+            final BoardIssueReads.@Nullable Placed before = read.get(index);
+            move.before = before;
+            if (before == null) {
+                outcomes[move.at] =
+                        new BoardOutcome(reference, BoardOutcome.Outcome.NO_SUCH_ISSUE, null);
+                continue;
+            }
+            final @Nullable String itemId = before.itemId();
+            if (itemId == null) {
+                // Kept where it is names an issue on the board.
+                outcomes[move.at] =
+                        new BoardOutcome(reference, BoardOutcome.Outcome.REFUSED, "place");
+                continue;
+            }
+            for (final Value value : move.values) {
+                if (!holds(before.issue(), value)) {
+                    move.sent.add(value);
+                    issues.add(before.issueId());
+                    sent.add(new GitHubGraphQl.ItemChange.Value(value.on(itemId)));
+                }
+            }
+            if (move.sent.isEmpty()) {
+                outcomes[move.at] = new BoardOutcome(reference, BoardOutcome.Outcome.DONE, null);
+                laid.add(reference);
+                placed.add(before);
+            } else {
+                sending.add(move);
+            }
+        }
+        if (sent.isEmpty()) {
+            return null;
+        }
+        // The one place the mutations are sent; each answers its items and the board's time.
+        final SideBySideChanges.ReadBack written =
+                SideBySideChanges.sendReadBack(call, pace, board.projectId(), issues, sent);
+        final List<SideBySideChanges.Sent> answers = written.sent();
+        int next = 0;
+        boolean stands = false;
+        @Nullable RuntimeException ended = null;
+        for (final Move move : sending) {
+            for (int one = 0; one < move.sent.size(); one++) {
+                final SideBySideChanges.Sent answer = answers.get(next++);
+                move.outcomes.add(answer);
+                final Batch.@Nullable Outcome<String> outcome = answer.outcome();
+                final @Nullable RuntimeException thrown = answer.thrown();
+                if (outcome != null && (outcome.saved() || outcome.isUnknown())
+                        || thrown != null && !ends(thrown)) {
+                    stands = true;
+                }
+                if (ended == null && thrown != null && ends(thrown)) {
+                    ended = thrown;
+                }
+                if (ended == null && outcome != null && outcome.rateLimited()) {
+                    ended = rateLimited(call, Objects.requireNonNull(answer.batch()), outcome);
+                }
+            }
+        }
+        if (!stands && ended != null) {
+            // Nothing of the write stands: the call fails as a whole and may be sent again.
+            throw ended instanceof GitHubException github
+                    ? IssueFailures.of(github, ForgeIssuesRefused.Reason.NO_SUCH_ISSUE, true)
+                    : ended;
+        }
+        for (final Move move : sending) {
+            final String reference = changes.get(move.at).reference();
+            final BoardIssueReads.Placed before = Objects.requireNonNull(move.before);
+            final BoardOutcome outcome = outcome(reference, move);
+            outcomes[move.at] = outcome;
+            if (outcome.outcome() == BoardOutcome.Outcome.DONE) {
+                laid.add(reference);
+                placed.add(
+                        new BoardIssueReads.Placed(
+                                before.issueId(),
+                                before.itemId(),
+                                withValues(before.issue(), move.sent),
+                                newest(before.newest(), written.projectUpdatedAt()),
+                                before.links()));
+            } else if (move.outcomes.stream()
+                    .anyMatch(
+                            answer -> {
+                                final Batch.@Nullable Outcome<String> one = answer.outcome();
+                                return one == null || one.saved() || one.isUnknown();
+                            })) {
+                // Some of it may stand: the issue is read by name before the copy answers it.
+                unsure.add(reference);
+            }
+        }
+        return stands ? written.projectUpdatedAt() : null;
+    }
+
+    private static Instant newest(final Instant before, final @Nullable Instant written) {
+        return written != null && written.isAfter(before) ? written : before;
+    }
+
+    /**
+     * Whether a part's failure ends the call when nothing of the write stands: a rate limit, a
+     * refused token or the pace refusing before sending; never an answer that may stand.
+     */
+    private static boolean ends(final RuntimeException thrown) {
+        if (thrown instanceof ForgeIssuesRefused) {
+            return true;
+        }
+        return thrown instanceof GitHubException github
+                && (github.kind() == FailureKind.RATE_LIMITED
+                        || github.kind() == FailureKind.CREDENTIAL_REFUSED);
+    }
+
+    /**
+     * One move's outcome: done when every value it sent stands, unknown when one may stand or was
+     * left unsent once something else of the write stood, refused naming the first value GitHub
+     * refused.
+     */
+    private static BoardOutcome outcome(final String reference, final Move move) {
+        for (int one = 0; one < move.sent.size(); one++) {
+            final SideBySideChanges.Sent answer = move.outcomes.get(one);
+            final Batch.@Nullable Outcome<String> outcome = answer.outcome();
+            final @Nullable RuntimeException thrown = answer.thrown();
+            if (outcome != null && outcome.saved()) {
+                continue;
+            }
+            if (outcome != null && outcome.kind() == Batch.Kind.REFUSED
+                    || thrown instanceof GitHubException github
+                            && github.kind() == FailureKind.REFUSED) {
+                return new BoardOutcome(
+                        reference, BoardOutcome.Outcome.REFUSED, move.sent.get(one).name());
+            }
+            if (thrown instanceof GitHubException github
+                    && github.kind() == FailureKind.NOT_FOUND) {
+                return new BoardOutcome(reference, BoardOutcome.Outcome.NO_SUCH_ISSUE, null);
+            }
+            // An answer that may stand, or a part left unsent once something else stood: the
+            // caller reads the issue before it writes it again.
+            return new BoardOutcome(reference, BoardOutcome.Outcome.UNKNOWN, null);
+        }
+        return new BoardOutcome(reference, BoardOutcome.Outcome.DONE, null);
+    }
+
+    /** Whether an issue as read already holds a value, so it need not be sent. */
+    private static boolean holds(final TrackerIssue issue, final Value value) {
+        final @Nullable String now = issue.fields().get(value.name());
+        final @Nullable String wanted =
+                value.optionId() != null || value.text() != null || value.number() != null
+                        ? value.shown()
+                        : null;
+        return Objects.equals(now == null || now.isEmpty() ? null : now, wanted);
+    }
+
+    /** An issue as read, with the values a write saved; when each was set GitHub did not say. */
+    private static TrackerIssue withValues(final TrackerIssue issue, final List<Value> values) {
+        final Map<String, String> fields = new LinkedHashMap<>(issue.fields());
+        final Map<String, String> set = new LinkedHashMap<>(issue.fieldsSet());
+        for (final Value value : values) {
+            final @Nullable String shown = value.shown();
+            if (shown == null) {
+                fields.remove(value.name());
+            } else {
+                fields.put(value.name(), shown);
+            }
+            set.remove(value.name());
+        }
+        return new TrackerIssue(
+                issue.reference(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                issue.state(),
+                issue.transitions(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                fields,
+                issue.parent(),
+                issue.children(),
+                issue.blockedBy(),
+                issue.version(),
+                issue.updated(),
+                issue.author(),
+                issue.authorStanding(),
+                issue.archived(),
+                issue.closed(),
+                set,
+                issue.scope(),
+                issue.number());
+    }
+
+    /**
      * Writes a board's changes, each sent once and in order, each answered by its own outcome.
      *
      * @param call The call.
@@ -796,7 +1248,8 @@ final class BoardWrites {
             String fieldId,
             @Nullable String optionId,
             @Nullable String text,
-            @Nullable Double number) {
+            @Nullable Double number,
+            @Nullable String shown) {
 
         GitHubGraphQl.FieldValue on(final String itemId) {
             return new GitHubGraphQl.FieldValue(itemId, fieldId, optionId, text, number);
@@ -971,7 +1424,7 @@ final class BoardWrites {
                 throw Outcome.refused(name);
             }
             if (text.isEmpty()) {
-                values.add(new Value(name, field.id(), null, null, null));
+                values.add(new Value(name, field.id(), null, null, null, null));
                 continue;
             }
             switch (kind) {
@@ -980,9 +1433,9 @@ final class BoardWrites {
                     if (option == null) {
                         throw Outcome.refused(name);
                     }
-                    values.add(new Value(name, field.id(), option, null, null));
+                    values.add(new Value(name, field.id(), option, null, null, text));
                 }
-                case "TEXT" -> values.add(new Value(name, field.id(), null, text, null));
+                case "TEXT" -> values.add(new Value(name, field.id(), null, text, null, text));
                 case "NUMBER" -> {
                     final double number;
                     try {
@@ -990,7 +1443,15 @@ final class BoardWrites {
                     } catch (final ForgeIssuesRefused e) {
                         throw Outcome.refused(name);
                     }
-                    values.add(new Value(name, field.id(), null, null, number));
+                    // Shown as a read of GitHub shows it, so the copy holds what a read would.
+                    values.add(
+                            new Value(
+                                    name,
+                                    field.id(),
+                                    null,
+                                    null,
+                                    number,
+                                    IssueAnswers.number(number)));
                 }
                 // The forge client sets no date or iteration value, though it clears one.
                 default -> throw Outcome.refused(name);

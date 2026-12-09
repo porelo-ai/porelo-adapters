@@ -57,13 +57,14 @@ class BoardReadsTest {
         }
 
         @Override
-        @Nullable Copy forRead(
+        Found find(
                 final IssueCall call,
                 final String holder,
                 final References.Project project,
                 final ProjectFieldsRead look,
-                final java.time.Instant lookAt) {
-            return null;
+                final java.time.Instant lookAt,
+                final Updater update) {
+            return new Found(null, "no copies in this test");
         }
 
         @Override

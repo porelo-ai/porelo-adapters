@@ -121,24 +121,18 @@ class ParallelReadsTest {
     }
 
     @Test
-    void aSecondaryLimitLetsTheRunningTasksEndAndRunsTheRestOneAfterAnotherAfterTheWait() {
-        // Harm: going on with four requests at once after GitHub asked to slow down, or asking
-        // again before the wait it named has passed.
+    void aSecondaryLimitFailsTheRunWithGitHubsWaitAndNoTaskWaitsOrIsRunAgain() {
+        // Harm: a second gate beside the pace that sleeps out GitHub's wait and asks again, so a
+        // call is held for minutes and the pace's one hold is bypassed.
         final Duration named = Duration.ofSeconds(30);
-        final AtomicInteger running = new AtomicInteger();
-        final AtomicInteger mostAfter = new AtomicInteger();
-        final AtomicInteger runs = new AtomicInteger();
-        final AtomicReference<Instant> refusedAt = new AtomicReference<>();
-        final AtomicReference<Instant> again = new AtomicReference<>();
+        final List<Integer> begun = Collections.synchronizedList(new ArrayList<>());
         final List<Runnable> tasks = new ArrayList<>();
         for (int task = 0; task < 10; task++) {
-            final boolean refused = task == 0;
-            final boolean early = task >= 1 && task < ParallelReads.AT_ONCE;
+            final int number = task;
             tasks.add(
                     () -> {
-                        runs.incrementAndGet();
-                        if (refused && refusedAt.get() == null) {
-                            refusedAt.set(clock.instant());
+                        begun.add(number);
+                        if (number == 0) {
                             pace.read(
                                     call,
                                     () -> {
@@ -148,38 +142,22 @@ class ParallelReadsTest {
                                                 named);
                                     });
                         }
-                        if (refused) {
-                            again.set(clock.instant());
-                        }
-                        if (early) {
-                            // The first four run together; they end only once the refusal is known.
-                            while (refusedAt.get() == null) {
-                                nap();
-                            }
-                            nap();
-                            nap();
-                            return;
-                        }
-                        // Only tasks begun after the refusal count: those running then may end.
-                        final boolean after = refusedAt.get() != null;
-                        final int now = after ? running.incrementAndGet() : 0;
-                        mostAfter.accumulateAndGet(now, Math::max);
-                        nap();
-                        if (after) {
-                            running.decrementAndGet();
-                        }
                     });
         }
 
-        final boolean complete = reads.run(call, tasks, FAR);
-
-        assertThat(complete).as("every task ran in the end").isTrue();
-        assertThat(runs.get()).as("the refused task ran twice, the others once").isEqualTo(11);
-        assertThat(waits).as("it waited what GitHub named").containsExactly(named);
-        assertThat(Duration.between(refusedAt.get(), again.get()))
-                .as("the refused task came again no sooner than the wait")
-                .isGreaterThanOrEqualTo(named);
-        assertThat(mostAfter.get()).as("one at a time after the limit").isEqualTo(1);
+        assertThatThrownBy(() -> reads.run(call, tasks, FAR))
+                .as("the limit fails the run with GitHub's wait")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> {
+                            assertThat(refused.reason())
+                                    .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
+                            assertThat(refused.retryAfterSeconds()).isEqualTo(30);
+                        });
+        assertThat(waits).as("nothing waited for").isEmpty();
+        assertThat(begun.stream().filter(task -> task == 0).count())
+                .as("the refused task was not run again")
+                .isEqualTo(1);
     }
 
     @Test

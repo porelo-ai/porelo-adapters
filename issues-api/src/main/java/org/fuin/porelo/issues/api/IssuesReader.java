@@ -8,17 +8,12 @@ import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
 
 /**
- * What an issue tracker adapter implements to serve the issues service: issues read, created,
- * edited and commented on, and a scope's board read and written.
- *
- * <p>Served over {@link IssuesProtocol#INTERFACE} when the adapter's describe names the issues
- * service, beside its other services or alone. Function {@code read} is mandatory; every other
- * function is optional: one the describe leaves out keeps its default, which answers {@link
- * FunctionNotSupported}, and the server answers a call to it without calling. Every write is sent
- * once; one sent with no answer saying whether it was made throws {@link ForgeIssuesRefused} with
- * {@link ForgeIssuesRefused.Reason#WRITE_OUTCOME_UNKNOWN}. Each method throws {@link
- * ForgeIssuesRefused} when the tracker would not answer; anything else it throws is answered as the
- * interface's {@code Failed}, so its message never holds the token.
+ * The reads and writes of an issue tracker, one request each, that an adapter's {@link
+ * IssueTracker} is built on: issues read, created, edited and commented on, and a scope's board
+ * read and written. Every write is sent once; one sent with no answer saying whether it was made
+ * throws {@link ForgeIssuesRefused} with {@link ForgeIssuesRefused.Reason#WRITE_OUTCOME_UNKNOWN}.
+ * Each method throws {@link ForgeIssuesRefused} when the tracker would not answer. A method an
+ * implementation leaves out keeps its default, which throws {@link FunctionNotSupported}.
  */
 public interface IssuesReader {
 

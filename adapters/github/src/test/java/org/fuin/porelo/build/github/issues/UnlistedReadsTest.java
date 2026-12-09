@@ -341,8 +341,9 @@ class UnlistedReadsTest {
     }
 
     @Test
-    void afterASecondaryLimitTheRestAreReadOneAfterAnotherAndTheLimitedOneAgain() {
-        // Harm: reads go on in parallel into a limit GitHub says concurrency caused.
+    void aSecondaryLimitFailsTheCallWithGitHubsWaitAndNoListWaitsOrIsReadAgain() {
+        // Harm: a second gate beside the pace waits and trickles the lists one by one, so the
+        // poll hangs past the wait the caller was to obey.
         final int bound = UnlistedReads.MOST_AT_ONCE;
         final int[] all = new int[bound + 2];
         for (int repository = 1; repository <= all.length; repository++) {
@@ -355,32 +356,69 @@ class UnlistedReadsTest {
                         FailureKind.RATE_LIMITED,
                         "You have exceeded a secondary rate limit",
                         Duration.ofMillis(50)));
-        final CountDownLatch four = new CountDownLatch(bound);
-        final AtomicInteger entries = new AtomicInteger();
-        final AtomicInteger lateActive = new AtomicInteger();
-        final AtomicInteger lateMost = new AtomicInteger();
+        final Map<String, AtomicInteger> asked = new java.util.concurrent.ConcurrentHashMap<>();
         onList =
-                repository -> {
-                    final int entry = entries.incrementAndGet();
-                    if (entry <= bound) {
-                        four.countDown();
-                        await(four);
-                        sleep(100);
-                        return;
-                    }
-                    lateMost.accumulateAndGet(lateActive.incrementAndGet(), Math::max);
-                    sleep(100);
-                    lateActive.decrementAndGet();
-                };
+                repository ->
+                        asked.computeIfAbsent(repository, r -> new AtomicInteger())
+                                .incrementAndGet();
 
-        final UnlistedPage page = lists().page(call(TOKEN), BOARD, scopes(all), Map.of(), null);
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () -> lists().page(call(TOKEN), BOARD, scopes(all), Map.of(), null));
+
+        assertThat(refused.reason())
+                .as("the call fails with the limit")
+                .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
+        assertThat(refused.retryAfterSeconds())
+                .as("GitHub's wait, rounded up to a second")
+                .isEqualTo(1);
+        assertThat(asked.values())
+                .as("no list asked twice, the limited one neither")
+                .isNotEmpty()
+                .allSatisfy(times -> assertThat(times.get()).isEqualTo(1));
+    }
+
+    @Test
+    void aListGitHubAnswersMalformedIsThatListRefusedAndTheOthersStand() {
+        // Harm: one repository whose answer GitHub always breaks fails every poll for good, with
+        // the same token, so no change of any other repository reaches the caller again.
+        repository(1, 1);
+        repository(2, 1);
+        scene.rest.failingOnce.put(
+                "issues",
+                GitHubException.of(FailureKind.MALFORMED, "unexpected end of answer", null));
+
+        final UnlistedPage page = lists().page(call(TOKEN), BOARD, scopes(1, 2), Map.of(), null);
 
         assertThat(page.lists())
-                .as("every list answered whole, the limited one on its second try")
-                .allSatisfy(list -> assertThat(list.refused()).isNull())
-                .hasSize(all.length);
-        assertThat(page.issues()).as("every issue once").hasSize(all.length);
-        assertThat(lateMost.get()).as("the reads after the limit never overlap").isEqualTo(1);
+                .as("one list refused with GitHub's words, the other answered")
+                .extracting(UnlistedList::refused)
+                .filteredOn(java.util.Objects::nonNull)
+                .singleElement()
+                .asString()
+                .contains("unexpected end of answer")
+                .doesNotContain(TOKEN);
+        assertThat(page.lists()).as("both lists told").hasSize(2);
+    }
+
+    @Test
+    void aListGitHubDidNotAnswerFailsTheCallNeverARefusedList() {
+        // Harm: a cut connection on one list answered as that list refused, so the caller shows
+        // the scope as failed and drops nothing it should, or keeps a mark it should not.
+        repository(1, 1);
+        repository(2, 1);
+        scene.rest.failing.put(
+                "issues", GitHubException.of(FailureKind.UNAVAILABLE, "connection reset", null));
+
+        final ForgeIssuesRefused refused =
+                catchThrowableOfType(
+                        ForgeIssuesRefused.class,
+                        () -> lists().page(call(TOKEN), BOARD, scopes(1, 2), Map.of(), null));
+
+        assertThat(refused.reason())
+                .as("the call fails, GitHub not reached")
+                .isEqualTo(ForgeIssuesRefused.Reason.UNREACHABLE);
     }
 
     @Test

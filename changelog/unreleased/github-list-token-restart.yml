@@ -1,0 +1,2 @@
+title: The GitHub adapter keeps the page tags of each repository list's change token in a file, so after a restart it judges the lists by conditional reads in seconds instead of reading every list whole.
+type: fixed

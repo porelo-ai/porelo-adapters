@@ -238,6 +238,8 @@ public class BoardChanges {
 
     private final Map<String, Marked> tokens = recent(MOST_TOKENS);
 
+    private final @Nullable ListMarkFiles files;
+
     private final Map<String, FieldsAt> fieldReads = recent(MOST_KEYS);
 
     /** The open issues each read's first page walked, by its token, for the read's later pages. */
@@ -252,7 +254,29 @@ public class BoardChanges {
      * @param pace The pace every request goes through.
      */
     public BoardChanges(final Pace pace) {
+        this(pace, null);
+    }
+
+    /**
+     * Makes the tokens of an adapter process, its repository lists' tokens kept in the user's cache
+     * directory between starts.
+     *
+     * @param pace The pace every request goes through.
+     * @return The tokens.
+     */
+    public static BoardChanges withFiles(final Pace pace) {
+        return new BoardChanges(pace, ListMarkFiles.fromEnvironment());
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param pace The pace every request goes through.
+     * @param files Where repository lists' tokens are kept between starts, or null for none.
+     */
+    BoardChanges(final Pace pace, final @Nullable ListMarkFiles files) {
         this.pace = pace;
+        this.files = files;
         random.nextBytes(salt);
     }
 
@@ -333,6 +357,7 @@ public class BoardChanges {
                 tokens.put(nonceName(nonce), new Marked(key, walked.pages(), ids));
                 walks.put(token, List.copyOf(walked.issues()));
             }
+            keep(nonceName(nonce), walked.pages(), ids);
             return token;
         } catch (final GitHubException | ForgeIssuesRefused e) {
             // The read that follows answers for GitHub; this token is changed at its next look.
@@ -433,9 +458,13 @@ public class BoardChanges {
                     || !Arrays.equals(mark.holder(), listHolder(call.token()))) {
                 return false;
             }
-            final @Nullable Marked kept;
+            @Nullable Marked kept;
             synchronized (this) {
                 kept = tokens.get(nonceName(mark.nonce()));
+            }
+            if (kept == null || !kept.key().equals(key)) {
+                // A token of an ended process: its pages' tags, kept in a file, are asked anew.
+                kept = kept(key, nonceName(mark.nonce()));
             }
             final List<String> ids;
             if (kept != null && kept.key().equals(key)) {
@@ -456,6 +485,7 @@ public class BoardChanges {
                 synchronized (this) {
                     tokens.put(nonceName(mark.nonce()), new Marked(key, walked.pages(), ids));
                 }
+                keep(nonceName(mark.nonce()), walked.pages(), ids);
             }
             final ProjectFieldsRead read = fields(call, followed.project());
             if (mark.settled() && mark.board() == read.updatedAt().getEpochSecond()) {
@@ -763,6 +793,51 @@ public class BoardChanges {
         final byte[] bytes = new byte[LIST_SHORT];
         random.nextBytes(bytes);
         return "x_" + encode(bytes);
+    }
+
+    /** Keeps a list token's pages and ids in its file, when there are files. */
+    private void keep(final String name, final List<PageTag> pages, final List<String> ids) {
+        final @Nullable ListMarkFiles kept = files;
+        if (kept != null) {
+            kept.store(
+                    name,
+                    pages.stream()
+                            .map(
+                                    page ->
+                                            new ListMarkFiles.Page(
+                                                    page.at(),
+                                                    page.etag(),
+                                                    page.next(),
+                                                    page.full()))
+                            .toList(),
+                    ids);
+        }
+    }
+
+    /** A list token's pages and ids from its file, held for this key from now on; or null. */
+    private @Nullable Marked kept(final Key key, final String name) {
+        final @Nullable ListMarkFiles kept = files;
+        final ListMarkFiles.@Nullable Kept loaded = kept == null ? null : kept.load(name);
+        if (loaded == null) {
+            return null;
+        }
+        final Marked marked =
+                new Marked(
+                        key,
+                        loaded.pages().stream()
+                                .map(
+                                        page ->
+                                                new PageTag(
+                                                        page.at(),
+                                                        page.etag(),
+                                                        page.next(),
+                                                        page.full()))
+                                .toList(),
+                        loaded.ids());
+        synchronized (this) {
+            tokens.put(name, marked);
+        }
+        return marked;
     }
 
     private static String nonceName(final byte[] nonce) {

@@ -180,7 +180,7 @@ public final class GitHubReader
             final Clock clock,
             final LimitFactors limits,
             final Pace pace) {
-        this(clients, clock, limits, pace, new BoardChanges(pace));
+        this(clients, clock, limits, pace, BoardChanges.withFiles(pace));
     }
 
     /**

@@ -293,6 +293,35 @@ class BoardChangesTest {
     }
 
     @Test
+    void aRepositoryTokenIsJudgedAfterARestartByItsKeptTagsNeverReadWhole(
+            @org.junit.jupiter.api.io.TempDir final java.nio.file.Path lists) {
+        // Harm: every start of the adapter reading every repository's open issues whole, minutes
+        // with every other call waiting, although nothing changed.
+        openIssue("I_1", false, "\"i1\"");
+        final BoardChanges first = new BoardChanges(pace(), new ListMarkFiles(lists));
+        final String token = first.mark(call, first.key(call, REPOSITORY, "unlisted", PROJECT));
+        clock.pass(BoardChanges.SHARED_FOR);
+        final BoardChanges next = new BoardChanges(pace(), new ListMarkFiles(lists));
+        final BoardChanges.Key key = next.key(call, REPOSITORY, "unlisted", PROJECT);
+        final int before = rest.calls("issuesIfChanged").size();
+
+        assertThat(next.unchanged(call, key, token)).as("nothing changed").isTrue();
+        assertThat(
+                        rest.calls("issuesIfChanged")
+                                .subList(before, rest.calls("issuesIfChanged").size()))
+                .as("one conditional read with the tag kept before the restart")
+                .singleElement()
+                .satisfies(read -> assertThat(read.arguments().get(3)).isEqualTo("\"i1\""));
+
+        rest.openIssues.put("acme/widgets", List.of());
+        rest.openIssuePages.put("acme/widgets", List.of(new FakeGitHub.TaggedPage("\"e\"", 0)));
+        final BoardChanges third = new BoardChanges(pace(), new ListMarkFiles(lists));
+        assertThat(third.unchanged(call, third.key(call, REPOSITORY, "unlisted", PROJECT), token))
+                .as("the open issue left the repository while it restarted")
+                .isFalse();
+    }
+
+    @Test
     void aRepositoryTokenIsJudgedByTheNextAdapterProcessFromItsOpenIssues() {
         // Harm: an issue opened, closed, transferred or deleted while the adapter restarted kept
         // as it was, or every start reading every repository whole.

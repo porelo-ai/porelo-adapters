@@ -665,6 +665,82 @@ class BoardDeltaReadsTest {
     }
 
     @Test
+    void aLookAfterAWriteAnswersOnlyTheIssuesChangedSinceItsTokenNotTheWholeDay() {
+        // Harm: every look after a write re-reading and re-sending every issue changed that day,
+        // seconds and GraphQL points each, growing with the day's changes.
+        final Instant noon = Instant.parse("2026-12-09T12:00:00Z");
+        final java.util.concurrent.atomic.AtomicReference<Instant> now =
+                new java.util.concurrent.atomic.AtomicReference<>(noon);
+        final java.time.Clock clock =
+                new java.time.Clock() {
+                    @Override
+                    public java.time.ZoneId getZone() {
+                        return java.time.ZoneOffset.UTC;
+                    }
+
+                    @Override
+                    public java.time.Clock withZone(final java.time.ZoneId zone) {
+                        return this;
+                    }
+
+                    @Override
+                    public Instant instant() {
+                        return now.get();
+                    }
+                };
+        final Pace timed = new Pace(clock, org.fuin.porelo.wire.LimitFactors.DEFAULT, wait -> {});
+        final BoardChanges tokens = new BoardChanges(timed);
+        final BoardCopies kept =
+                new BoardCopies(
+                        timed,
+                        new BoardCopyFiles(files.resolve(java.util.UUID.randomUUID().toString())));
+        final BoardReads reads = new BoardReads(timed, tokens, kept);
+        final List<GitHubGraphQl.ProjectItem> board = new ArrayList<>();
+        for (int number = 1; number <= 40; number++) {
+            final Built one = new Built("I_" + number, number);
+            if (number <= 31) {
+                one.updatedAt = noon.minusSeconds(3 * 3600);
+            }
+            board.add(item(one.issue(), List.of()));
+        }
+        scene.projects.items.put(ORG + "/1", board);
+        scene.withBoardChangedAt(noon.minusSeconds(3 * 3600));
+        tokens.forget();
+        final String first = read(reads, scene.call, null).getLast().changes();
+        now.set(noon.plusSeconds(20));
+        final Instant at = noon.plusSeconds(15);
+        final BoardCopies.Write write =
+                kept.beforeWrite(scene.call, tokens.holder(scene.call.token()));
+        final Built built = new Built("I_1", 1);
+        built.updatedAt = noon.minusSeconds(3 * 3600);
+        final List<GitHubGraphQl.ItemValue> done =
+                List.of(new GitHubGraphQl.ItemValue("F_status", "O_done", "Done", null, null, at));
+        scene.projects.byNumber.put(REPOSITORY + "#1", onBoard(built.issue(), done));
+        final List<GitHubGraphQl.ProjectItem> after =
+                new ArrayList<>(scene.projects.items.get(ORG + "/1"));
+        after.set(0, item(built.issue(), done));
+        scene.projects.items.put(ORG + "/1", after);
+        scene.withBoardChangedAt(at);
+        tokens.forget();
+        kept.afterWrite(scene.call, write, List.of(REPOSITORY + "#1"));
+        tokens.forget();
+        now.set(noon.plusSeconds(30));
+        final String token = read(reads, scene.call, first).getLast().changes();
+        // GitHub moves the board's time once more, late, with nothing changed.
+        scene.projects.itemTimes.put("ITEM_" + built.issue().id(), at.plusSeconds(2));
+        scene.withBoardChangedAt(at.plusSeconds(2));
+        tokens.forget();
+        now.set(noon.plusSeconds(60));
+
+        final List<IssuePage> pages = read(reads, scene.call, token);
+
+        assertThat(pages.get(0).delta()).as("answered as a delta").isTrue();
+        assertThat(references(pages))
+                .as("no issue last changed before the token")
+                .allMatch(reference -> reference.equals(REPOSITORY + "#1"));
+    }
+
+    @Test
     void aRemovedItemIsAnsweredInGone() {
         // Harm: a card taken off the board staying on the reader's board for ever.
         final String token = firstToken();

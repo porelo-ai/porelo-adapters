@@ -153,7 +153,11 @@ final class BoardDeltas {
                             + laid.stream().map(one -> one.at().toString()).toList());
             return null;
         }
-        final List<GitHubGraphQl.ProjectItem> fresher = fresher(listed, laid);
+        final List<GitHubGraphQl.ProjectItem> fresher =
+                since(
+                        fresher(listed, laid),
+                        token.readAt().minus(BoardChanges.SETTLING),
+                        held.items());
         final List<BoardCopies.Change> changed =
                 answer(call, fresher, look, removedItems, removedIssues);
         if (removedIssues.size() > MOST_GONE) {
@@ -217,6 +221,36 @@ final class BoardDeltas {
      * Leaves out the items the filter listed of issues the adapter's writes laid and that changed
      * no later than the read back after them: GitHub's filter may still show them as before.
      */
+    /**
+     * The items listed that changed since a time: GitHub's filter takes only a day, so it lists
+     * every item changed that day. An item new to the copy, or with a value GitHub gives no time
+     * for, is kept, as its time cannot tell it unchanged.
+     */
+    private static List<GitHubGraphQl.ProjectItem> since(
+            final List<GitHubGraphQl.ProjectItem> listed,
+            final Instant since,
+            final Set<String> held) {
+        final List<GitHubGraphQl.ProjectItem> kept = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : listed) {
+            if (!held.contains(item.id())
+                    || item.issue() == null
+                    || untimed(item)
+                    || !newest(item).isBefore(since)) {
+                kept.add(item);
+            }
+        }
+        return kept;
+    }
+
+    private static boolean untimed(final GitHubGraphQl.ProjectItem item) {
+        for (final GitHubGraphQl.ItemValue value : item.values()) {
+            if (value.updatedAt() == null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static List<GitHubGraphQl.ProjectItem> fresher(
             final List<GitHubGraphQl.ProjectItem> listed, final List<BoardCopies.Laid> laid) {
         if (laid.isEmpty()) {

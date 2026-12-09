@@ -439,7 +439,7 @@ public final class IssuesMethods {
         for (final ForgeIssuesRefused.Reason reason : ForgeIssuesRefused.Reason.values()) {
             if (reason.wire().equals(ex.reason().wire())) {
                 return reason == ForgeIssuesRefused.Reason.RATE_LIMITED
-                        ? ForgeIssuesRefused.rateLimited(ex.retryAfterSeconds())
+                        ? ForgeIssuesRefused.rateLimited(ex.retryAfterSeconds(), null)
                         : new ForgeIssuesRefused(reason);
             }
         }
@@ -607,7 +607,13 @@ public final class IssuesMethods {
             }
             final Map<String, Object> said = new LinkedHashMap<>();
             switch (ex.reason()) {
-                case RATE_LIMITED -> said.put("retryAfter", Long.valueOf(ex.retryAfterSeconds()));
+                case RATE_LIMITED -> {
+                    said.put("retryAfter", Long.valueOf(ex.retryAfterSeconds()));
+                    final @Nullable String detail = IssuesProtocol.detail(ex.detail(), token);
+                    if (detail != null) {
+                        said.put("detail", detail);
+                    }
+                }
                 case CONFLICT ->
                         said.put(
                                 "version",

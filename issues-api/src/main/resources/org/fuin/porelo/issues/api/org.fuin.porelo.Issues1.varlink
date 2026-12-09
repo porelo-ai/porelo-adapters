@@ -203,8 +203,9 @@ method UpdateLabel(api: string, token: string, scope: string, name: string, chan
 
 type LabelChanges (name: ?string, color: ?string, description: ?string)
 
-# The tracker limits how often it is asked; retryAfter is in seconds, 0 when it did not say.
-error RateLimited(retryAfter: int)
+# The tracker limits how often it is asked; retryAfter is in seconds, 0 when it did not say. detail is what the
+# tracker said of it, at most 512 characters of plain text, never the token; absent when it said nothing.
+error RateLimited(retryAfter: int, detail: ?string)
 
 # The tracker refused the token: expired, revoked, wrong, or without the scope it needs.
 error CredentialRefused()

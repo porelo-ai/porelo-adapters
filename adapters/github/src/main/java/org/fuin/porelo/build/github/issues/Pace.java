@@ -489,7 +489,7 @@ public class Pace {
                     limit.createsHeld = until;
                 }
             }
-            refused = rateLimited(spent(limit, failure.delay()));
+            refused = rateLimited(spent(limit, failure.delay()), failure.getMessage());
         }
         refused.initCause(failure);
         return refused;
@@ -599,8 +599,19 @@ public class Pace {
      * @return The error.
      */
     static ForgeIssuesRefused rateLimited(final Duration wait) {
+        return rateLimited(wait, null);
+    }
+
+    /**
+     * Answers RateLimited for a wait with GitHub's own words of it.
+     *
+     * @param wait The wait.
+     * @param words What GitHub said, or null.
+     * @return The error.
+     */
+    static ForgeIssuesRefused rateLimited(final Duration wait, final @Nullable String words) {
         final long whole = wait.toSeconds();
         return ForgeIssuesRefused.rateLimited(
-                Math.max(1, wait.toNanosPart() > 0 ? whole + 1 : whole));
+                Math.max(1, wait.toNanosPart() > 0 ? whole + 1 : whole), words);
     }
 }

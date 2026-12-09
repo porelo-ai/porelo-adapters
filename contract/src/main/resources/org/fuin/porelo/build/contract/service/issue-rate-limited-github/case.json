@@ -8,7 +8,8 @@
   "expected": {
     "error": "RateLimited",
     "fields": {
-      "retryAfter": 30
+      "retryAfter": 30,
+      "detail": "the fake fails with RATE_LIMITED"
     }
   }
 }

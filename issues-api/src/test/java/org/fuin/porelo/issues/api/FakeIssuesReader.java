@@ -427,7 +427,9 @@ public class FakeIssuesReader implements IssuesReader {
         switch (named) {
             case "conflict" -> throw ForgeIssuesRefused.conflict("v9");
             case "refused" -> throw ForgeIssuesRefused.refused("board", "T-7");
-            case "limited" -> throw ForgeIssuesRefused.rateLimited(30);
+            case "limited" ->
+                    throw ForgeIssuesRefused.rateLimited(
+                            30, "You have exceeded a secondary rate limit.");
             case "lost" ->
                     throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.WRITE_OUTCOME_UNKNOWN);
             case "gone" -> throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.NO_SUCH_ISSUE);

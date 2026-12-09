@@ -114,6 +114,28 @@ public final class IssuesProtocol {
     /** The most characters of a field a {@code Refused} names. */
     static final int MAX_FIELD_CHARACTERS = 128;
 
+    /** The most characters of a tracker's words a rate limit carries; longer ones are cut. */
+    static final int MAX_DETAIL_CHARACTERS = 512;
+
+    /**
+     * Returns a tracker's words as a refusal may carry them: the token taken out, cut to {@link
+     * #MAX_DETAIL_CHARACTERS}, and none at all when what is left is no plain text.
+     *
+     * @param text The words, or null.
+     * @param token The call's token, or null.
+     * @return The words, or null.
+     */
+    static @Nullable String detail(final @Nullable String text, final @Nullable String token) {
+        if (text == null) {
+            return null;
+        }
+        String scrubbed = scrubbed(text, token == null ? "" : token).strip();
+        if (scrubbed.length() > MAX_DETAIL_CHARACTERS) {
+            scrubbed = scrubbed.substring(0, MAX_DETAIL_CHARACTERS);
+        }
+        return !scrubbed.isEmpty() && isPlain(scrubbed, MAX_DETAIL_CHARACTERS) ? scrubbed : null;
+    }
+
     /**
      * Tells whether a text is a reference as the contract takes it.
      *

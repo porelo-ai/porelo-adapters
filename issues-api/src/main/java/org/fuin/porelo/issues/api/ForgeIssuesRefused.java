@@ -82,6 +82,8 @@ public final class ForgeIssuesRefused extends RuntimeException {
 
     private final long retryAfterSeconds;
 
+    private final @Nullable String detail;
+
     private final @Nullable String version;
 
     private final @Nullable String field;
@@ -97,7 +99,7 @@ public final class ForgeIssuesRefused extends RuntimeException {
      *     carry a version or a field.
      */
     public ForgeIssuesRefused(final Reason reason) {
-        this(carriesNothing(reason), 0, null, null, null);
+        this(carriesNothing(reason), 0, null, null, null, null);
     }
 
     private static Reason carriesNothing(final Reason reason) {
@@ -113,10 +115,12 @@ public final class ForgeIssuesRefused extends RuntimeException {
             final long retryAfterSeconds,
             final @Nullable String version,
             final @Nullable String field,
-            final @Nullable String reference) {
+            final @Nullable String reference,
+            final @Nullable String detail) {
         super(message(reason, retryAfterSeconds));
         this.reason = reason;
         this.retryAfterSeconds = Math.max(0, retryAfterSeconds);
+        this.detail = detail == null || detail.isBlank() ? null : detail;
         this.version = version;
         this.field = field;
         this.reference = reference;
@@ -130,7 +134,7 @@ public final class ForgeIssuesRefused extends RuntimeException {
      */
     public static ForgeIssuesRefused conflict(final String version) {
         return new ForgeIssuesRefused(
-                Reason.CONFLICT, 0, Answers.required(version, "version"), null, null);
+                Reason.CONFLICT, 0, Answers.required(version, "version"), null, null, null);
     }
 
     /**
@@ -147,7 +151,8 @@ public final class ForgeIssuesRefused extends RuntimeException {
                 0,
                 null,
                 Answers.required(field, "field"),
-                reference == null ? null : IssuesProtocol.reference(reference));
+                reference == null ? null : IssuesProtocol.reference(reference),
+                null);
     }
 
     /**
@@ -193,7 +198,29 @@ public final class ForgeIssuesRefused extends RuntimeException {
      * @return The refusal.
      */
     public static ForgeIssuesRefused rateLimited(final long retryAfterSeconds) {
-        return new ForgeIssuesRefused(Reason.RATE_LIMITED, retryAfterSeconds, null, null, null);
+        return rateLimited(retryAfterSeconds, null);
+    }
+
+    /**
+     * Returns a rate limit with the tracker's own words.
+     *
+     * @param retryAfterSeconds When asking again can succeed; 0 when the forge did not say.
+     * @param detail What the tracker said of the limit, never a token; null when it said nothing.
+     * @return The refusal.
+     */
+    public static ForgeIssuesRefused rateLimited(
+            final long retryAfterSeconds, final @Nullable String detail) {
+        return new ForgeIssuesRefused(
+                Reason.RATE_LIMITED, retryAfterSeconds, null, null, null, detail);
+    }
+
+    /**
+     * Returns what the tracker said of a rate limit, for {@link Reason#RATE_LIMITED}.
+     *
+     * @return Its words; {@code null} when it said none, and for any other reason.
+     */
+    public @Nullable String detail() {
+        return detail;
     }
 
     /**

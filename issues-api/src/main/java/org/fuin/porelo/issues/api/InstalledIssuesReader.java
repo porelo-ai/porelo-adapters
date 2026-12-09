@@ -640,7 +640,12 @@ public final class InstalledIssuesReader extends InstalledService implements Iss
         for (final ForgeIssuesRefused.Reason reason : ForgeIssuesRefused.Reason.values()) {
             if (IssuesProtocol.error(reason).equals(errorName)) {
                 return switch (reason) {
-                    case RATE_LIMITED -> ForgeIssuesRefused.rateLimited(retryAfter(said));
+                    case RATE_LIMITED ->
+                            ForgeIssuesRefused.rateLimited(
+                                    retryAfter(said),
+                                    said.get("detail") instanceof String words
+                                            ? IssuesProtocol.detail(words, token)
+                                            : null);
                     case CONFLICT ->
                             ForgeIssuesRefused.conflict(
                                     plain(

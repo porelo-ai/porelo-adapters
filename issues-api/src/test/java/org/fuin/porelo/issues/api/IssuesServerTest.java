@@ -171,7 +171,11 @@ class IssuesServerTest {
                             IssuesProtocol.ISSUE,
                             lent(Map.of("reference", "limited")),
                             "RateLimited",
-                            Map.of("retryAfter", 30L));
+                            Map.of(
+                                    "retryAfter",
+                                    30L,
+                                    "detail",
+                                    "You have exceeded a secondary rate limit."));
                     assertError(
                             client,
                             IssuesProtocol.ISSUE,

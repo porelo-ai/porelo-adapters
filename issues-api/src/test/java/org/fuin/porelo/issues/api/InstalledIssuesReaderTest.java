@@ -602,6 +602,10 @@ class InstalledIssuesReaderTest {
                         assertThat(refused.reason())
                                 .isEqualTo(ForgeIssuesRefused.Reason.RATE_LIMITED);
                         assertThat(refused.retryAfterSeconds()).isEqualTo(30);
+                        // Harm: GitHub's own words of the limit lost, so nobody can tell why.
+                        assertThat(refused.detail())
+                                .as("the tracker's words")
+                                .isEqualTo("You have exceeded a secondary rate limit.");
                     });
             assertRefused(
                     () -> reader.edit(ACCESS, "lost", emptyChanges(), "v1"),

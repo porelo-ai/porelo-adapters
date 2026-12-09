@@ -139,7 +139,12 @@ class PaceTest {
         final GitHubException refusal = rateLimited(Duration.ofSeconds(120));
         assertThatThrownBy(() -> pace.read(call, failing(refusal)))
                 .as("GitHub's refusal, its own failure kept as the cause")
-                .isInstanceOf(ForgeIssuesRefused.class)
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused ->
+                                assertThat(refused.detail())
+                                        .as("GitHub's own words passed on")
+                                        .contains("slow down"))
                 .hasCause(refusal);
 
         clock.pass(Duration.ofSeconds(20));

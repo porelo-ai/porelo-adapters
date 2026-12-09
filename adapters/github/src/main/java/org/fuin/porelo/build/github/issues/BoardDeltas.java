@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,6 +86,12 @@ final class BoardDeltas {
         if (base == null) {
             return null;
         }
+        final List<BoardCopies.Laid> laid = copies.laid(base);
+        if (copies.laidOnly(base, look) != null) {
+            // Nothing but the adapter's own writes moved the board since the token: they are the
+            // delta, as read back after them, and GitHub's lagging filter is not asked.
+            return copies.deriveLaid(base, look, lookAt, List.of(), Set.of(), Set.of(), laid);
+        }
         final BoardCopies.Held held = copies.held(base);
         // A day, not a time, is what GitHub's filter takes, so the day the token's read began on,
         // taken a settling earlier in case its clock ran behind.
@@ -118,15 +125,49 @@ final class BoardDeltas {
             removedIssues.addAll(held.issues());
             removedIssues.removeAll(nowIssues);
         }
-        if (!believed(listed, look, removedItems)) {
+        if (!believed(listed, look, removedItems) && !laidReach(laid, look)) {
             return null;
         }
+        final List<GitHubGraphQl.ProjectItem> fresher = fresher(listed, laid);
         final List<BoardCopies.Change> changed =
-                answer(call, listed, look, removedItems, removedIssues);
+                answer(call, fresher, look, removedItems, removedIssues);
         if (removedIssues.size() > MOST_GONE) {
             return null;
         }
-        return copies.derive(base, look, lookAt, changed, removedItems, removedIssues);
+        return copies.deriveLaid(base, look, lookAt, changed, removedItems, removedIssues, laid);
+    }
+
+    /** Whether the adapter's own writes account for the board's time. */
+    private static boolean laidReach(
+            final List<BoardCopies.Laid> laid, final ProjectFieldsRead look) {
+        for (final BoardCopies.Laid one : laid) {
+            if (!one.at().isBefore(look.updatedAt())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Leaves out the items the filter listed of issues the adapter's writes laid and that changed
+     * no later than the read back after them: GitHub's filter may still show them as before.
+     */
+    private static List<GitHubGraphQl.ProjectItem> fresher(
+            final List<GitHubGraphQl.ProjectItem> listed, final List<BoardCopies.Laid> laid) {
+        if (laid.isEmpty()) {
+            return listed;
+        }
+        final Map<String, Instant> laidAt = new HashMap<>();
+        laid.forEach(one -> laidAt.put(one.issueId(), one.at()));
+        final List<GitHubGraphQl.ProjectItem> kept = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : listed) {
+            final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+            final @Nullable Instant at = issue == null ? null : laidAt.get(issue.id());
+            if (at == null || newest(item).isAfter(at)) {
+                kept.add(item);
+            }
+        }
+        return kept;
     }
 
     /** Whether the items read again account for the board's time, or one of them left it. */

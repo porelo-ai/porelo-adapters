@@ -259,8 +259,14 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   answered. With `unlisted`, it reads a repository's open issues that are not on the project,
   with each author and how the author stands to the repository. The adapter keeps one copy of each board per token,
   made by one walk of its items and taken on by each call that needs it as far as the call's time allows: a board read's
-  pages are cut from it, and a repository's read takes from it which issues are on the board. A write through the
-  adapter ends every copy for new reads. A read's last page answers its change token; given back, a board unchanged
+  pages are cut from it, and a repository's read takes from it which issues are on the board. A create, edit or board
+  write through the adapter keeps the copies of its token: before it, the board's time is read once; after it, exactly
+  the issues it touched are read back with their board values, a hundred a request, and laid on the copy, which is
+  written to its file again. The next read with a token made before the write is then answered as a delta of exactly
+  those issues, without reading the board's items, while the board's time is no later than the latest of them and
+  was the copy's own before the write; GitHub's item list, which may still show an issue as it stood before the write,
+  never wins over what was read back. An issue that could not be read back is read by name at the board's next look,
+  before it answers. A label's write, a failed create and any other token's copies end as before. A read's last page answers its change token; given back, a board unchanged
   since then is answered `unchanged`. The token carries what it marks, so an adapter started anew judges it: for a
   board the time GitHub last changed the project with its fields, for a repository its open issues and that time.
   GitHub moves that time for an item added, removed or archived, a value set, and an issue edited, labelled, typed,
@@ -275,7 +281,8 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   A finished copy is also kept in a file per board and token under `$XDG_CACHE_HOME/porelo/adapters/github/boards/`
   (owner-only, named by a digest that holds no token), so an adapter started anew answers a board unchanged since
   from it without a walk; a file that is of another version, does not parse, is too large or was made for other
-  fields is deleted and read as absent, and a write through the adapter deletes them all.
+  fields is deleted and read as absent; a write through the adapter deletes them all and writes again those of the
+  copies it lays its issues on.
   A board changed since a token of this credential, scope and fields is answered as a delta when the adapter still holds
   the copy the token's read was made from: the items GitHub's filter shows changed since the token's day are read again,
   the items that left are found by comparing GitHub's count of items, and the read answers only those issues and the

@@ -8,6 +8,7 @@ import static org.fuin.porelo.build.github.issues.IssueFixtures.REPOSITORY;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.WEB;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.item;
 import static org.fuin.porelo.build.github.issues.IssueFixtures.items;
+import static org.fuin.porelo.build.github.issues.IssueFixtures.onBoard;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -131,6 +132,80 @@ class BoardDeltaReadsTest {
                         read ->
                                 assertThat(String.valueOf(read.arguments().get(4)))
                                         .startsWith("updated:>="));
+    }
+
+    /**
+     * Writes the Status Done on 40 issues through the adapter's copies, as GitHubIssues does: the
+     * copies readied, GitHub changed, the issues read back and laid.
+     *
+     * @param filterSeesIt Whether GitHub's item list already shows the change.
+     * @param timeSeenAfter The board's time the read back after the write sees.
+     * @return The references written.
+     */
+    private List<String> writeFortyDone(final boolean filterSeesIt, final Instant timeSeenAfter) {
+        final List<BoardCopies.Target> targets =
+                copies.beforeWrite(scene.call, changes.holder(scene.call.token()));
+        final List<GitHubGraphQl.ProjectItem> now = new ArrayList<>();
+        final List<String> written = new ArrayList<>();
+        for (int number = 1; number <= 40; number++) {
+            final Built built = new Built("I_" + number, number);
+            final List<GitHubGraphQl.ItemValue> values =
+                    List.of(
+                            new GitHubGraphQl.ItemValue(
+                                    "F_status", "O_done", "Done", null, null, changedAt));
+            now.add(item(built.issue(), values));
+            scene.projects.byNumber.put(REPOSITORY + "#" + number, onBoard(built.issue(), values));
+            written.add(REPOSITORY + "#" + number);
+        }
+        if (filterSeesIt) {
+            scene.projects.items.put(ORG + "/1", now);
+        }
+        scene.withBoardChangedAt(timeSeenAfter);
+        changes.forget();
+        copies.afterWrite(scene.call, targets, written);
+        scene.withBoardChangedAt(changedAt);
+        changes.forget();
+        return written;
+    }
+
+    @Test
+    void fortyIssuesWrittenThroughTheAdapterAreTheNextTokenReadsDeltaWithNoItemPageRead() {
+        // Harm: every write through Porelo answering the next poll whole, a walk of minutes.
+        scene.projects.items.put(ORG + "/1", items(40));
+        final String token = read(board, scene.call, null).getLast().changes();
+        final List<String> written = writeFortyDone(true, changedAt);
+        final int itemReads = scene.projects.reads("projectItems").size();
+
+        final List<IssuePage> pages = read(board, scene.call, token);
+
+        assertThat(pages.get(0).delta()).as("answered as a delta").isTrue();
+        assertThat(references(pages))
+                .as("exactly the issues written")
+                .containsExactlyInAnyOrderElementsOf(written);
+        assertThat(issues(pages))
+                .as("each as written")
+                .allSatisfy(issue -> assertThat(issue.fields()).containsEntry("Status", "Done"));
+        assertThat(scene.projects.reads("projectItems")).as("no item page read").hasSize(itemReads);
+    }
+
+    @Test
+    void aWriteIsTheNextDeltaWhileGitHubsItemListAndBoardTimeStillLag() {
+        // Harm: a poll after a write answering an issue as it stood before the write.
+        scene.projects.items.put(ORG + "/1", items(40));
+        final String token = read(board, scene.call, null).getLast().changes();
+        final List<String> written = writeFortyDone(false, IssueFixtures.UPDATED);
+        final int itemReads = scene.projects.reads("projectItems").size();
+
+        final List<IssuePage> pages = read(board, scene.call, token);
+
+        assertThat(pages.get(0).delta()).as("answered as a delta").isTrue();
+        assertThat(references(pages))
+                .as("exactly the issues written")
+                .containsExactlyInAnyOrderElementsOf(written);
+        assertThat(issues(pages))
+                .as("each as read back, not as the lagging item list shows it")
+                .allSatisfy(issue -> assertThat(issue.fields()).containsEntry("Status", "Done"));
+        assertThat(scene.projects.reads("projectItems")).as("no item page read").hasSize(itemReads);
     }
 
     @Test

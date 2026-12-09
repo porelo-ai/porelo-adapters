@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.github.issues;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -127,6 +128,95 @@ final class BoardIssueReads {
         }
         return new GitHubGraphQl.IssueNumber(
                 issue.owner(), issue.repository(), (int) issue.number());
+    }
+
+    /**
+     * An issue as a write left it on a board: its node id, its item there or null when it is not on
+     * the board, its answer with the board's values, and the latest time GitHub gave the issue or
+     * one of its values there.
+     */
+    record Placed(String issueId, @Nullable String itemId, TrackerIssue issue, Instant newest) {}
+
+    /**
+     * Reads back issues a write touched, with their place and values on a board, 100 a request.
+     *
+     * @param call The call.
+     * @param look The board's fields as read after the write.
+     * @param references The issues' references.
+     * @return One entry per reference in order: null where GitHub shows no such issue.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names.
+     */
+    List<@Nullable Placed> readBack(
+            final IssueCall call, final ProjectFieldsRead look, final List<String> references) {
+        final IssueAnswers.Board fields = IssueAnswers.Board.of(look);
+        final List<@Nullable Placed> answer = new ArrayList<>();
+        int size = GitHubGraphQl.MAX_ISSUES;
+        for (int from = 0; from < references.size(); ) {
+            final List<String> chunk =
+                    references.subList(from, Math.min(references.size(), from + size));
+            final List<GitHubGraphQl.IssueNumber> asked = new ArrayList<>();
+            for (final String reference : chunk) {
+                final GitHubGraphQl.@Nullable IssueNumber number = numberOf(reference);
+                if (number != null) {
+                    asked.add(number);
+                }
+            }
+            final List<GitHubGraphQl.@Nullable IssueOnBoard> read;
+            try {
+                read =
+                        asked.isEmpty()
+                                ? List.of()
+                                : pace.read(
+                                                call,
+                                                () ->
+                                                        call.projects()
+                                                                .issueBoardByNumber(
+                                                                        call.token(),
+                                                                        List.copyOf(asked),
+                                                                        fields.projectId()))
+                                        .issues();
+            } catch (final GitHubException e) {
+                if (chunk.size() > 1 && IssueLists.tooCostly(e)) {
+                    size = Math.max(1, chunk.size() / 2);
+                    continue;
+                }
+                throw IssueFailures.of(e, MISSING, false);
+            }
+            if (read.size() != asked.size()) {
+                throw IssueCall.unreachable();
+            }
+            final List<GitHubGraphQl.@Nullable IssueOnBoard> placed = new ArrayList<>();
+            int at = 0;
+            for (final String reference : chunk) {
+                placed.add(numberOf(reference) == null ? null : read.get(at++));
+            }
+            final List<@Nullable TrackerIssue> answered = answered(call, placed, fields);
+            for (int one = 0; one < placed.size(); one++) {
+                final GitHubGraphQl.@Nullable IssueOnBoard on = placed.get(one);
+                final @Nullable TrackerIssue issue = answered.get(one);
+                answer.add(
+                        on == null || issue == null
+                                ? null
+                                : new Placed(
+                                        on.issue().id(),
+                                        on.archived() ? null : on.itemId(),
+                                        issue,
+                                        newest(on)));
+            }
+            from += chunk.size();
+        }
+        return answer;
+    }
+
+    private static Instant newest(final GitHubGraphQl.IssueOnBoard on) {
+        Instant newest = on.issue().updatedAt();
+        for (final GitHubGraphQl.ItemValue value : on.values()) {
+            final @Nullable Instant at = value.updatedAt();
+            if (at != null && at.isAfter(newest)) {
+                newest = at;
+            }
+        }
+        return newest;
     }
 
     private List<@Nullable TrackerIssue> answered(

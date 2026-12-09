@@ -5,13 +5,16 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -32,7 +35,8 @@ import org.jspecify.annotations.Nullable;
  * further, so no copy waits on one call's deadline. A copy holds while the board's fields and
  * GitHub's time of its last change are as read before its walk began and that time had settled; a
  * copy of a board changed within {@link BoardChanges#SETTLING} before holds only for {@link
- * BoardChanges#SHARED_FOR}. A write through the adapter ends every copy for new reads.
+ * BoardChanges#SHARED_FOR}. A write through the adapter lays the issues it touched, read back, on
+ * the finished copies of its credential and ends every other copy for new reads.
  *
  * <p>A copy stays readable for the reads that began on it, named by a random id that only the
  * credential which made it can use, until it is dropped: past {@link #MOST_COPIES} copies or {@link
@@ -215,6 +219,15 @@ class BoardCopies {
 
         private volatile Instant used;
 
+        /**
+         * The issues writes through the adapter laid on this copy since {@link #readAt}, by node
+         * id: a read with that time's token is told them as its delta.
+         */
+        private final Map<String, Laid> laid = new LinkedHashMap<>();
+
+        /** Whether nothing but those writes changed the board since {@link #readAt}. */
+        private boolean sure = true;
+
         private Copy(
                 final String id,
                 final Owner owner,
@@ -301,6 +314,32 @@ class BoardCopies {
     record Change(String itemId, @Nullable String issueId, @Nullable TrackerIssue issue) {}
 
     /**
+     * An issue a write through the adapter left as read back: on the board with its answer, or gone
+     * from it (issue null); at the board's time as read after the write.
+     *
+     * @param issueId The issue's node id.
+     * @param itemId Its item on the board, or "" when gone.
+     * @param reference Its reference.
+     * @param issue Its answer, or null when it left the board.
+     * @param at The board's time as read after the write.
+     */
+    record Laid(
+            String issueId,
+            String itemId,
+            String reference,
+            @Nullable TrackerIssue issue,
+            Instant at) {}
+
+    /**
+     * A copy a write through the adapter is laid on afterwards.
+     *
+     * @param copy The copy.
+     * @param sure Whether the board's time before the write was the copy's own, so nothing but the
+     *     adapter's writes changed it since.
+     */
+    record Target(Copy copy, boolean sure) {}
+
+    /**
      * Part of a copy, as one page answers it.
      *
      * @param issues The issues, in the board's order.
@@ -320,6 +359,8 @@ class BoardCopies {
     }
 
     private final Pace pace;
+
+    private final BoardIssueReads backReads;
 
     private final BoardCopyFiles files;
 
@@ -351,6 +392,9 @@ class BoardCopies {
      * @param pace The pace every request goes through.
      * @param files The files finished copies are kept in, so a restarted adapter takes them on.
      */
+    /** Issues of a board a write's read back could not lay, by board, to read at its next look. */
+    private final Map<Owner, List<String>> owed = new LinkedHashMap<>();
+
     BoardCopies(final Pace pace, final BoardCopyFiles files) {
         // The planner orders a board itself, so the parts' order after the first page does no harm.
         this(pace, files, WHOLE, true);
@@ -372,6 +416,7 @@ class BoardCopies {
             final ItemPages pages,
             final boolean byParts) {
         this.pace = pace;
+        this.backReads = new BoardIssueReads(pace);
         this.files = files;
         this.pages = pages;
         this.byParts = byParts;
@@ -638,6 +683,61 @@ class BoardCopies {
         return delta;
     }
 
+    /**
+     * Answers a delta of what writes through the adapter laid on a copy, as {@link #derive} does,
+     * the issues gone among them answered as gone.
+     *
+     * @param base The copy the token's read was answered from.
+     * @param look The board's fields as just read.
+     * @param lookAt When they were read.
+     * @param changed The items read again besides, each issue answered.
+     * @param removedItems The items of the copy that left the board besides.
+     * @param removedIssues The issues of the copy that left the board besides.
+     * @param laid What the writes laid, which wins over an item read again no later than it.
+     * @return The delta copy, or null when the new copy would be larger than a copy may be.
+     */
+    @Nullable Copy deriveLaid(
+            final Copy base,
+            final ProjectFieldsRead look,
+            final Instant lookAt,
+            final List<Change> changed,
+            final Set<String> removedItems,
+            final Set<String> removedIssues,
+            final List<Laid> laid) {
+        final Map<String, Change> merged = new LinkedHashMap<>();
+        for (final Change change : changed) {
+            merged.put(
+                    change.issueId() == null ? "item:" + change.itemId() : change.issueId(),
+                    change);
+        }
+        final List<String> goneLaid = new ArrayList<>();
+        for (final Laid one : laid) {
+            final @Nullable TrackerIssue issue = one.issue();
+            if (issue == null) {
+                merged.remove(one.issueId());
+                if (!removedIssues.contains(one.issueId())) {
+                    goneLaid.add(one.reference());
+                }
+            } else {
+                merged.put(one.issueId(), new Change(one.itemId(), one.issueId(), issue));
+            }
+        }
+        final @Nullable Copy delta =
+                derive(
+                        base,
+                        look,
+                        lookAt,
+                        List.copyOf(merged.values()),
+                        removedItems,
+                        removedIssues);
+        if (delta != null && !goneLaid.isEmpty()) {
+            final List<String> gone = new ArrayList<>(delta.gone);
+            goneLaid.stream().filter(one -> !gone.contains(one)).forEach(gone::add);
+            delta.gone = List.copyOf(gone);
+        }
+        return delta;
+    }
+
     private static void add(final Copy copy, final String id, final TrackerIssue issue) {
         copy.ids.add(id);
         copy.issues.add(issue);
@@ -653,6 +753,279 @@ class BoardCopies {
         }
         // A file of a board a write may have changed is never taken on by a restarted adapter.
         files.deleteAll();
+    }
+
+    /**
+     * Readies the copies of a credential for a write through the adapter: its finished copies are
+     * kept, each with whether the board's time is still its own; every other copy, unfinished or of
+     * another credential, ends for new reads, and no file is taken on by a restarted adapter until
+     * the copies kept are laid and written again.
+     *
+     * @param call The call.
+     * @param holder The salted digest of the call's credential.
+     * @return The copies to lay the write's issues on.
+     */
+    List<Target> beforeWrite(final IssueCall call, final String holder) {
+        final List<Copy> kept = new ArrayList<>();
+        synchronized (this) {
+            for (final Copy copy : copies.values()) {
+                if (copy.superseded || copy.delta) {
+                    continue;
+                }
+                if (copy.owner.web().equals(call.web())
+                        && copy.owner.holder().equals(holder)
+                        && copy.done
+                        && copy.exact
+                        && copy.generation == generation) {
+                    kept.add(copy);
+                } else {
+                    copy.superseded = true;
+                }
+            }
+        }
+        files.deleteAll();
+        final List<Target> targets = new ArrayList<>();
+        for (final Copy copy : kept) {
+            boolean sure;
+            try {
+                final ProjectFieldsRead now =
+                        ProjectFieldsRead.read(
+                                call,
+                                new References.Project(
+                                        copy.owner.owner(), false, copy.owner.number()),
+                                pace);
+                sure = !now.updatedAt().isAfter(known(copy));
+            } catch (final ForgeIssuesRefused e) {
+                sure = false;
+            }
+            targets.add(new Target(copy, sure));
+        }
+        return targets;
+    }
+
+    /**
+     * Lays issues a write left, as read back, on a copy: keeps a new copy holding them in the old
+     * one's place, which stays as it was for the reads under way on it, and writes it to its file.
+     *
+     * @param call The call.
+     * @param target The copy and whether only the adapter's writes changed its board.
+     * @param look The board's fields as read after the write.
+     * @param references The issues written.
+     * @param placed What the read back found of each, in order; null where GitHub shows none.
+     */
+    void lay(
+            final IssueCall call,
+            final Target target,
+            final ProjectFieldsRead look,
+            final List<String> references,
+            final List<BoardIssueReads.@Nullable Placed> placed) {
+        final Copy old = target.copy();
+        final Map<String, BoardIssueReads.Placed> byId = new LinkedHashMap<>();
+        final Map<String, Instant> goneAt = new HashMap<>();
+        final Set<String> goneIds = new HashSet<>();
+        final Set<String> goneReferences = new HashSet<>();
+        for (int at = 0; at < references.size(); at++) {
+            final BoardIssueReads.@Nullable Placed one = placed.get(at);
+            if (one == null) {
+                goneReferences.add(references.get(at).toLowerCase(Locale.ROOT));
+            } else if (one.itemId() == null) {
+                goneIds.add(one.issueId());
+                goneAt.put(one.issueId(), later(look.updatedAt(), one.newest()));
+            } else {
+                byId.put(one.issueId(), one);
+            }
+        }
+        final Instant at = look.updatedAt();
+        final Instant now = pace.clock().instant();
+        final Copy made = new Copy(newId(), old.owner, old.generation, look, old.readAt);
+        old.lock.lock();
+        try {
+            if (old.superseded) {
+                return;
+            }
+            made.laid.putAll(old.laid);
+            for (int index = 0; index < old.issues.size(); index++) {
+                final String id = old.ids.get(index);
+                final TrackerIssue issue = old.issues.get(index);
+                final BoardIssueReads.@Nullable Placed one = byId.get(id);
+                if (one != null) {
+                    add(made, id, one.issue());
+                } else if (goneIds.contains(id)
+                        || goneReferences.contains(issue.reference().toLowerCase(Locale.ROOT))) {
+                    made.laid.put(
+                            id,
+                            new Laid(id, "", issue.reference(), null, goneAt.getOrDefault(id, at)));
+                } else {
+                    add(made, id, issue);
+                }
+            }
+            made.itemIds.addAll(old.itemIds);
+            made.checked = old.checked;
+            made.unchecked = old.unchecked;
+            made.sure = old.sure && target.sure();
+        } finally {
+            old.lock.unlock();
+        }
+        for (final BoardIssueReads.Placed one : byId.values()) {
+            final String itemId = Objects.requireNonNull(one.itemId());
+            if (!made.seenIssues.contains(one.issueId())) {
+                // The planner orders a board itself, so an issue added stands at the end.
+                add(made, one.issueId(), one.issue());
+            }
+            made.itemIds.add(itemId);
+            made.laid.put(
+                    one.issueId(),
+                    new Laid(
+                            one.issueId(),
+                            itemId,
+                            one.issue().reference(),
+                            one.issue(),
+                            later(at, one.newest())));
+        }
+        made.done = true;
+        made.used = now;
+        if (made.bytes > MOST_COPY_BYTES) {
+            tooLarge(old);
+            return;
+        }
+        made.lock.lock();
+        try {
+            synchronized (this) {
+                if (old.superseded || old.generation != generation) {
+                    return;
+                }
+                old.superseded = true;
+                copies.put(made.id, made);
+                drop(now);
+            }
+            persist(call, made);
+        } finally {
+            made.lock.unlock();
+        }
+    }
+
+    /**
+     * Lays the issues a write through the adapter touched on every copy kept for it, each read back
+     * with its board once, 100 a request; a copy they could not be read back for owes them, and the
+     * next look at its board reads them by name before it answers.
+     *
+     * @param call The call.
+     * @param targets The copies {@link #beforeWrite} kept.
+     * @param references The issues written.
+     */
+    void afterWrite(
+            final IssueCall call, final List<Target> targets, final List<String> references) {
+        if (references.isEmpty()) {
+            return;
+        }
+        for (final Target target : targets) {
+            try {
+                readBack(call, target, references);
+            } catch (final RuntimeException e) {
+                synchronized (this) {
+                    final List<String> owes =
+                            owed.computeIfAbsent(target.copy().owner, any -> new ArrayList<>());
+                    references.stream().filter(one -> !owes.contains(one)).forEach(owes::add);
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads by name what a board's copies owe from a write whose read back failed, and lays it on
+     * them, before a read answers from them.
+     *
+     * @param call The call.
+     * @param holder The salted digest of the call's credential.
+     * @param project The board.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names; they stay owed.
+     */
+    void settle(final IssueCall call, final String holder, final References.Project project) {
+        final Owner owner = new Owner(call.web(), holder, project.owner(), project.number());
+        final List<String> owes;
+        final List<Copy> kept = new ArrayList<>();
+        synchronized (this) {
+            final @Nullable List<String> listed = owed.get(owner);
+            if (listed == null) {
+                return;
+            }
+            owes = List.copyOf(listed);
+            for (final Copy copy : copies.values()) {
+                if (copy.owner.equals(owner) && !copy.superseded && !copy.delta && copy.done) {
+                    kept.add(copy);
+                }
+            }
+        }
+        for (final Copy copy : kept) {
+            readBack(call, new Target(copy, false), owes);
+        }
+        synchronized (this) {
+            owed.remove(owner);
+        }
+    }
+
+    private void readBack(
+            final IssueCall call, final Target target, final List<String> references) {
+        final Copy copy = target.copy();
+        final ProjectFieldsRead look =
+                ProjectFieldsRead.read(
+                        call,
+                        new References.Project(copy.owner.owner(), false, copy.owner.number()),
+                        pace);
+        final List<BoardIssueReads.@Nullable Placed> placed =
+                backReads.readBack(call, look, references);
+        lay(call, target, look, references, placed);
+    }
+
+    /**
+     * Returns what writes through the adapter laid on a copy since its time, when nothing else
+     * changed the board meanwhile and its time is still the one read after the last of them.
+     *
+     * @param copy The copy a token's read was answered from.
+     * @param look The board's fields as just read.
+     * @return The issues laid, or null when the board must be asked what changed.
+     */
+    @Nullable List<Laid> laidOnly(final Copy copy, final ProjectFieldsRead look) {
+        copy.lock.lock();
+        try {
+            if (copy.laid.isEmpty() || !copy.sure || look.updatedAt().isAfter(known(copy))) {
+                return null;
+            }
+            return List.copyOf(copy.laid.values());
+        } finally {
+            copy.lock.unlock();
+        }
+    }
+
+    /**
+     * The board's latest time a copy accounts for: its fields' time, or that of the latest issue a
+     * write through the adapter laid on it; GitHub may show the board's own time later than the
+     * read back after a write saw it. Under the copy's lock or on a copy no longer changed.
+     */
+    private static Instant known(final Copy copy) {
+        Instant known = copy.fields.updatedAt();
+        for (final Laid one : copy.laid.values()) {
+            known = later(known, one.at());
+        }
+        return known;
+    }
+
+    private static Instant later(final Instant one, final Instant other) {
+        return other.isAfter(one) ? other : one;
+    }
+
+    /**
+     * {@return what writes through the adapter laid on a copy since its time}
+     *
+     * @param copy The copy.
+     */
+    List<Laid> laid(final Copy copy) {
+        copy.lock.lock();
+        try {
+            return List.copyOf(copy.laid.values());
+        } finally {
+            copy.lock.unlock();
+        }
     }
 
     /**

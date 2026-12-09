@@ -94,6 +94,9 @@ final class BoardReads {
         final BoardChanges.Key key = key(call, scope, BoardSide.BOARD, "");
         final Cursor at;
         if (cursor == null) {
+            if (!project.user()) {
+                copies.settle(call, key.holder(), project);
+            }
             if (since != null && !project.user() && copies.checkDue(call, key.holder(), project)) {
                 // A link made with no time moving shows only in a check of the board's stamps, so
                 // a read with a token is told of the board whole once a check finds it otherwise.

@@ -77,11 +77,11 @@ final class ScaleRig implements AutoCloseable {
     static final int WHOLE_PAGES = (SHAPE.items() + 99) / 100;
 
     /**
-     * The most item page requests a step asks without walking the board: a delta asks the items its
-     * filter names, a few pages, where a walk of the items or their stamps asks every page, here
-     * {@link #WHOLE_PAGES}; half of them is a walk.
+     * The most item page requests a step asks without walking the board: what a delta asks, the
+     * items its filter names. A looser line would hide a partial walk, the fault this test is
+     * after.
      */
-    static final int MOST_ITEM_PAGES = WHOLE_PAGES / 2;
+    static final int MOST_ITEM_PAGES = 3;
 
     /** Every whole answer the adapter gave in this JVM, with the log lines of its call. */
     static final List<Answered> ANSWERED = Collections.synchronizedList(new ArrayList<>());

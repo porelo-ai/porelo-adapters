@@ -42,10 +42,10 @@ final class UnlistedReads {
 
     /**
      * The most repositories read at once: a quiet board's lists each cost one request's time, so a
-     * board of two dozen repositories answers in two rounds; GitHub's secondary limit, should it
-     * answer, turns the rest to one at a time.
+     * board of two dozen repositories answers in one round; GitHub allows a hundred requests in
+     * flight, and its secondary limit, should it answer, turns the rest to one at a time.
      */
-    static final int MOST_AT_ONCE = 12;
+    static final int MOST_AT_ONCE = 24;
 
     /** The most reads held for their follow-up pages. */
     static final int MOST_HELD = 8;

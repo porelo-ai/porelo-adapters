@@ -81,9 +81,9 @@ class GitHubBoardScaleTest {
             final var first = rig.measure("whole read without a copy", rig::wholeRead);
             first.get();
             rig.target(
-                    "whole read without a copy, charged ms",
+                    "whole read without a copy, elapsed ms",
                     "recorded only",
-                    first.step().chargedMillis(),
+                    first.step().elapsedMillis(),
                     true);
             final var second = rig.measure("second whole read right after", rig::wholeRead);
             second.get();
@@ -112,16 +112,16 @@ class GitHubBoardScaleTest {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
             final var poll = rig.measure("quiet poll", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final long charged = poll.step().chargedMillis();
+            final long charged = poll.step().elapsedMillis();
             rig.target("board's answer to the quiet poll", "unchanged", answer.answer(), true);
             rig.target(
-                    "quiet poll, charged ms",
+                    "quiet poll, elapsed ms",
                     "under " + QUIET_POLL_MILLIS,
                     charged,
                     charged < QUIET_POLL_MILLIS);
             assertThat(charged)
                     .as(
-                            "charged ms of a quiet poll: target under %d, was %d (%d over)",
+                            "elapsed ms of a quiet poll: target under %d, was %d (%d over)",
                             QUIET_POLL_MILLIS, charged, charged - QUIET_POLL_MILLIS + 1)
                     .isLessThan(QUIET_POLL_MILLIS);
         }
@@ -146,9 +146,9 @@ class GitHubBoardScaleTest {
                             .toList();
             final int pages = poll.step().itemPages();
             rig.target(
-                    "poll after a person's move, charged ms",
+                    "poll after a person's move, elapsed ms",
                     "recorded only",
-                    poll.step().chargedMillis(),
+                    poll.step().elapsedMillis(),
                     true);
             rig.target(
                     "board's answer",
@@ -216,11 +216,11 @@ class GitHubBoardScaleTest {
             final List<BoardOutcome> outcomes = write.get();
             final var poll = rig.measure("poll after the write", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final long charged = write.step().chargedMillis();
+            final long charged = write.step().elapsedMillis();
             final int requests = write.step().requests();
             final @Nullable String shown = shownStatus(answer, issue.reference());
             rig.target(
-                    "write, charged ms",
+                    "write, elapsed ms",
                     "under " + ONE_MOVE_MILLIS,
                     charged,
                     charged < ONE_MOVE_MILLIS);
@@ -246,7 +246,7 @@ class GitHubBoardScaleTest {
                     .containsExactly(BoardOutcome.Outcome.DONE);
             soft.assertThat(charged)
                     .as(
-                            "charged ms of one move: target under %d, was %d (%d over)",
+                            "elapsed ms of one move: target under %d, was %d (%d over)",
                             ONE_MOVE_MILLIS, charged, charged - ONE_MOVE_MILLIS + 1)
                     .isLessThan(ONE_MOVE_MILLIS);
             soft.assertThat(requests)
@@ -319,7 +319,7 @@ class GitHubBoardScaleTest {
             final List<String> made = story.get();
             final var poll = rig.measure("poll after the story", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final long charged = write.step().chargedMillis();
+            final long charged = write.step().elapsedMillis();
             final @Nullable TrackerIssue shown =
                     answer.issues().stream()
                             .filter(issue -> issue.reference().equals(made.getFirst()))
@@ -327,14 +327,14 @@ class GitHubBoardScaleTest {
                             .orElse(null);
             final List<String> children = shown == null ? List.of() : shown.children();
             rig.target(
-                    "forty moves, charged ms",
+                    "forty moves, elapsed ms",
                     "under " + STORY_MOVE_MILLIS,
                     charged,
                     charged < STORY_MOVE_MILLIS);
             rig.target(
-                    "story and five sub-issues, charged ms",
+                    "story and five sub-issues, elapsed ms",
                     "recorded only",
-                    story.step().chargedMillis(),
+                    story.step().elapsedMillis(),
                     true);
             rig.target(
                     "next poll shows the story with its five children",
@@ -350,7 +350,7 @@ class GitHubBoardScaleTest {
                     .containsOnly(BoardOutcome.Outcome.DONE);
             soft.assertThat(charged)
                     .as(
-                            "charged ms of forty moves: target under %d, was %d (%d over)",
+                            "elapsed ms of forty moves: target under %d, was %d (%d over)",
                             STORY_MOVE_MILLIS, charged, charged - STORY_MOVE_MILLIS + 1)
                     .isLessThan(STORY_MOVE_MILLIS);
             soft.assertThat(children)
@@ -390,7 +390,7 @@ class GitHubBoardScaleTest {
             final var poll =
                     rig.measure("poll after a restart, with the old token", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final long charged = poll.step().chargedMillis();
+            final long charged = poll.step().elapsedMillis();
             final int pages = poll.step().itemPages();
             rig.target(
                     "board's answer",
@@ -403,7 +403,7 @@ class GitHubBoardScaleTest {
                     pages,
                     pages <= MOST_ITEM_PAGES);
             rig.target(
-                    "poll after a restart, charged ms",
+                    "poll after a restart, elapsed ms",
                     "under " + RESTART_POLL_MILLIS,
                     charged,
                     charged < RESTART_POLL_MILLIS);
@@ -415,7 +415,7 @@ class GitHubBoardScaleTest {
                     .isLessThanOrEqualTo(MOST_ITEM_PAGES);
             soft.assertThat(charged)
                     .as(
-                            "charged ms of a restarted adapter's poll: target under %d, was %d (%d over)",
+                            "elapsed ms of a restarted adapter's poll: target under %d, was %d (%d over)",
                             RESTART_POLL_MILLIS, charged, charged - RESTART_POLL_MILLIS + 1)
                     .isLessThan(RESTART_POLL_MILLIS);
             soft.assertAll();
@@ -595,13 +595,13 @@ class GitHubBoardScaleTest {
                 .as(
                         "the outcome of a poll into a %s: target %s, or an answer with at most %d"
                                 + " item page requests; was %s with %d item page requests (%d"
-                                + " charged ms)",
+                                + " elapsed ms)",
                         fault,
                         expected.wire(),
                         MOST_ITEM_PAGES,
                         refusal,
                         firstPages,
-                        first.step().chargedMillis())
+                        first.step().elapsedMillis())
                 .isTrue();
         soft.assertThat(answer.answer())
                 .as(

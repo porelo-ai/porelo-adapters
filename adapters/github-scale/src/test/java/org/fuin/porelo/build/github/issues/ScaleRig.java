@@ -81,6 +81,12 @@ final class ScaleRig implements AutoCloseable {
      * items its filter names. A looser line would hide a partial walk, the fault this test is
      * after.
      */
+    /**
+     * The share of each charged time the fake waits, so requests sent at once overlap and its
+     * longest chain is measured, not overstated; the fake's own guidance names 0.05.
+     */
+    static final double WAITING = 0.05;
+
     static final int MOST_ITEM_PAGES = 3;
 
     /** Every whole answer the adapter gave in this JVM, with the log lines of its call. */
@@ -119,6 +125,8 @@ final class ScaleRig implements AutoCloseable {
      * @param notModified The 304s.
      * @param bytes The answers' body bytes.
      * @param chargedMillis The time GitHub would have taken, every request added up.
+     * @param elapsedMillis What the program waited for GitHub: the longest chain of requests, those
+     *     sent at once side by side.
      * @param wallMillis The time the step took here.
      * @param itemPages The requests that read the board's items: GraphQL item and stamp pages and
      *     REST item pages answered whole.
@@ -130,6 +138,7 @@ final class ScaleRig implements AutoCloseable {
             int notModified,
             long bytes,
             long chargedMillis,
+            long elapsedMillis,
             long wallMillis,
             int itemPages) {}
 
@@ -213,7 +222,7 @@ final class ScaleRig implements AutoCloseable {
                 BoardGenerator.generate(
                         ORG, 1, SHAPE, SEED, Clock.offset(Clock.systemUTC(), SETTLED.negated()));
         Edits.advance(board, SETTLED);
-        this.github = FakeGitHub.start(board, CostModel.measured());
+        this.github = FakeGitHub.start(board, CostModel.measured().waiting(WAITING));
         this.clock = new BoardClock(board);
         this.issues = adapter();
     }
@@ -273,7 +282,7 @@ final class ScaleRig implements AutoCloseable {
             failure = e;
         }
         final long wall = (System.nanoTime() - started) / 1_000_000;
-        final Step figures = figures(step, github.served(), wall);
+        final Step figures = figures(step, github.served(), github.elapsed().toMillis(), wall);
         steps.add(figures);
         return new Outcome<>(value, failure, figures);
     }
@@ -288,7 +297,8 @@ final class ScaleRig implements AutoCloseable {
         }
     }
 
-    private Step figures(final String step, final List<Served> served, final long wall) {
+    private Step figures(
+            final String step, final List<Served> served, final long elapsed, final long wall) {
         final Map<String, Integer> kinds = new TreeMap<>();
         int notModified = 0;
         long bytes = 0;
@@ -310,7 +320,8 @@ final class ScaleRig implements AutoCloseable {
             }
         }
         noteUnknown(served);
-        return new Step(step, kinds, served.size(), notModified, bytes, charged, wall, itemPages);
+        return new Step(
+                step, kinds, served.size(), notModified, bytes, charged, elapsed, wall, itemPages);
     }
 
     private void noteUnknown(final List<Served> served) {
@@ -461,6 +472,8 @@ final class ScaleRig implements AutoCloseable {
                     .append(step.bytes())
                     .append(", \"chargedMillis\": ")
                     .append(step.chargedMillis())
+                    .append(", \"elapsedMillis\": ")
+                    .append(step.elapsedMillis())
                     .append(", \"wallMillis\": ")
                     .append(step.wallMillis())
                     .append(", \"itemPageRequests\": ")

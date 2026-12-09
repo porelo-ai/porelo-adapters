@@ -612,4 +612,29 @@ public final class FakeGitHubProjects implements GitHubProjects {
             final String a0, final List<String> a1) {
         throw new UnsupportedOperationException("issueComments is not scripted in this fake");
     }
+
+    /**
+     * How the next {@code changeIssues} calls answer, one function per call, in order; with none
+     * left, every change is saved with no value.
+     */
+    public final java.util.Deque<
+                    java.util.function.Function<List<GitHubGraphQl.ItemChange>, Batch<String>>>
+            changeAnswers = new java.util.ArrayDeque<>();
+
+    @Override
+    public Batch<String> changeIssues(
+            final String token,
+            final String projectId,
+            final List<GitHubGraphQl.ItemChange> changes) {
+        asked("changeIssues", token, projectId, List.copyOf(changes));
+        final var answer = changeAnswers.poll();
+        if (answer != null) {
+            return answer.apply(changes);
+        }
+        final List<Batch.Outcome<String>> outcomes = new ArrayList<>();
+        for (int i = 0; i < changes.size(); i++) {
+            outcomes.add(Batch.Outcome.of(""));
+        }
+        return new Batch<>(outcomes, null, Duration.ofSeconds(1));
+    }
 }

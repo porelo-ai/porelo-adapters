@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssuePage;
@@ -72,6 +73,8 @@ final class UnlistedReads {
 
     private final Map<String, Held> held = new LinkedHashMap<>();
 
+    private final Consumer<String> log;
+
     /**
      * Constructor.
      *
@@ -80,9 +83,26 @@ final class UnlistedReads {
      * @param changes The board's change tokens, whose key names the call's credential.
      */
     UnlistedReads(final Pace pace, final BoardReads reads, final BoardChanges changes) {
+        this(pace, reads, changes, line -> {});
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param pace The pace every request goes through, whose clock times the held reads.
+     * @param reads Reads one repository's list.
+     * @param changes The board's change tokens, whose key names the call's credential.
+     * @param log Takes one line per first page: where its time went.
+     */
+    UnlistedReads(
+            final Pace pace,
+            final BoardReads reads,
+            final BoardChanges changes,
+            final Consumer<String> log) {
         this.pace = pace;
         this.reads = reads;
         this.changes = changes;
+        this.log = log;
     }
 
     /** What a read holds for its follow-up pages. */
@@ -122,8 +142,14 @@ final class UnlistedReads {
         }
         // The board is looked at before any list, so one GitHub does not show fails the call.
         final References.Project project = References.project(board);
+        final long start = System.nanoTime();
         call.meter().during(() -> changes.fields(call, project));
-        final List<Listed> all = readAll(call, board, scopes, since);
+        final long looked = System.nanoTime();
+        final Map<String, Long> times = new java.util.concurrent.ConcurrentHashMap<>();
+        final java.util.concurrent.atomic.AtomicLong membersTook =
+                new java.util.concurrent.atomic.AtomicLong(-1);
+        final List<Listed> all = readAll(call, board, scopes, since, times, membersTook);
+        log.accept(times(looked - start, membersTook.get(), times, System.nanoTime() - start));
         final List<TrackerIssue> issues = new ArrayList<>();
         final List<UnlistedList> lists = new ArrayList<>();
         long bytes = 0;
@@ -234,8 +260,19 @@ final class UnlistedReads {
             final IssueCall call,
             final String board,
             final List<String> scopes,
-            final Map<String, String> since) {
-        final Members members = new Members(() -> reads.boardMembers(call, board, scopes));
+            final Map<String, String> since,
+            final Map<String, Long> times,
+            final java.util.concurrent.atomic.AtomicLong membersTook) {
+        final Members members =
+                new Members(
+                        () -> {
+                            final long asked = System.nanoTime();
+                            try {
+                                return reads.boardMembers(call, board, scopes);
+                            } finally {
+                                membersTook.set(System.nanoTime() - asked);
+                            }
+                        });
         final Semaphore slots = new Semaphore(MOST_AT_ONCE);
         final AtomicBoolean oneAtATime = new AtomicBoolean();
         final ReentrantLock alone = new ReentrantLock();
@@ -248,8 +285,10 @@ final class UnlistedReads {
                                 () ->
                                         call.meter()
                                                 .during(
-                                                        () ->
-                                                                slotted(
+                                                        () -> {
+                                                            final long began = System.nanoTime();
+                                                            try {
+                                                                return slotted(
                                                                         call,
                                                                         scope,
                                                                         board,
@@ -257,7 +296,13 @@ final class UnlistedReads {
                                                                         members,
                                                                         slots,
                                                                         oneAtATime,
-                                                                        alone))));
+                                                                        alone);
+                                                            } finally {
+                                                                times.put(
+                                                                        scope,
+                                                                        System.nanoTime() - began);
+                                                            }
+                                                        })));
             }
             final List<Listed> all = new ArrayList<>();
             for (final Future<Listed> future : futures) {
@@ -289,6 +334,33 @@ final class UnlistedReads {
             }
             throw new IllegalStateException(cause);
         }
+    }
+
+    /** Where a first page's time went: the board's look, its members, the slowest lists. */
+    private static String times(
+            final long look, final long members, final Map<String, Long> lists, final long all) {
+        final StringBuilder line =
+                new StringBuilder("unlisted times: look ")
+                        .append(look / 1_000_000)
+                        .append(" ms, members ")
+                        .append(members < 0 ? "not asked" : members / 1_000_000 + " ms")
+                        .append(", lists");
+        lists.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(5)
+                .forEach(
+                        each ->
+                                line.append(' ')
+                                        .append(each.getKey().replaceFirst("^https://[^/]+/", ""))
+                                        .append(' ')
+                                        .append(each.getValue() / 1_000_000)
+                                        .append(" ms"));
+        return line.append(" of ")
+                .append(lists.size())
+                .append(", all ")
+                .append(all / 1_000_000)
+                .append(" ms")
+                .toString();
     }
 
     /**

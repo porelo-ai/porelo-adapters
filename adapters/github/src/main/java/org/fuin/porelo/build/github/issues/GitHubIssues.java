@@ -97,7 +97,7 @@ public final class GitHubIssues implements IssuesReader {
         this.reads = new IssueReads(pace);
         this.copies = new BoardCopies(pace, files);
         this.board = new BoardReads(pace, changes, copies);
-        this.lists = new UnlistedReads(pace, board, changes);
+        this.lists = new UnlistedReads(pace, board, changes, log);
         this.boardIssues = new BoardIssueReads(pace);
         this.writes = new IssueWrites(pace, reads::issue);
         this.boardWrites = new BoardWrites(pace, reads::issue);

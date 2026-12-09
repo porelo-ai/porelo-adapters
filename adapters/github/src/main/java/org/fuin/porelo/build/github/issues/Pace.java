@@ -90,6 +90,15 @@ public class Pace {
         /** Counts the holds set, so an answer to a request begun before a hold does not end it. */
         private long holds;
 
+        /** The refusals naming no wait since GitHub last answered; each doubles the next hold. */
+        private int unnamed;
+
+        /** Whether a hold ended and no request has been answered since. */
+        private boolean afterHold;
+
+        /** Whether the one request sent after a hold has not been answered yet. */
+        private boolean probing;
+
         /** The requests GitHub last said are left, or null before an answer said so. */
         private @Nullable Long remaining;
 
@@ -222,12 +231,14 @@ public class Pace {
     private <T> T read(final String key, final CallMeter meter, final Supplier<T> read) {
         final Limit limit;
         final long began;
+        final boolean probe;
         synchronized (shared) {
             limit = limit(key);
             final Duration held = heldFor(limit);
             if (held != null) {
                 throw rateLimited(held);
             }
+            probe = admit(limit);
             began = limit.holds;
         }
         final T answer;
@@ -237,6 +248,8 @@ public class Pace {
         } catch (final GitHubException e) {
             meter.answered(null);
             throw limited(limit, e, false);
+        } finally {
+            settle(limit, probe);
         }
         meter.answered(answer);
         answered(limit, answer, began);
@@ -312,12 +325,22 @@ public class Pace {
                 }
             }
         }
+        final boolean probe;
+        synchronized (shared) {
+            final Duration held = heldFor(limit);
+            if (held != null) {
+                throw rateLimited(held);
+            }
+            probe = admit(limit);
+        }
         final T answer;
         try {
             answer = write.get();
         } catch (final GitHubException e) {
             call.meter().answered(null);
             throw limited(limit, e, creates);
+        } finally {
+            settle(limit, probe);
         }
         ReadFault.Provided.written();
         call.meter().answered(answer);
@@ -389,6 +412,8 @@ public class Pace {
             if (limit.holds != began) {
                 return;
             }
+            limit.unnamed = 0;
+            limit.afterHold = false;
             @Nullable Long left = null;
             @Nullable Instant reset = null;
             final @Nullable RateLimit headers =
@@ -475,9 +500,13 @@ public class Pace {
      */
     private Duration spent(final Limit limit, final @Nullable Duration wait) {
         final Instant now = shared.clock.instant();
-        // A wait of nothing is no wait GitHub named, and an endless one would hold for good.
-        final Duration named =
-                wait == null || wait.isNegative() || wait.isZero() ? withoutAWord : wait;
+        // A wait of nothing is no wait GitHub named, and an endless one would hold for good; one
+        // named by nobody doubles on each repeat, so a burst renewing GitHub's window backs off.
+        final boolean none = wait == null || wait.isNegative() || wait.isZero();
+        final Duration named = wait == null || none ? doubled(limit.unnamed) : wait;
+        if (none) {
+            limit.unnamed++;
+        }
         final Instant until = now.plus(named.compareTo(MOST_HOLD) > 0 ? MOST_HOLD : named);
         limit.holds++;
         final Instant before = limit.heldUntil;
@@ -497,9 +526,46 @@ public class Pace {
         final Duration left = Duration.between(shared.clock.instant(), until);
         if (!left.isPositive()) {
             limit.heldUntil = null;
+            limit.afterHold = true;
             return null;
         }
         return left;
+    }
+
+    /**
+     * Lets a request go: after a hold only one, until GitHub answers it; the caller holds the lock.
+     *
+     * @return Whether it is the one request after a hold.
+     * @throws ForgeIssuesRefused RateLimited for a second while that one is under way.
+     */
+    private boolean admit(final Limit limit) {
+        if (!limit.afterHold) {
+            return false;
+        }
+        if (limit.probing) {
+            throw rateLimited(Duration.ofSeconds(1));
+        }
+        limit.probing = true;
+        return true;
+    }
+
+    /** Ends the one request after a hold, answered or refused, so the next may go. */
+    private void settle(final Limit limit, final boolean probe) {
+        if (!probe) {
+            return;
+        }
+        synchronized (shared) {
+            limit.probing = false;
+        }
+    }
+
+    /** The hold for a refusal naming no wait: doubled for each before it, at most an hour. */
+    private Duration doubled(final int before) {
+        Duration hold = withoutAWord;
+        for (int i = 0; i < before && hold.compareTo(MOST_HOLD) < 0; i++) {
+            hold = hold.multipliedBy(2);
+        }
+        return hold;
     }
 
     /**

@@ -1,0 +1,2 @@
+title: The GitHub adapter doubles its hold on each rate-limit refusal that names no wait (60, 120, 240 seconds, at most an hour) and sends one request alone after a hold before the others, so a burst no longer renews GitHub's secondary limit.
+type: fixed

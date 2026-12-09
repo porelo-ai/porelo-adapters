@@ -161,6 +161,40 @@ class PaceTest {
     }
 
     @Test
+    void aRefusalWithoutAWaitRepeatedRightAfterItsHoldDoublesTheHold() {
+        // Harm: GitHub's secondary limit renewed every minute by the burst that waits it out, so
+        // the
+        // adapter never leaves it.
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+        clock.pass(Duration.ofSeconds(60));
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 120);
+        clock.pass(Duration.ofSeconds(120));
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 240);
+        clock.pass(Duration.ofSeconds(240));
+
+        assertThat(pace.read(call, sending)).as("an answer after the hold").isEqualTo("answered");
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+    }
+
+    @Test
+    void afterAHoldOneRequestGoesAloneUntilGitHubAnswersIt() {
+        // Harm: every waiting read sent at once the moment a hold ends, the burst that renews it.
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(Duration.ZERO))), 60);
+        clock.pass(Duration.ofSeconds(60));
+        final List<String> during = new ArrayList<>();
+
+        pace.read(
+                call,
+                () -> {
+                    assertRateLimited(() -> during.add(pace.read(call, sending)), 1);
+                    return "first";
+                });
+
+        assertThat(during).as("nothing sent beside the first").isEmpty();
+        assertThat(pace.read(call, sending)).as("all go once it answered").isEqualTo("answered");
+    }
+
+    @Test
     void aWaitLongerThanAnHourHoldsAnHour() {
         // Harm: a malformed wait holding the adapter for days, or overflowing the clock.
         assertRateLimited(
@@ -482,6 +516,7 @@ class PaceTest {
 
         assertRateLimited(() -> slow.read(call, sending), 60);
         clock.pass(Duration.ofSeconds(60));
+        assertThat(slow.read(call, sending)).as("answered after the hold").isEqualTo("answered");
         assertRateLimited(() -> slow.read(call, failing(rateLimited(Duration.ZERO))), 120);
     }
 }

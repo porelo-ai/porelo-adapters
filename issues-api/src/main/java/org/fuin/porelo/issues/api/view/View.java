@@ -4,11 +4,11 @@ import java.util.List;
 import java.util.Set;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
-import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.model.ScopeRef;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One thing a caller wants read, said as what it needs and never as a request to the tracker. Every
@@ -29,8 +29,19 @@ public sealed interface View<R> {
     /** Every item of the board: for opening a board and for a reload a person asks for. */
     record WholeBoard() implements View<BoardContent> {}
 
-    /** The open issues of the board's scopes that are no items of the board. */
-    record Unlisted() implements View<List<Issue>> {}
+    /**
+     * The open issues of the board's scopes that are no items of the board, whole or as what
+     * changed since a token.
+     *
+     * @param since the token of an earlier {@link UnlistedContent}, or null for every such issue
+     */
+    record Unlisted(@Nullable ChangeToken since) implements View<UnlistedContent> {
+
+        /** Every such issue, with a token for the next question. */
+        public Unlisted() {
+            this(null);
+        }
+    }
 
     /**
      * Issues by name, with the issues around them a rule needs. This is the read of every change:

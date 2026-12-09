@@ -322,6 +322,32 @@ class BoardChangesTest {
     }
 
     @Test
+    void aQuietRepositoryListAsksAllItsKeptPagesAtOnce() {
+        // Harm: a quiet poll of a board with many repositories taking seconds, every page of every
+        // list asked after the one before, while the person waits on the window.
+        rest.openIssuePages.put(
+                "acme/widgets",
+                List.of(
+                        new FakeGitHub.TaggedPage("\"p1\"", 100),
+                        new FakeGitHub.TaggedPage("\"p2\"", 100),
+                        new FakeGitHub.TaggedPage("\"p3\"", 5)));
+        final String token = changes.mark(call, unlisted);
+        final java.util.concurrent.CyclicBarrier together =
+                new java.util.concurrent.CyclicBarrier(3);
+        rest.onConditionalIssues =
+                () -> {
+                    try {
+                        together.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (final Exception e) {
+                        throw new IllegalStateException("the pages were not asked at once", e);
+                    }
+                };
+
+        assertThat(look(call, unlisted, token)).as("nothing changed").isTrue();
+        assertThat(together.isBroken()).as("all three pages were in flight together").isFalse();
+    }
+
+    @Test
     void aRepositoryTokenIsJudgedByTheNextAdapterProcessFromItsOpenIssues() {
         // Harm: an issue opened, closed, transferred or deleted while the adapter restarted kept
         // as it was, or every start reading every repository whole.

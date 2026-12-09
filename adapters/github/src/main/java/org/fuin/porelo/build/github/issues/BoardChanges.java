@@ -71,6 +71,16 @@ public class BoardChanges {
     /** The issues one page asks for, as many as GitHub gives. */
     static final int PAGE_SIZE = 100;
 
+    /**
+     * The most kept pages asked at once over all lists: a 304 costs GitHub's latency and no points,
+     * and GitHub allows a hundred requests in flight.
+     */
+    static final int PAGES_AT_ONCE = 24;
+
+    /** The slots of {@link #PAGES_AT_ONCE}, shared by every look of this process. */
+    private final java.util.concurrent.Semaphore pageSlots =
+            new java.util.concurrent.Semaphore(PAGES_AT_ONCE);
+
     /** The longest token Porelo gives back. */
     static final int MOST_TOKEN_LENGTH = 256;
 
@@ -924,6 +934,8 @@ public class BoardChanges {
         final List<PageTag> pages = new ArrayList<>();
         final List<Issue> issues = new ArrayList<>();
         final Set<String> seen = new HashSet<>();
+        final List<java.util.concurrent.@Nullable Future<Answer>> asked =
+                stop && before.size() > 1 ? askedAtOnce(call, source, before) : List.of();
         boolean changed = false;
         @Nullable String at = null;
         for (int index = 0; index < MOST_PAGES; index++) {
@@ -932,11 +944,11 @@ public class BoardChanges {
                             ? before.get(index)
                             : null;
             final @Nullable String knownTag = known == null ? null : known.etag();
-            // A full last page may have a page after it that its own tag never shows, so it is
-            // asked whole: the same tag and no next page is no change.
-            final boolean whole = known != null && known.next() == null && known.full();
+            final boolean whole = asksWhole(known);
             final @Nullable String sent = whole ? null : knownTag;
-            final Answer answer = source.ask(call, at, sent);
+            final java.util.concurrent.@Nullable Future<Answer> early =
+                    known != null && index < asked.size() ? asked.get(index) : null;
+            final Answer answer = early != null ? answer(early) : source.ask(call, at, sent);
             final @Nullable String tag = answer.etag();
             final PageTag now;
             if (!answer.changed()) {
@@ -969,6 +981,58 @@ public class BoardChanges {
             at = next;
         }
         return new Walked(pages, true, false, issues);
+    }
+
+    /**
+     * A full last page may have a page after it that its own tag never shows, so it is asked whole:
+     * the same tag and no next page is no change.
+     */
+    private static boolean asksWhole(final @Nullable PageTag known) {
+        return known != null && known.next() == null && known.full();
+    }
+
+    /**
+     * Asks every kept page of a list at once, each with its tag, so a quiet list costs one
+     * request's time rather than one per page; a page whose place moved is asked again in turn.
+     */
+    private List<java.util.concurrent.@Nullable Future<Answer>> askedAtOnce(
+            final IssueCall call, final Asker source, final List<PageTag> before) {
+        final List<java.util.concurrent.@Nullable Future<Answer>> futures = new ArrayList<>();
+        for (final PageTag page : before) {
+            final @Nullable String sent = asksWhole(page) ? null : page.etag();
+            final java.util.concurrent.FutureTask<Answer> task =
+                    new java.util.concurrent.FutureTask<>(
+                            () -> {
+                                pageSlots.acquire();
+                                try {
+                                    return source.ask(call, page.at(), sent);
+                                } finally {
+                                    pageSlots.release();
+                                }
+                            });
+            Thread.ofVirtual().start(task);
+            futures.add(task);
+        }
+        return futures;
+    }
+
+    /** The answer a page asked at once gave, or its failure as the ask in turn would throw it. */
+    private static Answer answer(final java.util.concurrent.Future<Answer> asked) {
+        try {
+            return asked.get();
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw IssueCall.unreachable();
+        } catch (final java.util.concurrent.ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException failure) {
+                throw failure;
+            }
+            if (cause instanceof Error failure) {
+                throw failure;
+            }
+            throw new IllegalStateException(cause);
+        }
     }
 
     /** Digests which open issues a repository holds, in the order of their ids. */

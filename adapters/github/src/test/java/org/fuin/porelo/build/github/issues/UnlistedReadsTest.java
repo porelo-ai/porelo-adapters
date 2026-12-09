@@ -310,12 +310,15 @@ class UnlistedReadsTest {
     }
 
     @Test
-    void atMostFourRepositoriesAreReadAtOnce() {
+    void atMostTheBoundOfRepositoriesAreReadAtOnce() {
         // Harm: more concurrent requests than GitHub's secondary limit takes.
-        for (int repository = 1; repository <= 8; repository++) {
+        final int bound = UnlistedReads.MOST_AT_ONCE;
+        final int[] all = new int[2 * bound];
+        for (int repository = 1; repository <= all.length; repository++) {
             repository(repository, 1);
+            all[repository - 1] = repository;
         }
-        final CountDownLatch four = new CountDownLatch(4);
+        final CountDownLatch four = new CountDownLatch(bound);
         final AtomicInteger active = new AtomicInteger();
         final AtomicInteger most = new AtomicInteger();
         onList =
@@ -331,18 +334,20 @@ class UnlistedReadsTest {
                     active.decrementAndGet();
                 };
 
-        final UnlistedPage page =
-                lists().page(call(TOKEN), BOARD, scopes(1, 2, 3, 4, 5, 6, 7, 8), Map.of(), null);
+        final UnlistedPage page = lists().page(call(TOKEN), BOARD, scopes(all), Map.of(), null);
 
-        assertThat(page.lists()).as("all eight read").hasSize(8);
-        assertThat(most.get()).as("four at once, never a fifth").isEqualTo(4);
+        assertThat(page.lists()).as("all read").hasSize(all.length);
+        assertThat(most.get()).as("the bound at once, never one more").isEqualTo(bound);
     }
 
     @Test
     void afterASecondaryLimitTheRestAreReadOneAfterAnotherAndTheLimitedOneAgain() {
         // Harm: reads go on in parallel into a limit GitHub says concurrency caused.
-        for (int repository = 1; repository <= 6; repository++) {
+        final int bound = UnlistedReads.MOST_AT_ONCE;
+        final int[] all = new int[bound + 2];
+        for (int repository = 1; repository <= all.length; repository++) {
             repository(repository, 1);
+            all[repository - 1] = repository;
         }
         scene.rest.failingOnce.put(
                 "issues",
@@ -350,14 +355,14 @@ class UnlistedReadsTest {
                         FailureKind.RATE_LIMITED,
                         "You have exceeded a secondary rate limit",
                         Duration.ofMillis(50)));
-        final CountDownLatch four = new CountDownLatch(4);
+        final CountDownLatch four = new CountDownLatch(bound);
         final AtomicInteger entries = new AtomicInteger();
         final AtomicInteger lateActive = new AtomicInteger();
         final AtomicInteger lateMost = new AtomicInteger();
         onList =
                 repository -> {
                     final int entry = entries.incrementAndGet();
-                    if (entry <= 4) {
+                    if (entry <= bound) {
                         four.countDown();
                         await(four);
                         sleep(100);
@@ -368,14 +373,13 @@ class UnlistedReadsTest {
                     lateActive.decrementAndGet();
                 };
 
-        final UnlistedPage page =
-                lists().page(call(TOKEN), BOARD, scopes(1, 2, 3, 4, 5, 6), Map.of(), null);
+        final UnlistedPage page = lists().page(call(TOKEN), BOARD, scopes(all), Map.of(), null);
 
         assertThat(page.lists())
                 .as("every list answered whole, the limited one on its second try")
                 .allSatisfy(list -> assertThat(list.refused()).isNull())
-                .hasSize(6);
-        assertThat(page.issues()).as("every issue once").hasSize(6);
+                .hasSize(all.length);
+        assertThat(page.issues()).as("every issue once").hasSize(all.length);
         assertThat(lateMost.get()).as("the reads after the limit never overlap").isEqualTo(1);
     }
 

@@ -236,8 +236,15 @@ public final class FakeGitHub implements GitHub {
      * @return Them, in order.
      */
     public List<Call> calls(final String method) {
-        return calls.stream().filter(call -> call.method().equals(method)).toList();
+        synchronized (calls) {
+            return calls.stream().filter(call -> call.method().equals(method)).toList();
+        }
     }
+
+    /**
+     * Run as each conditional read of open issues arrives, before it is answered; null for none.
+     */
+    public volatile @Nullable Runnable onConditionalIssues;
 
     /** The client calls that write; a contract case holds the adapter to the ones it names. */
     private static final java.util.Set<String> WRITES =
@@ -265,7 +272,9 @@ public final class FakeGitHub implements GitHub {
             final String owner,
             final String repo,
             final @Nullable Object... arguments) {
-        calls.add(new Call(method, token, owner, repo, java.util.Arrays.asList(arguments)));
+        synchronized (calls) {
+            calls.add(new Call(method, token, owner, repo, java.util.Arrays.asList(arguments)));
+        }
         if (WRITES.contains(method)) {
             FakedCase.wrote(method);
         }
@@ -1116,6 +1125,10 @@ public final class FakeGitHub implements GitHub {
             final int perPage,
             final @Nullable String etag) {
         asked("issuesIfChanged", token, owner, repo, state, page, perPage, etag);
+        final @Nullable Runnable hook = onConditionalIssues;
+        if (hook != null) {
+            hook.run();
+        }
         final List<TaggedPage> pages = openIssuePages.getOrDefault(owner + "/" + repo, List.of());
         final TaggedPage now =
                 page - 1 < pages.size() ? pages.get(page - 1) : new TaggedPage(EMPTY_PAGE_TAG, 0);

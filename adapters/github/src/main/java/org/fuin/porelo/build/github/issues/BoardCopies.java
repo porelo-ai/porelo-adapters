@@ -1135,7 +1135,77 @@ class BoardCopies {
                         pace);
         final List<BoardIssueReads.@Nullable Placed> placed =
                 backReads.readBack(call, look, references);
-        return lay(call, target, look, references, placed);
+        final List<String> related = related(copy, references, placed);
+        if (related.isEmpty()) {
+            return lay(call, target, look, references, placed);
+        }
+        final List<String> all = new ArrayList<>(references);
+        all.addAll(related);
+        final List<BoardIssueReads.@Nullable Placed> both = new ArrayList<>(placed);
+        both.addAll(backReads.readBack(call, look, related));
+        return lay(call, target, look, all, both);
+    }
+
+    /**
+     * The issues on a copy whose sub-issues a write changed without being written itself: the old
+     * and the new parent of each issue read back, and the sub-issues it gained or lost. GitHub's
+     * board time does not move for a link, so nothing else would tell the next look of them.
+     *
+     * @param copy The copy written to.
+     * @param references The issues written.
+     * @param placed What the read back found of each, in order; null where GitHub shows none.
+     * @return Their references as the copy holds them, each once, none of those written.
+     */
+    static List<String> related(
+            final Copy copy,
+            final List<String> references,
+            final List<BoardIssueReads.@Nullable Placed> placed) {
+        final Set<String> written = new HashSet<>();
+        for (final String reference : references) {
+            written.add(reference.toLowerCase(Locale.ROOT));
+        }
+        final Map<String, TrackerIssue> held = new HashMap<>();
+        copy.lock.lock();
+        try {
+            for (final TrackerIssue issue : copy.issues) {
+                held.put(issue.reference().toLowerCase(Locale.ROOT), issue);
+            }
+        } finally {
+            copy.lock.unlock();
+        }
+        final Set<String> related = new LinkedHashSet<>();
+        for (final BoardIssueReads.@Nullable Placed one : placed) {
+            if (one == null) {
+                continue;
+            }
+            final TrackerIssue now = one.issue();
+            final @Nullable TrackerIssue before =
+                    held.get(now.reference().toLowerCase(Locale.ROOT));
+            final List<@Nullable String> touched = new ArrayList<>();
+            touched.add(now.parent());
+            final Set<String> children = new LinkedHashSet<>(now.children());
+            if (before != null) {
+                touched.add(before.parent());
+                for (final String child : before.children()) {
+                    // A sub-issue on both sides is no change; one on a single side is.
+                    if (!children.remove(child)) {
+                        children.add(child);
+                    }
+                }
+            }
+            touched.addAll(children);
+            for (final @Nullable String reference : touched) {
+                if (reference == null) {
+                    continue;
+                }
+                final String key = reference.toLowerCase(Locale.ROOT);
+                final @Nullable TrackerIssue on = held.get(key);
+                if (on != null && !written.contains(key)) {
+                    related.add(on.reference());
+                }
+            }
+        }
+        return List.copyOf(related);
     }
 
     /**

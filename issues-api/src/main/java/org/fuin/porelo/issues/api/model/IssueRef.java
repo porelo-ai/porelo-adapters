@@ -2,7 +2,7 @@ package org.fuin.porelo.issues.api.model;
 
 /**
  * An issue that stands at the tracker, named as the tracker's people name it, such as {@code
- * porelo-ai/porelo#968} or {@code PORELO-968}.
+ * acme/app#12} or {@code APP-12}.
  *
  * @param value the text, never blank
  */

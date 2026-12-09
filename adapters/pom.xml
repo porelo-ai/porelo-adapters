@@ -90,4 +90,15 @@
             </plugins>
         </pluginManagement>
     </build>
+
+    <profiles>
+        <!-- The real-size test of the GitHub adapter on the forge clients' fake GitHub, which is not published:
+             only a build that asks for it sees the module or its dependency. -->
+        <profile>
+            <id>performance</id>
+            <modules>
+                <module>github-scale</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>

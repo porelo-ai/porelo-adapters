@@ -1,5 +1,6 @@
 package org.fuin.porelo.build.github.issues;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -14,9 +15,11 @@ import org.jspecify.annotations.Nullable;
  * what a write sets a field or an option by.
  *
  * @param projectId The project's node id.
+ * @param updatedAt When GitHub last changed the project: an item added, moved or removed, a value
+ *     set, or an issue on it changed.
  * @param fields The fields by name; a later field of a name GitHub repeats stands for it.
  */
-public record ProjectFieldsRead(String projectId, Map<String, Field> fields) {
+public record ProjectFieldsRead(String projectId, Instant updatedAt, Map<String, Field> fields) {
 
     /** The most pages of fields read, far above any project GitHub lets hold its fields. */
     static final int MOST_PAGES = 20;
@@ -71,6 +74,7 @@ public record ProjectFieldsRead(String projectId, Map<String, Field> fields) {
         final Map<String, Field> fields = new LinkedHashMap<>();
         final Set<String> cursors = new HashSet<>();
         String projectId = "";
+        Instant updatedAt = Instant.EPOCH;
         @Nullable String after = null;
         for (int page = 0; page < MOST_PAGES; page++) {
             final @Nullable String cursor = after;
@@ -90,6 +94,9 @@ public record ProjectFieldsRead(String projectId, Map<String, Field> fields) {
                 throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
             }
             projectId = answer.id();
+            if (page == 0) {
+                updatedAt = answer.updatedAt();
+            }
             if (projectId.isBlank()) {
                 // No write could name the project, so the answer is not one GitHub sends.
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
@@ -103,7 +110,7 @@ public record ProjectFieldsRead(String projectId, Map<String, Field> fields) {
                         new Field(field.id(), field.databaseId(), field.dataType(), options));
             }
             if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
-                return new ProjectFieldsRead(projectId, fields);
+                return new ProjectFieldsRead(projectId, updatedAt, fields);
             }
             after = answer.pageInfo().endCursor();
             if (after == null || after.isBlank()) {

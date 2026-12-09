@@ -87,6 +87,13 @@ public final class IssueScenes {
                                         END,
                                         1)));
             }
+            case "unlisted-github" -> {
+                // The board holds nothing; the repository's one open issue is not on it.
+                clients.projects.projects.put(ORG + "/1", fields());
+                clients.projects.items.put(ORG + "/1", List.of());
+                clients.rest.openIssues.put(REPOSITORY, List.of(restIssue(FakedCase.WEB, 8)));
+                clients.projects.onBoard.put("PVT_1 I_8", offBoard(boardIssue("I_8", 8)));
+            }
             case "board-issues-github" -> {
                 clients.projects.projects.put(ORG + "/1", fields());
                 clients.projects.byNumber.put(

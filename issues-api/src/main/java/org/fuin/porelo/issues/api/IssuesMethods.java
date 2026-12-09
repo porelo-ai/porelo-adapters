@@ -206,6 +206,8 @@ public final class IssuesMethods {
                         answer.put("cursor", answeredCursor(page.cursor()));
                     }
                     answer.put("unchanged", Boolean.valueOf(page.unchanged()));
+                    answer.put("delta", Boolean.valueOf(page.delta()));
+                    answer.put("gone", page.gone());
                     if (page.changes() != null) {
                         answer.put("changes", answeredCursor(page.changes()));
                     }
@@ -216,6 +218,75 @@ public final class IssuesMethods {
                         }
                         answer.put("fields", fields);
                     }
+                    replies.last(answer);
+                });
+
+        server.method(
+                IFACE,
+                "Unlisted",
+                (parameters, replies) -> {
+                    serving(description, "board");
+                    final ForgeAccess access = accessAt(parameters);
+                    final String board = required(parameters, "board");
+                    final List<String> scopes =
+                            shaped("scopes", () -> IssuesWire.texts(parameters, "scopes"));
+                    if (scopes.isEmpty()
+                            || scopes.size() > IssuesProtocol.MAX_UNLISTED_SCOPES
+                            || new java.util.HashSet<>(scopes).size() != scopes.size()) {
+                        throw new VarlinkException(
+                                IssuesProtocol.error(ForgeIssuesRefused.Reason.REFUSED),
+                                Map.of("field", "scopes"));
+                    }
+                    final Map<String, String> since =
+                            shaped("since", () -> IssuesWire.textMap(parameters, "since"));
+                    for (final Map.Entry<String, String> each : since.entrySet()) {
+                        if (!scopes.contains(each.getKey())
+                                || !IssuesProtocol.isCursor(each.getValue())) {
+                            throw new VarlinkException(
+                                    IssuesProtocol.error(ForgeIssuesRefused.Reason.REFUSED),
+                                    Map.of("field", "since"));
+                        }
+                    }
+                    final String cursor = cursor(parameters, "cursor");
+                    final UnlistedPage page =
+                            answering(
+                                    access.token(),
+                                    false,
+                                    () -> reader.unlisted(access, board, scopes, since, cursor));
+                    if (page.cursor() == null && !answersEach(page.lists(), scopes)) {
+                        throw failed("The adapter answered lists other than the scopes asked");
+                    }
+                    final List<Object> issues = new ArrayList<>();
+                    for (final TrackerIssue each : page.issues()) {
+                        issues.add(answered(each));
+                    }
+                    final List<Object> lists = new ArrayList<>();
+                    for (final UnlistedList each : page.lists()) {
+                        final Map<String, Object> list = new LinkedHashMap<>();
+                        list.put("scope", each.scope());
+                        list.put("unchanged", Boolean.valueOf(each.unchanged()));
+                        list.put("delta", Boolean.valueOf(each.delta()));
+                        list.put("gone", each.gone());
+                        if (each.changes() != null) {
+                            list.put("changes", answeredCursor(each.changes()));
+                        }
+                        if (each.refused() != null) {
+                            list.put(
+                                    "refused",
+                                    plain(
+                                            each.refused(),
+                                            IssuesProtocol.MAX_CURSOR_CHARACTERS,
+                                            "list's refusal",
+                                            access.token()));
+                        }
+                        lists.add(list);
+                    }
+                    final Map<String, Object> answer = new LinkedHashMap<>();
+                    answer.put("issues", issues);
+                    if (page.cursor() != null) {
+                        answer.put("cursor", answeredCursor(page.cursor()));
+                    }
+                    answer.put("lists", lists);
                     replies.last(answer);
                 });
 
@@ -449,6 +520,19 @@ public final class IssuesMethods {
             throw failed("The adapter answered an issue naming no reference");
         }
         return IssuesWire.issue(issue);
+    }
+
+    /** Whether the lists answer each scope asked once, in the order asked. */
+    private static boolean answersEach(final List<UnlistedList> lists, final List<String> scopes) {
+        if (lists.size() != scopes.size()) {
+            return false;
+        }
+        for (int index = 0; index < lists.size(); index++) {
+            if (!lists.get(index).scope().equals(scopes.get(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** A cursor or change token the reader answered, if it holds to the contract's bound. */

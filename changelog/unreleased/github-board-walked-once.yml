@@ -1,0 +1,2 @@
+title: Tell a board's changes by the one query of its fields and read a repository's issues not on it without the board's item list, so a whole read of a large board takes minutes instead of half an hour and a quiet poll seconds.
+type: fixed

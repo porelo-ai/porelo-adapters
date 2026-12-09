@@ -56,7 +56,8 @@ public final class FakeGitHubProjects implements GitHubProjects {
         return calls.stream().filter(call -> call.method().equals(method)).toList();
     }
 
-    private void asked(final String method, final String token, final @Nullable Object... args) {
+    private synchronized void asked(
+            final String method, final String token, final @Nullable Object... args) {
         calls.add(new FakeGitHub.Call(method, token, "", "", Arrays.asList(args)));
         reads.add(new Read(method, token, Arrays.asList(args)));
         guard.check(token, "", "");
@@ -224,6 +225,93 @@ public final class FakeGitHubProjects implements GitHubProjects {
         throw new UnsupportedOperationException("projectItems is not scripted in this fake");
     }
 
+    /** The time of each item as GitHub shows it, by item id; an item not named is at the epoch. */
+    public final Map<String, Instant> itemTimes = new HashMap<>();
+
+    /**
+     * Reads a page of the stamps of the items of {@link #items}, those of one repository when the
+     * query is {@code repo:<owner>/<name>}; each cursor counts places in the items asked for.
+     */
+    @Override
+    public GitHubGraphQl.ItemStamps projectItemStamps(
+            final String token,
+            final String org,
+            final int number,
+            final @Nullable String after,
+            final int first,
+            final @Nullable String query) {
+        asked("projectItemStamps", token, org, number, after, first, query);
+        if (first > mostItemsPerPage) {
+            throw GitHubException.of(
+                    FailureKind.REFUSED, "Resource limits for this query exceeded", null);
+        }
+        final List<GitHubGraphQl.ProjectItem> board = items.get(org + "/" + number);
+        if (board == null) {
+            throw missing();
+        }
+        final List<GitHubGraphQl.ProjectItem> all =
+                query == null
+                        ? board
+                        : board.stream()
+                                .filter(
+                                        item ->
+                                                item.issue() != null
+                                                        && query.equals(
+                                                                "repo:"
+                                                                        + item.issue()
+                                                                                .repository()))
+                                .toList();
+        final int from =
+                after == null || !after.startsWith("i") ? 0 : Integer.parseInt(after.substring(1));
+        final int to = Math.min(all.size(), from + first);
+        final boolean more = to < all.size();
+        final List<GitHubGraphQl.ItemStamp> stamps = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : all.subList(from, to)) {
+            final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+            final Instant time = itemTimes.getOrDefault(item.id(), Instant.EPOCH);
+            stamps.add(
+                    issue == null
+                            ? new GitHubGraphQl.ItemStamp(
+                                    item.id(), item.archived(), time, null, null, null, null)
+                            : new GitHubGraphQl.ItemStamp(
+                                    item.id(),
+                                    item.archived(),
+                                    time,
+                                    issue.id(),
+                                    issue.updatedAt(),
+                                    issue.subIssues(),
+                                    issue.blockedBy()));
+        }
+        return new GitHubGraphQl.ItemStamps(
+                stamps, new GitHubGraphQl.PageInfo(more, more ? "i" + to : null), COST, all.size());
+    }
+
+    /**
+     * The time each item last changed, by item id; an item named here is filtered by it, one not
+     * named by the later of its issue's and its values' times.
+     */
+    public final Map<String, Instant> itemUpdatedAt = new HashMap<>();
+
+    private Instant updatedAt(final GitHubGraphQl.ProjectItem item) {
+        final @Nullable Instant named = itemUpdatedAt.get(item.id());
+        if (named != null) {
+            return named;
+        }
+        Instant newest = item.issue() == null ? Instant.EPOCH : item.issue().updatedAt();
+        for (final GitHubGraphQl.ItemValue value : item.values()) {
+            if (value.updatedAt() != null && value.updatedAt().isAfter(newest)) {
+                newest = value.updatedAt();
+            }
+        }
+        return newest;
+    }
+
+    /**
+     * A refusal the next page asked by a {@code repo:} query throws once, as GitHub's secondary
+     * rate limit; null for none.
+     */
+    public volatile @Nullable GitHubException partRefusedOnce;
+
     @Override
     public GitHubGraphQl.ProjectItems projectItems(
             final String token,
@@ -232,14 +320,76 @@ public final class FakeGitHubProjects implements GitHubProjects {
             final @Nullable String after,
             final int first,
             final GitHubGraphQl.ItemLimits limits) {
-        asked("projectItems", token, org, number, after, first);
+        return projectItems(token, org, number, after, first, limits, null);
+    }
+
+    /** Not scripted in this fake: the adapter asks with its item limits. */
+    @Override
+    public GitHubGraphQl.ProjectItems projectItems(
+            final String a0,
+            final String a1,
+            final int a2,
+            final @Nullable String a3,
+            final int a4,
+            final @Nullable String a5) {
+        throw new UnsupportedOperationException("projectItems is not scripted in this fake");
+    }
+
+    /**
+     * Reads a page of items, those of one repository when the query is {@code repo:<owner>/<name>};
+     * each cursor counts places in the items asked for.
+     */
+    @Override
+    public GitHubGraphQl.ProjectItems projectItems(
+            final String token,
+            final String org,
+            final int number,
+            final @Nullable String after,
+            final int first,
+            final GitHubGraphQl.ItemLimits limits,
+            final @Nullable String query) {
+        if (query == null) {
+            asked("projectItems", token, org, number, after, first);
+        } else {
+            asked("projectItems", token, org, number, after, first, query);
+            final GitHubException refused = partRefusedOnce;
+            if (refused != null) {
+                synchronized (this) {
+                    if (partRefusedOnce == refused) {
+                        partRefusedOnce = null;
+                        throw refused;
+                    }
+                }
+            }
+        }
         if (first > mostItemsPerPage) {
             throw GitHubException.of(
                     FailureKind.REFUSED, "Resource limits for this query exceeded", null);
         }
-        final List<GitHubGraphQl.ProjectItem> all = items.get(org + "/" + number);
-        if (all == null) {
+        final List<GitHubGraphQl.ProjectItem> board = items.get(org + "/" + number);
+        if (board == null) {
             throw missing();
+        }
+        final List<GitHubGraphQl.ProjectItem> all;
+        final String since = "updated:>=";
+        if (query == null) {
+            all = board;
+        } else if (query.startsWith(since)) {
+            final Instant day =
+                    java.time.LocalDate.parse(query.substring(since.length()))
+                            .atStartOfDay(java.time.ZoneOffset.UTC)
+                            .toInstant();
+            all = board.stream().filter(item -> !updatedAt(item).isBefore(day)).toList();
+        } else {
+            // GitHub refuses no filter; one it does not understand selects nothing.
+            all =
+                    board.stream()
+                            .filter(
+                                    item ->
+                                            item.issue() != null
+                                                    && query.equals(
+                                                            "repo:" + item.issue().repository()))
+                            .toList();
         }
         final int from =
                 after == null || !after.startsWith("i") ? 0 : Integer.parseInt(after.substring(1));
@@ -264,9 +414,28 @@ public final class FakeGitHubProjects implements GitHubProjects {
         final List<GitHubGraphQl.@Nullable IssueOnBoard> read = new ArrayList<>();
         for (final String id : issueIds) {
             final GitHubGraphQl.IssueOnBoard onThisBoard = onBoard.get(projectId + " " + id);
-            read.add(onThisBoard != null ? onThisBoard : onBoard.get(id));
+            read.add(onThisBoard != null ? onThisBoard : onBoard.getOrDefault(id, listed(id)));
         }
         return new GitHubGraphQl.IssueBoard(read, COST);
+    }
+
+    /** The issue as {@link #items} lists it, with its item; null where no item holds it. */
+    private GitHubGraphQl.@Nullable IssueOnBoard listed(final String id) {
+        for (final List<GitHubGraphQl.ProjectItem> board : items.values()) {
+            for (final GitHubGraphQl.ProjectItem item : board) {
+                final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+                if (issue != null && issue.id().equals(id)) {
+                    return new GitHubGraphQl.IssueOnBoard(
+                            issue,
+                            item.id(),
+                            item.values(),
+                            item.valuesPage(),
+                            item.valueCount(),
+                            item.archived());
+                }
+            }
+        }
+        return null;
     }
 
     /**

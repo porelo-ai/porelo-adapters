@@ -1,0 +1,2 @@
+title: The GitHub adapter keeps one copy of each board, read once per change, answers every board read from it, and gives change tokens that a newly started adapter still judges, so a whole read asks GitHub about 60 times instead of about 260 and a restart costs no whole read.
+type: fixed

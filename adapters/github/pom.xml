@@ -63,6 +63,12 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
 
+        <!-- The file the adapter keeps of a board's copy. -->
+        <dependency>
+            <groupId>org.apache.fory</groupId>
+            <artifactId>fory-core</artifactId>
+        </dependency>
+
         <!-- test -->
 
         <dependency>
@@ -402,11 +408,28 @@
     <build>
         <!-- The review conversion names the adapter's real build version, written here by the build. -->
         <resources>
+            <!-- Naming the filtered folder replaces Maven's default, so the plain one is named too: it holds the
+                 native image's configuration of the board copy's file. -->
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
             <resource>
                 <directory>src/main/resources-filtered</directory>
                 <filtering>true</filtering>
             </resource>
         </resources>
+        <plugins>
+            <plugin>
+                <!-- The adapter keeps board copies under XDG_CACHE_HOME: a test never reaches the account's own. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <environmentVariables>
+                        <XDG_CACHE_HOME>${project.build.directory}/test-cache</XDG_CACHE_HOME>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+        </plugins>
     </build>
 
 </project>

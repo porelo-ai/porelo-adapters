@@ -44,6 +44,8 @@
         }
       ],
       "unchanged": false,
+      "delta": false,
+      "gone": [],
       "changes": "{{changes}}",
       "fields": [
         {

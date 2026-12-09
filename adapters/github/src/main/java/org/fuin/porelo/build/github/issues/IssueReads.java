@@ -65,12 +65,7 @@ final class IssueReads {
         }
         final Boolean archived = fields == null || on.itemId() == null ? null : on.archived();
         final IssueAnswers.Whole whole =
-                IssueLists.whole(
-                                call,
-                                pace,
-                                List.of(IssueLists.Read.of(on, archived)),
-                                projectId,
-                                missing)
+                IssueLists.whole(call, pace, List.of(IssueLists.Read.of(on, archived)), missing)
                         .get(0);
         return IssueAnswers.answer(call.web(), whole, fields, IssueAnswers.Rest.of(rest));
     }

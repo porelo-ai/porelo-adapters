@@ -54,7 +54,7 @@ class IssueReadsTest {
         scene.rest.issuesHeld.put(REPOSITORY + "#7", ownedIssue());
         final Built built = new Built("I_7", 7);
         built.labels = List.of("bug");
-        built.parentId = "I_1";
+        built.parent = new GitHubGraphQl.IssueParent("I_1", 1, ORG + "/other");
         built.children = List.of(ref("I_8", 8));
         built.blockedBy = List.of(ref("I_9", 9));
         built.type = "Story";
@@ -66,7 +66,6 @@ class IssueReadsTest {
                                 option("F_status", "Done"),
                                 number("F_estimate", 3.0),
                                 text("F_title", "Read the board"))));
-        scene.projects.onBoard.put(PROJECT_ID + " I_1", offBoard(new Built("I_1", 1).issue()));
 
         final TrackerIssue issue = reads.issue(scene.call, seven, References.project(BOARD));
 
@@ -92,8 +91,8 @@ class IssueReadsTest {
                 .containsEntry("Status", "2026-11-29T10:00:00Z")
                 .containsEntry("Estimate", "2026-11-29T10:00:00Z");
         assertThat(issue.parent())
-                .as("the parent named by its reference, read by its node id")
-                .isEqualTo(REPOSITORY + "#1");
+                .as("the parent named as the issue's own read names it, in another repository")
+                .isEqualTo(ORG + "/other#1");
         assertThat(issue.children()).as("its sub-issues").containsExactly(REPOSITORY + "#8");
         assertThat(issue.blockedBy()).as("what it waits for").containsExactly(REPOSITORY + "#9");
         assertThat(issue.author()).as("the login that opened it").isEqualTo("alice");

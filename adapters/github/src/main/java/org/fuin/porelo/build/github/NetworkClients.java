@@ -2,6 +2,7 @@ package org.fuin.porelo.build.github;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import org.fuin.porelo.build.github.issues.CallMeter;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubClient;
@@ -25,12 +26,14 @@ final class NetworkClients implements GitHubClients {
     @Override
     public GitHub forApi(final String api) {
         return GitHubClient.forApi(URI.create(api), http)
+                .withListener(CallMeter::heard)
                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 
     @Override
     public GitHub forWeb(final String web) {
         return GitHubClient.forWeb(URI.create(web), http)
+                .withListener(CallMeter::heard)
                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 
@@ -43,6 +46,7 @@ final class NetworkClients implements GitHubClients {
     @Override
     public GitHubProjects projectsForWeb(final String web) {
         return GitHubGraphQl.forWeb(URI.create(web), http)
+                .withListener(CallMeter::heard)
                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
     }
 }

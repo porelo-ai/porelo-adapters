@@ -122,6 +122,20 @@ public class FakeIssuesReader implements IssuesReader {
     public static final IssuePage UNCHANGED =
             new IssuePage(List.of(), null, true, "changes-1", null);
 
+    /** The page asked with an older change token: one issue changed, one gone. */
+    public static final IssuePage DELTA =
+            new IssuePage(List.of(BARE), null, false, true, List.of("T-9"), "changes-2", null);
+
+    /** An Unlisted read's one page: one list a delta, one unchanged, one refused alone. */
+    public static final UnlistedPage LISTS =
+            new UnlistedPage(
+                    List.of(BARE),
+                    null,
+                    List.of(
+                            new UnlistedList("o/a", false, true, List.of("T-8"), "list-a", null),
+                            new UnlistedList("o/b", true, false, List.of(), "list-b", null),
+                            new UnlistedList("o/c", false, false, List.of(), null, "gone")));
+
     /** The first page of an issue's comments. */
     public static final CommentPage COMMENTS =
             new CommentPage(
@@ -237,10 +251,24 @@ public class FakeIssuesReader implements IssuesReader {
             final TrackerIssue half = withBody("x".repeat(IssuesProtocol.MAX_TEXT_BYTES / 2 + 1));
             return new IssuePage(List.of(half, half), null, false, null, null);
         }
+        if ("changes-0".equals(since) && cursor == null) {
+            return DELTA;
+        }
         if (since != null && cursor == null) {
             return UNCHANGED;
         }
         return cursor == null ? FIRST : LAST;
+    }
+
+    @Override
+    public UnlistedPage unlisted(
+            final ForgeAccess access,
+            final String board,
+            final List<String> scopes,
+            final Map<String, String> since,
+            final @Nullable String cursor) {
+        log("unlisted " + board + " " + scopes + " " + since + " " + cursor);
+        return LISTS;
     }
 
     @Override

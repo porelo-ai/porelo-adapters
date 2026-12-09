@@ -120,6 +120,19 @@ class PaceTest {
     }
 
     @Test
+    void theCostOfAPageOfItemStampsIsTakenAsGitHubNamedIt() {
+        // Harm: a walk of a board's stamps paced as if it cost nothing, so it runs into the limit.
+        final GraphQlCost cost = new GraphQlCost(2, 4321, Instant.EPOCH);
+        final GitHubGraphQl.ItemStamps stamps =
+                new GitHubGraphQl.ItemStamps(
+                        List.of(), new GitHubGraphQl.PageInfo(false, null), cost, 0);
+
+        assertThat(Pace.cost(stamps))
+                .as("the points and what is left, as the answer says")
+                .isEqualTo(cost);
+    }
+
+    @Test
     void aSpentLimitIsAnsweredWithItsWaitAndNoRequestUntilItEnds() {
         // Harm: requests sent into a spent limit, which GitHub counts against the token and may
         // answer by blocking it longer.

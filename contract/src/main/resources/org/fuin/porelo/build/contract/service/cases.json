@@ -164,5 +164,6 @@
   "delete-label-missing-github",
   "update-label-github",
   "board-github",
+  "unlisted-github",
   "board-issues-github"
 ]

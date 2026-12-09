@@ -190,6 +190,20 @@ public class Pace {
     }
 
     /**
+     * Returns what time it is for this pace, a test's clock in a test.
+     *
+     * @return The clock.
+     */
+    Clock clock() {
+        return shared.clock;
+    }
+
+    /** {@return the way this pace waits, a test's moving its clock} */
+    Sleeper sleeper() {
+        return shared.sleeper;
+    }
+
+    /**
      * Sends one read of a call.
      *
      * @param call The call, whose instance and token the pace is kept for.
@@ -202,10 +216,10 @@ public class Pace {
      * @throws GitHubException Any other failure of GitHub's, as the client threw it.
      */
     public <T> T read(final IssueCall call, final Supplier<T> read) {
-        return read(key(call.web(), call.token()), read);
+        return read(key(call.web(), call.token()), call.meter(), read);
     }
 
-    private <T> T read(final String key, final Supplier<T> read) {
+    private <T> T read(final String key, final CallMeter meter, final Supplier<T> read) {
         final Limit limit;
         final long began;
         synchronized (shared) {
@@ -220,8 +234,10 @@ public class Pace {
         try {
             answer = read.get();
         } catch (final GitHubException e) {
+            meter.answered(null);
             throw limited(limit, e, false);
         }
+        meter.answered(answer);
         answered(limit, answer, began);
         return answer;
     }
@@ -299,8 +315,10 @@ public class Pace {
         try {
             answer = write.get();
         } catch (final GitHubException e) {
+            call.meter().answered(null);
             throw limited(limit, e, creates);
         }
+        call.meter().answered(answer);
         answered(limit, answer, began);
         return answer;
     }
@@ -402,7 +420,7 @@ public class Pace {
     }
 
     /** Answers the GraphQL cost a read's answer carries, or null for an answer of none. */
-    private static @Nullable GraphQlCost cost(final @Nullable Object answer) {
+    static @Nullable GraphQlCost cost(final @Nullable Object answer) {
         if (answer instanceof GitHubGraphQl.ProjectFields fields) {
             return fields.cost();
         }
@@ -417,6 +435,9 @@ public class Pace {
         }
         if (answer instanceof GitHubGraphQl.StatusChanges changes) {
             return changes.cost();
+        }
+        if (answer instanceof GitHubGraphQl.ItemStamps stamps) {
+            return stamps.cost();
         }
         return null;
     }

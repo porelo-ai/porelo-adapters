@@ -282,6 +282,18 @@ class InstalledIssuesReaderTest {
                     .isEqualTo(FakeIssuesReader.LAST);
             assertThat(reader.board(ACCESS, "o/r", BoardSide.BOARD, null, null, "changes-1"))
                     .isEqualTo(FakeIssuesReader.UNCHANGED);
+            assertThat(reader.board(ACCESS, "o/r", BoardSide.BOARD, null, null, "changes-0"))
+                    .as("a delta arrives with its changed issues and gone references")
+                    .isEqualTo(FakeIssuesReader.DELTA);
+            assertThat(
+                            reader.unlisted(
+                                    ACCESS,
+                                    "https://tracker.example/orgs/o/projects/1",
+                                    List.of("o/a", "o/b", "o/c"),
+                                    Map.of("o/a", "list-0"),
+                                    null))
+                    .as("each list's outcome, one refused without failing the others")
+                    .isEqualTo(FakeIssuesReader.LISTS);
             assertThat(
                             reader.board(
                                     ACCESS,
@@ -336,6 +348,9 @@ class InstalledIssuesReaderTest {
                         "board o/r BOARD null null null",
                         "board o/r BOARD null page-2 null",
                         "board o/r BOARD null null changes-1",
+                        "board o/r BOARD null null changes-0",
+                        "unlisted https://tracker.example/orgs/o/projects/1 [o/a, o/b, o/c]"
+                                + " {o/a=list-0} null",
                         "board https://tracker.example/o/r UNLISTED"
                                 + " https://tracker.example/orgs/o/projects/1 null null",
                         "boardWrite o/r ["
@@ -386,6 +401,36 @@ class InstalledIssuesReaderTest {
                         "boardIssues paged " + references,
                         "boardIssues over " + references,
                         "boardIssues huge " + references);
+    }
+
+    @Test
+    void anUnlistedReadOfTooManyOrRepeatedScopesOrAForeignTokenIsRefusedBeforeAnyCall()
+            throws IOException {
+        // Harm: a read the adapter cannot answer for every list, or a token laid on the wrong list.
+        final Path log = directory.resolve("calls.log");
+        final String board = "https://tracker.example/orgs/o/projects/1";
+        final List<String> tooMany =
+                IntStream.rangeClosed(1, IssuesProtocol.MAX_UNLISTED_SCOPES + 1)
+                        .mapToObj(at -> "o/r" + at)
+                        .toList();
+        try (InstalledIssuesReader reader = served(log, null, API)) {
+            for (final List<String> scopes :
+                    List.<List<String>>of(tooMany, List.of(), List.of("o/a", "o/b", "o/a"))) {
+                assertRefused(
+                        () -> reader.unlisted(ACCESS, board, scopes, Map.of(), null),
+                        refused ->
+                                assertThat(refused.field()).as("the scopes").isEqualTo("scopes"));
+            }
+            assertRefused(
+                    () ->
+                            reader.unlisted(
+                                    ACCESS, board, List.of("o/a"), Map.of("o/b", "list-b"), null),
+                    refused ->
+                            assertThat(refused.field())
+                                    .as("a token of a list not asked")
+                                    .isEqualTo("since"));
+        }
+        assertThat(log).as("nothing reached the tracker").doesNotExist();
     }
 
     @Test

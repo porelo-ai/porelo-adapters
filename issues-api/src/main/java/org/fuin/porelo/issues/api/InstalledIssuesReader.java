@@ -210,6 +210,8 @@ public final class InstalledIssuesReader extends InstalledService implements Iss
                                         IssuesWire.each(answer, "issues", IssuesWire::issue),
                                         IssuesWire.optionalText(answer, "cursor"),
                                         flag(answer, "unchanged"),
+                                        flag(answer, "delta"),
+                                        IssuesWire.texts(answer, "gone"),
                                         IssuesWire.optionalText(answer, "changes"),
                                         answer.get("fields") == null
                                                 ? null
@@ -226,6 +228,92 @@ public final class InstalledIssuesReader extends InstalledService implements Iss
                     implementation() + " answered a change token beyond its bound");
         }
         return page;
+    }
+
+    /**
+     * Reads one page of the open issues not on a board, of several repositories; function {@code
+     * board}, method {@code Unlisted}. The scopes and tokens are checked before anything is sent.
+     *
+     * @param access The tracker's API and the token lent for this call.
+     * @param board The board's scope.
+     * @param scopes 1 to 50 distinct repository scopes.
+     * @param since Each scope's change token; a scope absent for none.
+     * @param cursor Where the page starts; {@code null} for the first.
+     * @return The page.
+     */
+    @Override
+    public UnlistedPage unlisted(
+            final ForgeAccess access,
+            final String board,
+            final List<String> scopes,
+            final Map<String, String> since,
+            final @Nullable String cursor) {
+        requireServes("board");
+        if (scopes.isEmpty()
+                || scopes.size() > IssuesProtocol.MAX_UNLISTED_SCOPES
+                || new java.util.HashSet<>(scopes).size() != scopes.size()) {
+            throw ForgeIssuesRefused.refused("scopes", null);
+        }
+        for (final Map.Entry<String, String> each : since.entrySet()) {
+            if (!scopes.contains(each.getKey()) || !IssuesProtocol.isCursor(each.getValue())) {
+                throw ForgeIssuesRefused.refused("since", null);
+            }
+        }
+        for (final String scope : scopes) {
+            requireCovered(access, scope, board);
+        }
+        final Map<String, Object> parameters = parameters(access.api(), access.token());
+        parameters.put("board", board);
+        parameters.put("scopes", List.copyOf(scopes));
+        parameters.put("since", new java.util.LinkedHashMap<>(since));
+        putCursor(parameters, "cursor", cursor);
+        final Map<String, Object> answer =
+                call(IssuesProtocol.UNLISTED, parameters, access.token(), false);
+        final UnlistedPage page =
+                answered(
+                        "a page of unlisted issues",
+                        () ->
+                                new UnlistedPage(
+                                        IssuesWire.each(answer, "issues", IssuesWire::issue),
+                                        IssuesWire.optionalText(answer, "cursor"),
+                                        IssuesWire.each(
+                                                answer, "lists", InstalledIssuesReader::list)));
+        long bytes = 0;
+        for (final TrackerIssue each : page.issues()) {
+            held(each);
+            bytes += textBytes(each);
+        }
+        bounded(bytes, page.cursor());
+        if (page.cursor() == null) {
+            if (page.lists().size() != scopes.size()) {
+                throw new BuildReaderException(
+                        implementation() + " answered lists other than the scopes asked");
+            }
+            for (int index = 0; index < scopes.size(); index++) {
+                final UnlistedList list = page.lists().get(index);
+                if (!list.scope().equals(scopes.get(index))
+                        || list.changes() != null && !IssuesProtocol.isCursor(list.changes())) {
+                    throw new BuildReaderException(
+                            implementation() + " answered lists other than the scopes asked");
+                }
+            }
+        }
+        return page;
+    }
+
+    private static UnlistedList list(final @Nullable Object value) {
+        if (!(value instanceof Map<?, ?> raw)) {
+            throw new IllegalArgumentException("a list is no object");
+        }
+        @SuppressWarnings("unchecked")
+        final Map<String, Object> in = (Map<String, Object>) raw;
+        return new UnlistedList(
+                IssuesWire.text(in, "scope"),
+                flag(in, "unchanged"),
+                flag(in, "delta"),
+                IssuesWire.texts(in, "gone"),
+                IssuesWire.optionalText(in, "changes"),
+                IssuesWire.optionalText(in, "refused"));
     }
 
     /**

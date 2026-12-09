@@ -1,0 +1,2 @@
+title: Check a GitHub board's copy against the board's item stamps hourly and after a restart, so sub-issue and blocked-by links made on GitHub show without a full walk.
+type: added

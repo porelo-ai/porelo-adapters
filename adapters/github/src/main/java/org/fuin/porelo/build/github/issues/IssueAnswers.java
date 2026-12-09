@@ -423,7 +423,8 @@ final class IssueAnswers {
         return bytes;
     }
 
-    private static long bytes(final TrackerIssue issue) {
+    /** {@return the bytes one issue takes on the wire, as a page counts it} */
+    static long bytes(final TrackerIssue issue) {
         long bytes =
                 ISSUE_OVERHEAD
                         + text(issue.reference())

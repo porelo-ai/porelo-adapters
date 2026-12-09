@@ -3,7 +3,6 @@ package org.fuin.porelo.build.github.issues;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -204,12 +203,12 @@ final class IssueLists {
     }
 
     /**
-     * Reads every list of the issues whole and names each one's parent by its reference.
+     * Reads every list of the issues whole and names each one's parent by its reference, as the
+     * issue's own read names it.
      *
      * @param call The call.
      * @param pace The pace.
      * @param reads The issues.
-     * @param projectId The project a parent is read with.
      * @param missing What GitHub not finding what was asked means.
      * @return The issues whole, in order.
      */
@@ -217,46 +216,11 @@ final class IssueLists {
             final IssueCall call,
             final Pace pace,
             final List<Read> reads,
-            final String projectId,
             final ForgeIssuesRefused.Reason missing) {
-        final Map<String, String> known = new LinkedHashMap<>();
-        final List<Lists> lists = new ArrayList<>();
+        final List<IssueAnswers.Whole> wholes = new ArrayList<>();
         for (final Read read : reads) {
             final Lists whole = lists(call, pace, read, missing);
-            lists.add(whole);
-            final GitHubGraphQl.BoardIssue issue = read.issue();
-            known.put(issue.id(), IssueAnswers.reference(issue.repository(), issue.number()));
-            for (final List<GitHubGraphQl.IssueRef> refs :
-                    List.of(whole.children, whole.blockedBy)) {
-                refs.forEach(
-                        ref ->
-                                known.put(
-                                        ref.id(),
-                                        IssueAnswers.reference(ref.repository(), ref.number())));
-            }
-        }
-        final Set<String> parents = new LinkedHashSet<>();
-        for (final Read read : reads) {
-            final String parent = read.issue().parentId();
-            if (parent != null && !known.containsKey(parent)) {
-                parents.add(parent);
-            }
-        }
-        byId(call, pace, List.copyOf(parents), projectId, missing)
-                .forEach(
-                        (id, on) -> {
-                            if (on != null) {
-                                known.put(
-                                        id,
-                                        IssueAnswers.reference(
-                                                on.issue().repository(), on.issue().number()));
-                            }
-                        });
-        final List<IssueAnswers.Whole> wholes = new ArrayList<>();
-        for (int at = 0; at < reads.size(); at++) {
-            final Read read = reads.get(at);
-            final Lists whole = lists.get(at);
-            final String parent = read.issue().parentId();
+            final GitHubGraphQl.@Nullable IssueParent parent = read.issue().parent();
             wholes.add(
                     new IssueAnswers.Whole(
                             read.issue(),
@@ -264,8 +228,10 @@ final class IssueLists {
                             whole.children,
                             whole.blockedBy,
                             whole.values,
-                            // A parent the token may not see is left out, as GitHub shows none.
-                            parent == null ? null : known.get(parent),
+                            // A parent the token may not see GitHub names as none.
+                            parent == null
+                                    ? null
+                                    : IssueAnswers.reference(parent.repository(), parent.number()),
                             read.itemId() == null ? null : read.archived()));
         }
         return wholes;

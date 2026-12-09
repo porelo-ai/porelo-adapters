@@ -40,13 +40,13 @@ class BoardIssuesTest {
                 .contains(
                         "\nmethod BoardIssues(api: string, token: string, scope: string,"
                                 + " references: []string) -> (issues: []?TrackerIssue)\n")
-                .contains("board (Board, BoardIssues, BoardWrite)");
+                .contains("board (Board, Unlisted, BoardIssues, BoardWrite)");
         assertThat(
                         IssuesContract.ISSUES.functions().stream()
                                 .filter(function -> function.name().equals("board"))
                                 .map(ServiceContract.Function::methods)
                                 .toList())
-                .containsExactly(List.of("Board", "BoardIssues", "BoardWrite"));
+                .containsExactly(List.of("Board", "Unlisted", "BoardIssues", "BoardWrite"));
         assertThat(IssuesProtocol.BOARD_ISSUES).isEqualTo(IFACE + ".BoardIssues");
     }
 

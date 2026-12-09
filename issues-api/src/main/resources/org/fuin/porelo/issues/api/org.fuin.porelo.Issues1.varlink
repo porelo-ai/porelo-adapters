@@ -12,7 +12,7 @@
 # WriteOutcomeUnknown, and the caller reads before it sends again. An adapter names this service, its version and the
 # functions it serves in org.fuin.porelo.Adapter1's Describe; this interface has no Describe of its own, and an
 # adapter may serve it alone, with no build service beside it. Functions: read (Issue; mandatory), create (Create),
-# edit (Edit), comment (Comment, Comments), board (Board, BoardIssues, BoardWrite), labels (Labels, AddLabel),
+# edit (Edit), comment (Comment, Comments), board (Board, Unlisted, BoardIssues, BoardWrite), labels (Labels, AddLabel),
 # label-edit (DeleteLabel, UpdateLabel), account (Account) and sign-in (SignIn), each but read optional. A call needing
 # a function the adapter does not serve answers NotSupported, before any request to the tracker.
 interface org.fuin.porelo.Issues1
@@ -135,11 +135,29 @@ type TrackerComment (id: string, body: string, author: ?string, created: string)
 # the caller, and absent after the last page. A read's last page answers changes, the board's change token at that
 # read, at most 256 characters and opaque; given back as since on a first page (cursor absent), a board unchanged
 # since then is answered unchanged true with no issues, no cursor and the same changes, so an adapter answers it from
-# a conditional read where the tracker has one. since is ignored beside a cursor. A page longer than the bounds is the
-# adapter's fault and is refused by Porelo.
+# a conditional read where the tracker has one. Otherwise it answers delta true, the issues changed since the token
+# (added, or any member or value changed, a closed issue included) and in gone the references that left the board or
+# the list since then (removed, deleted, moved, archived where a whole read no longer answers it; for unlisted also
+# closed or put on the board), each once in the read: laid on the token's read by reference, a delta equals what a
+# whole read answers now. An adapter that cannot tell, a token it does not take, or fields changed since the token
+# answer the whole read with delta false and gone empty; never an error. A refused later page leaves the token valid.
+# since is ignored beside a cursor. A page longer than the bounds is the adapter's fault and is refused by Porelo.
 method Board(api: string, token: string, scope: string, which: (board, unlisted), board: ?string, cursor: ?string,
     since: ?string)
-    -> (issues: []TrackerIssue, cursor: ?string, unchanged: bool, changes: ?string, fields: ?[]BoardField)
+    -> (issues: []TrackerIssue, cursor: ?string, unchanged: bool, delta: bool, gone: []string, changes: ?string,
+        fields: ?[]BoardField)
+
+# One page of the open issues not on board of 1 to 50 distinct repositories (scopes) in one read; optional function
+# board. since maps a scope to the change token its list last answered, absent for none. Each issue names its
+# repository in scope. Pages, bounds and cursors as Board. The last page answers lists, one per scope in the order
+# asked, each unchanged, a delta (its changed issues, its gone), whole, or refused with the tracker's reason, which
+# fails that list alone; lists is empty on any other page. 0 or more than 50 scopes, a repeated one, or a since key
+# not among them is Refused(field: "scopes" or "since") before any request.
+method Unlisted(api: string, token: string, board: string, scopes: []string, since: [string]string, cursor: ?string)
+    -> (issues: []TrackerIssue, cursor: ?string, lists: []UnlistedList)
+
+# How one repository's list came out in an Unlisted read: changes is its new token, absent only when refused.
+type UnlistedList (scope: string, unchanged: bool, delta: bool, gone: []string, changes: ?string, refused: ?string)
 
 # One field of a board: its name, its kind and, for a select, its options.
 type BoardField (name: string, kind: (text, number, select, date, iteration), options: []string)

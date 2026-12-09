@@ -19,6 +19,7 @@ import org.fuin.porelo.issues.api.BoardChange;
 import org.fuin.porelo.issues.api.BoardOutcome;
 import org.fuin.porelo.issues.api.BoardSide;
 import org.fuin.porelo.issues.api.CommentPage;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssueChanges;
 import org.fuin.porelo.issues.api.IssueComment;
 import org.fuin.porelo.issues.api.IssueLabel;
@@ -29,6 +30,8 @@ import org.fuin.porelo.issues.api.IssuesService;
 import org.fuin.porelo.issues.api.LabelChanges;
 import org.fuin.porelo.issues.api.NewIssue;
 import org.fuin.porelo.issues.api.TrackerIssue;
+import org.fuin.porelo.issues.api.UnlistedList;
+import org.fuin.porelo.issues.api.UnlistedPage;
 import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.JsonException;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
@@ -191,6 +194,50 @@ public final class StubIssuesReader implements BuildReader, IssuesReader {
             final @Nullable String cursor,
             final @Nullable String since) {
         return new StubIssues(answers).board(access, scope, which, board, cursor, since);
+    }
+
+    @Override
+    public UnlistedPage unlisted(
+            final ForgeAccess access,
+            final String board,
+            final List<String> scopes,
+            final Map<String, String> since,
+            final @Nullable String cursor) {
+        // Each list read whole or found unchanged, the read's pages cut from all of them in turn.
+        final List<TrackerIssue> all = new ArrayList<>();
+        final List<UnlistedList> lists = new ArrayList<>();
+        for (final String scope : scopes) {
+            try {
+                final StubIssues issues = new StubIssues(answers);
+                IssuePage page =
+                        issues.board(
+                                access, scope, BoardSide.UNLISTED, board, null, since.get(scope));
+                if (page.unchanged()) {
+                    lists.add(
+                            new UnlistedList(scope, true, false, List.of(), page.changes(), null));
+                    continue;
+                }
+                all.addAll(page.issues());
+                while (page.cursor() != null) {
+                    page =
+                            issues.board(
+                                    access, scope, BoardSide.UNLISTED, board, page.cursor(), null);
+                    all.addAll(page.issues());
+                }
+                lists.add(new UnlistedList(scope, false, false, List.of(), page.changes(), null));
+            } catch (final ForgeIssuesRefused refused) {
+                lists.add(
+                        new UnlistedList(
+                                scope, false, false, List.of(), null, refused.reason().name()));
+            }
+        }
+        final int from = cursor == null ? 0 : Integer.parseInt(cursor);
+        final int to = Math.min(all.size(), from + IssuePage.MAX_ISSUES);
+        final boolean last = to >= all.size();
+        return new UnlistedPage(
+                all.subList(Math.min(from, to), to),
+                last ? null : String.valueOf(to),
+                last ? lists : List.of());
     }
 
     @Override

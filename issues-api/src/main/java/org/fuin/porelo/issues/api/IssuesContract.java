@@ -24,7 +24,8 @@ public final class IssuesContract {
                             Function.optional("create", "Create"),
                             Function.optional("edit", "Edit"),
                             Function.optional("comment", "Comment", "Comments"),
-                            Function.optional("board", "Board", "BoardIssues", "BoardWrite"),
+                            Function.optional(
+                                    "board", "Board", "Unlisted", "BoardIssues", "BoardWrite"),
                             Function.optional("labels", "Labels", "AddLabel"),
                             Function.optional("label-edit", "DeleteLabel", "UpdateLabel"),
                             Function.optional("account", "Account"),

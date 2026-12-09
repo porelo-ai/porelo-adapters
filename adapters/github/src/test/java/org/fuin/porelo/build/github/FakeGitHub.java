@@ -1101,7 +1101,8 @@ public final class FakeGitHub implements GitHub {
 
     /**
      * Answers a page of a repository's open issues from {@link #openIssuePages}, 304 when the tag
-     * sent is the page's own.
+     * sent is the page's own; its issues are those {@link #openIssues} holds for the repository, or
+     * as many copies of one issue as the page names.
      */
     @Override
     public Conditional<Page<Issue>> issuesIfChanged(
@@ -1121,9 +1122,14 @@ public final class FakeGitHub implements GitHub {
         if (now.etag().equals(etag)) {
             return new Conditional<>(null, etag, false, conditionalLimit, null);
         }
+        final List<Issue> held = openIssues.get(owner + "/" + repo);
+        final int from = Math.min(held == null ? 0 : held.size(), (page - 1) * perPage);
         return new Conditional<>(
                 new Page<Issue>(
-                        java.util.Collections.nCopies(now.items(), LISTED_ISSUE),
+                        held == null
+                                ? java.util.Collections.nCopies(now.items(), LISTED_ISSUE)
+                                : List.copyOf(
+                                        held.subList(from, Math.min(held.size(), from + perPage))),
                         page < pages.size()),
                 now.etag(),
                 true,

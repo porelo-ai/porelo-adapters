@@ -45,6 +45,7 @@ import org.fuin.porelo.issues.api.IssuesService;
 import org.fuin.porelo.issues.api.LabelChanges;
 import org.fuin.porelo.issues.api.NewIssue;
 import org.fuin.porelo.issues.api.TrackerIssue;
+import org.fuin.porelo.issues.api.UnlistedPage;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -384,6 +385,17 @@ public final class GitHubReader
             final @Nullable String cursor,
             final @Nullable String since) {
         return issues.board(access, scope, which, board, cursor, since);
+    }
+
+    /** Returns one page of several repositories' issues not on a board. */
+    @Override
+    public UnlistedPage unlisted(
+            final ForgeAccess access,
+            final String board,
+            final List<String> scopes,
+            final java.util.Map<String, String> since,
+            final @Nullable String cursor) {
+        return issues.unlisted(access, board, scopes, since, cursor);
     }
 
     /** Returns named issues with their values on a project's board. */

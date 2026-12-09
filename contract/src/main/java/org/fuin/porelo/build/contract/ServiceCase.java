@@ -74,6 +74,7 @@ record ServiceCase(
                     Map.entry("Comment", "comment"),
                     Map.entry("Comments", "comment"),
                     Map.entry("Board", "board"),
+                    Map.entry("Unlisted", "board"),
                     Map.entry("BoardIssues", "board"),
                     Map.entry("BoardWrite", "board"),
                     Map.entry("Labels", "labels"),

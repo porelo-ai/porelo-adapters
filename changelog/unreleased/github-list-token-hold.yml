@@ -1,0 +1,2 @@
+title: The GitHub adapter keeps a repository's change token through a board change that left the board's hold of its open issues as it was, and logs the bytes GitHub sent for each call.
+type: fixed

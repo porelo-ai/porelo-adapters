@@ -163,8 +163,7 @@ final class BoardIssueReads {
                 whole.add(one);
             }
         }
-        final List<IssueAnswers.Whole> wholes =
-                IssueLists.whole(call, pace, whole, fields.projectId(), MISSING);
+        final List<IssueAnswers.Whole> wholes = IssueLists.whole(call, pace, whole, MISSING);
         final List<@Nullable TrackerIssue> issues = new ArrayList<>();
         int next = 0;
         for (final IssueLists.@Nullable Read one : reads) {

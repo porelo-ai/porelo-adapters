@@ -20,9 +20,33 @@ import org.fuin.porelo.issues.api.ForgeIssuesRefused;
  * @param rest The REST client, bound to the call's deadline.
  * @param projects The GraphQL client of issues and projects, bound to the call's deadline.
  * @param deadline When the call's requests must have ended.
+ * @param meter What the call asked of GitHub, counted as its requests are answered.
  */
 public record IssueCall(
-        String web, String token, GitHub rest, GitHubProjects projects, Instant deadline) {
+        String web,
+        String token,
+        GitHub rest,
+        GitHubProjects projects,
+        Instant deadline,
+        CallMeter meter) {
+
+    /**
+     * A call that counts its requests from none.
+     *
+     * @param web The instance's web root.
+     * @param token The token lent for this call.
+     * @param rest The REST client, bound to the call's deadline.
+     * @param projects The GraphQL client, bound to the call's deadline.
+     * @param deadline When the call's requests must have ended.
+     */
+    public IssueCall(
+            final String web,
+            final String token,
+            final GitHub rest,
+            final GitHubProjects projects,
+            final Instant deadline) {
+        this(web, token, rest, projects, deadline, new CallMeter());
+    }
 
     /** {@return the token, kept out of the record's text} */
     @Override

@@ -23,6 +23,8 @@ import static org.fuin.porelo.build.github.issues.IssueFixtures.restPull;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
@@ -34,6 +36,7 @@ import org.fuin.porelo.issues.api.BoardSide;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssuePage;
 import org.fuin.porelo.issues.api.TrackerIssue;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -43,7 +46,32 @@ class BoardReadsTest {
 
     private final Changes changes = new Changes();
 
-    private final BoardReads board = new BoardReads(new Pace(), changes);
+    /** The board read page by page from GitHub, as when no copy of it is at hand. */
+    private final BoardReads board = new BoardReads(new Pace(), changes, new NoCopies());
+
+    /** Copies that are never at hand, as when a board grew too large to copy. */
+    static final class NoCopies extends BoardCopies {
+
+        NoCopies() {
+            super(new Pace(), new BoardCopyFiles(java.nio.file.Path.of("target", "no-copies")));
+        }
+
+        @Override
+        @Nullable Copy forRead(
+                final IssueCall call,
+                final String holder,
+                final References.Project project,
+                final ProjectFieldsRead look,
+                final java.time.Instant lookAt) {
+            return null;
+        }
+
+        @Override
+        boolean checkDue(
+                final IssueCall call, final String holder, final References.Project project) {
+            return false;
+        }
+    }
 
     /** The board's change tokens, answered as a test sets them. */
     static final class Changes extends BoardChanges {
@@ -59,13 +87,20 @@ class BoardReadsTest {
         }
 
         @Override
-        public String mark(final IssueCall call, final Key key) {
+        public String mark(
+                final IssueCall call,
+                final Key key,
+                final Supplier<@Nullable Set<String>> onBoard) {
             marked.add(key);
             return "mark-" + marked.size();
         }
 
         @Override
-        public boolean unchanged(final IssueCall call, final Key key, final String since) {
+        public boolean unchanged(
+                final IssueCall call,
+                final Key key,
+                final String since,
+                final Supplier<@Nullable Set<String>> onBoard) {
             asked.add(since);
             return unchanged;
         }

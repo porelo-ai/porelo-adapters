@@ -1,0 +1,2 @@
+title: Keep the GitHub adapter's copy of a board in a file, so a restarted adapter answers an unchanged board without walking it.
+type: fixed

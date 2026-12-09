@@ -1,0 +1,2 @@
+title: The GitHub adapter names an issue's parent from the issue's own read, so a board read no longer asks GitHub for each parent by id.
+type: changed

@@ -122,6 +122,28 @@ public interface IssuesReader {
     }
 
     /**
+     * Returns one page of the open issues not on a board, of several repositories in one read;
+     * function {@code board}. Each repository's list comes out on its own on the last page:
+     * unchanged, a delta, whole, or refused without failing the others.
+     *
+     * @param access The tracker's API and the token lent for this call.
+     * @param board The scope of the board the issues are not on.
+     * @param scopes 1 to {@link IssuesProtocol#MAX_UNLISTED_SCOPES} distinct repository scopes.
+     * @param since Each scope's change token its list last answered; a scope absent for none.
+     * @param cursor Where the page starts; {@code null} for the first.
+     * @return The page.
+     * @throws ForgeIssuesRefused When the tracker would not answer for the board.
+     */
+    default UnlistedPage unlisted(
+            final ForgeAccess access,
+            final String board,
+            final java.util.List<String> scopes,
+            final java.util.Map<String, String> since,
+            final @Nullable String cursor) {
+        throw new FunctionNotSupported("board");
+    }
+
+    /**
      * Returns issues of a scope's board by their references, each with its board values as {@link
      * #board} answers them; function {@code board}.
      *

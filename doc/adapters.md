@@ -257,8 +257,33 @@ or stages: it answers GitHub's issues as the contract's plain issues, and a fiel
   options on the first page; an item that is a draft or a pull request is left out, and a page GitHub finds too
   costly is asked again smaller. A project's date and iteration fields are listed, but their values are not yet
   answered. With `unlisted`, it reads a repository's open issues that are not on the project,
-  with each author and how the author stands to the repository. A read's last page answers its change token; given
-  back, a board unchanged since then is answered `unchanged` from GitHub's conditional reads, whose 304 costs no rate.
+  with each author and how the author stands to the repository. The adapter keeps one copy of each board per token,
+  made by one walk of its items and taken on by each call that needs it as far as the call's time allows: a board read's
+  pages are cut from it, and a repository's read takes from it which issues are on the board. A write through the
+  adapter ends every copy for new reads. A read's last page answers its change token; given back, a board unchanged
+  since then is answered `unchanged`. The token carries what it marks, so an adapter started anew judges it: for a
+  board the time GitHub last changed the project with its fields, for a repository its open issues and that time.
+  GitHub moves that time for an item added, removed or archived, a value set, and an issue edited, labelled, typed,
+  assigned, transferred, closed or deleted, but not for a sub-issue or a blocking issue linked. The adapter closes that
+  gap itself: before a board read answers from a copy that was last checked an hour ago or more, one asked with a
+  change token included, and before a copy taken from its file answers, it walks the board's item stamps (times and sub-issue and blocking references, a
+  hundred items a page, by repository side by side) and reads again by id only the issues that are new, changed or
+  linked differently; items gone from the stamps leave the copy. A check that finds a difference makes a new copy, and
+  a read with a token is then answered whole; the old copy stays as it was for the reads already paging through it. A link made on GitHub outside Porelo therefore shows
+  in a whole read within an hour. A check that fails other than by the rate limit drops the copy, and the board is
+  walked anew.
+  A finished copy is also kept in a file per board and token under `$XDG_CACHE_HOME/porelo/adapters/github/boards/`
+  (owner-only, named by a digest that holds no token), so an adapter started anew answers a board unchanged since
+  from it without a walk; a file that is of another version, does not parse, is too large or was made for other
+  fields is deleted and read as absent, and a write through the adapter deletes them all.
+  A board changed since a token of this credential, scope and fields is answered as a delta when the adapter still holds
+  the copy the token's read was made from: the items GitHub's filter shows changed since the token's day are read again,
+  the items that left are found by comparing GitHub's count of items, and the read answers only those issues and the
+  references gone; where that cannot be shown to account for the board's change, it answers the whole board.
+  `Unlisted` reads the open issues not on a board of several repositories in one call, four repositories at a time:
+  each list comes out on the last page unchanged, whole or refused alone, and the issues of all lists are paged in the
+  order asked from a result held in memory for a few minutes; after a rate limit the rest run one by one, and a limit
+  whose wait is longer than 10 seconds fails the whole call.
   `BoardIssues` reads up to 100 named issues with their board values in batched GraphQL calls by number, answering
   null for an issue or number GitHub shows none of, and stops before the answer would pass 1 MiB.
 - **`create`** creates an issue, places it on the project `board` names and sets its fields there, links its parent

@@ -58,6 +58,12 @@ public final class IssuesProtocol {
     /** Reads one page of a scope's board. */
     public static final String BOARD = INTERFACE + ".Board";
 
+    /** Reads one page of the open issues not on a board, of several repositories. */
+    public static final String UNLISTED = INTERFACE + ".Unlisted";
+
+    /** The most repositories one {@code Unlisted} read names. */
+    public static final int MAX_UNLISTED_SCOPES = 50;
+
     /** Reads issues of a scope's board by their references. */
     public static final String BOARD_ISSUES = INTERFACE + ".BoardIssues";
 

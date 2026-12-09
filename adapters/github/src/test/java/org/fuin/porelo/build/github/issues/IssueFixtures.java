@@ -54,12 +54,17 @@ final class IssueFixtures {
 
         /** Shows the project with its fields Status, Estimate, Note and GitHub's own Title. */
         Scene withBoard() {
+            return withBoardChangedAt(UPDATED);
+        }
+
+        /** Shows the project as {@link #withBoard} does, as GitHub last changed it then. */
+        Scene withBoardChangedAt(final Instant changed) {
             projects.projects.put(
                     ORG + "/1",
                     new GitHubGraphQl.ProjectFields(
                             PROJECT_ID,
                             "Plan",
-                            UPDATED,
+                            changed,
                             List.of(
                                     new GitHubGraphQl.ProjectField(
                                             "F_title", "Title", "TITLE", List.of(), 1),
@@ -90,6 +95,10 @@ final class IssueFixtures {
 
         int number;
 
+        String repository = REPOSITORY;
+
+        Instant updatedAt = UPDATED;
+
         String title = "Read the board";
 
         @Nullable String body = "Body";
@@ -104,7 +113,7 @@ final class IssueFixtures {
 
         GitHubGraphQl.PageInfo labelsPage = END;
 
-        @Nullable String parentId;
+        GitHubGraphQl.@Nullable IssueParent parent;
 
         List<GitHubGraphQl.IssueRef> children = List.of();
 
@@ -138,10 +147,10 @@ final class IssueFixtures {
                     body,
                     state,
                     stateReason,
-                    UPDATED,
-                    REPOSITORY,
+                    updatedAt,
+                    repository,
                     labels,
-                    parentId,
+                    parent,
                     new GitHubGraphQl.IssueRefs(children, childrenPage, children.size()),
                     new GitHubGraphQl.IssueRefs(blockedBy, blockedByPage, blockedBy.size()),
                     labelsPage,

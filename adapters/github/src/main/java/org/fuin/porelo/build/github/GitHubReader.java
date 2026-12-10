@@ -18,8 +18,6 @@ import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.github.admin.GitHubAdmin;
 import org.fuin.porelo.build.github.directory.GitHubDirectory;
-import org.fuin.porelo.build.github.issues.BoardChanges;
-import org.fuin.porelo.build.github.issues.GitHubIssues;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.review.GitHubPullRequests;
@@ -142,26 +140,27 @@ public final class GitHubReader
 
     private final Pace pace;
 
-    private final BoardChanges changes;
-
-    private final GitHubIssues issues;
-
     private final IssueCall.Maker calls;
 
-    /** The process's caches of GitHub projects, one per project and credential. */
-    private @Nullable Caches caches;
-
     /**
-     * {@return the process's caches, made on the first issues call so a build read never needs
-     * them}
+     * The process's caches of GitHub projects, one per project and credential, shared with every
+     * reader made by a change of limits.
      */
-    private synchronized Caches caches() {
-        Caches made = caches;
-        if (made == null) {
-            made = Caches.fromEnvironment(System.err::println);
-            caches = made;
+    private final ProcessCaches caches;
+
+    /** The process's caches, made on the first issues call so a build read never needs them. */
+    private static final class ProcessCaches {
+
+        private @Nullable Caches made;
+
+        synchronized Caches get() {
+            Caches held = made;
+            if (held == null) {
+                held = Caches.fromEnvironment(System.err::println);
+                made = held;
+            }
+            return held;
         }
-        return made;
     }
 
     /**
@@ -183,19 +182,19 @@ public final class GitHubReader
             final Clock clock,
             final LimitFactors limits,
             final Pace pace) {
-        this(clients, clock, limits, pace, BoardChanges.withFiles(pace));
+        this(clients, clock, limits, pace, new ProcessCaches());
     }
 
     /**
-     * Keeps what the pace holds and the board's change tokens of the process across a change of
-     * limits, the pace's waits following the new factors.
+     * Keeps what the pace holds and the project caches of the process across a change of limits,
+     * the pace's waits following the new factors.
      */
     private GitHubReader(
             final Function<LimitFactors, GitHubClients> clients,
             final Clock clock,
             final LimitFactors limits,
             final Pace pace,
-            final BoardChanges changes) {
+            final ProcessCaches caches) {
         this.clientsFor = clients;
         this.clock = clock;
         final Duration call = limits.services(CALL);
@@ -208,21 +207,20 @@ public final class GitHubReader
         this.directory = new GitHubDirectory(made::forWeb, call, clock);
         this.admin = new GitHubAdmin(made::forWeb, call, clock);
         this.pace = pace;
-        this.changes = changes;
+        this.caches = caches;
         this.calls = new IssueCall.Maker(made::forWeb, made::projectsForWeb, call, clock);
-        this.issues = new GitHubIssues(calls, pace, changes);
     }
 
     /**
      * Returns the commands-and-views issues service, each call's board answered by a tracker on
-     * this process's board copies, tokens and pace.
+     * this process's project caches and pace.
      *
      * @return The service.
      */
     public IssuesService issues() {
         return new IssuesService(
                 (access, board) ->
-                        new GitHubIssueTracker(issues, calls, pace, access, board, caches()));
+                        new GitHubIssueTracker(calls, pace, access, board, caches.get()));
     }
 
     /**
@@ -255,7 +253,7 @@ public final class GitHubReader
     /** Returns this reader with the deadlines Porelo's limits line scales. */
     @Override
     public GitHubReader withLimits(final LimitFactors limits) {
-        return new GitHubReader(clientsFor, clock, limits, pace.withLimits(limits), changes);
+        return new GitHubReader(clientsFor, clock, limits, pace.withLimits(limits), caches);
     }
 
     /**

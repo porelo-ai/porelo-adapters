@@ -67,6 +67,54 @@ class CacheFileTest {
     }
 
     @Test
+    void theOldBoardCopysFilesAreDeletedAtTheFirstReadAndNothingElse() throws IOException {
+        // Harm: copies of the board an older adapter kept, with issue texts, left on disk for good.
+        final Path boards = Files.createDirectories(directory.resolve("boards"));
+        for (final String old : List.of("a1.board", "a1.marks", "a1.listed")) {
+            Files.writeString(boards.resolve(old), "old");
+        }
+        final Path keep = Files.writeString(boards.resolve("note.txt"), "kept");
+        final Path lists = Files.createDirectories(directory.resolve("lists").resolve("acme"));
+        Files.writeString(lists.resolve("app.list"), "old");
+        final Path elsewhere = Files.writeString(directory.resolve("elsewhere.board"), "kept");
+        final Path link = Files.createSymbolicLink(boards.resolve("a2.board"), elsewhere);
+
+        new CacheFile(boards, boards, directory.resolve("lists"))
+                .read(WEB, "acme", 1, TOKEN, why -> {});
+
+        try (java.util.stream.Stream<Path> left = Files.list(boards)) {
+            assertThat(left.map(file -> file.getFileName().toString()))
+                    .as("only what is no old copy's file stays")
+                    .containsExactly("note.txt");
+        }
+        assertThat(keep).as("a file of another kind is left").exists();
+        assertThat(directory.resolve("lists")).as("the old lists folder is gone").doesNotExist();
+        assertThat(link).as("a link named as an old file is deleted itself").doesNotExist();
+        assertThat(elsewhere).as("never what it points at").exists();
+    }
+
+    @Test
+    void aCallersFolderSweepsOnlyTheOldCopyItHeldAndNothingBesideIt() throws IOException {
+        // Harm: a folder of the caller's neighbor deleted because it is named as the old lists.
+        final Path folder = Files.createDirectories(directory.resolve("mine"));
+        final Path besideLists = Files.createDirectories(directory.resolve("lists"));
+        Files.writeString(besideLists.resolve("theirs.txt"), "kept");
+        Files.writeString(
+                Files.createDirectories(folder.resolve("boards")).resolve("a1.board"), "old");
+        Files.writeString(
+                Files.createDirectories(folder.resolve("lists").resolve("acme")).resolve("app"),
+                "old");
+
+        Caches.inFolder(folder, line -> {}).cache(new Caches.Key(WEB, "acme", 1, TOKEN));
+
+        assertThat(folder.resolve("boards").resolve("a1.board"))
+                .as("the old copy in the caller's folder is gone")
+                .doesNotExist();
+        assertThat(folder.resolve("lists")).as("and its old lists").doesNotExist();
+        assertThat(besideLists.resolve("theirs.txt")).as("what lies beside it stays").exists();
+    }
+
+    @Test
     void aFileOfAnotherFormatReadsAsNoneAndIsDeleted() throws IOException {
         final CacheFile file = new CacheFile(directory);
         file.write(WEB, "acme", 1, TOKEN, CacheTest.filled(new CacheTest.Clock()).state());

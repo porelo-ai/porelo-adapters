@@ -59,18 +59,45 @@ final class CacheFile {
 
     private final Path directory;
 
+    /** The folder an older adapter's board copy kept its files in. */
+    private final Path oldCopies;
+
+    /** The folder an older adapter kept its repository lists in; null when it kept none. */
+    private final @Nullable Path oldLists;
+
+    /** The names an older adapter's board copy gave its files. */
+    private static final List<String> OLD = List.of(".board", ".marks", ".listed");
+
+    /** Whether the older adapter's files were looked for, once a process. */
+    private boolean swept;
+
     /**
-     * Constructor.
+     * Constructor, for files no older adapter's copy lay beside but in the same directory.
      *
      * @param directory The directory the files lie in; made when the first is written.
      */
     CacheFile(final Path directory) {
+        this(directory, directory, null);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param directory The directory the files lie in; made when the first is written.
+     * @param oldCopies The folder an older adapter's board copy kept its files in.
+     * @param oldLists The folder an older adapter kept its repository lists in, deleted whole; null
+     *     when it kept none.
+     */
+    CacheFile(final Path directory, final Path oldCopies, final @Nullable Path oldLists) {
         this.directory = directory;
+        this.oldCopies = oldCopies;
+        this.oldLists = oldLists;
     }
 
     /** {@return the files in the user's cache directory, as XDG names it} */
     static CacheFile fromEnvironment() {
-        return new CacheFile(directory(System::getenv));
+        final Path directory = directory(System::getenv);
+        return new CacheFile(directory, directory, directory.resolveSibling("lists"));
     }
 
     /**
@@ -114,6 +141,10 @@ final class CacheFile {
             final int number,
             final String token,
             final Consumer<String> dropped) {
+        if (!swept) {
+            swept = true;
+            sweep(dropped);
+        }
         final Path file = file(web, owner, number, token);
         try {
             // A link or a device a stranger left under the name is never opened.
@@ -235,6 +266,54 @@ final class CacheFile {
             digest.update((byte) 0);
         }
         return directory.resolve(HexFormat.of().formatHex(digest.digest()) + SUFFIX);
+    }
+
+    /**
+     * Deletes what an older adapter's board copy left: its files and its lists folder. A link is
+     * deleted as itself, never followed; one that cannot be deleted is told and left.
+     */
+    private void sweep(final Consumer<String> dropped) {
+        for (final Path file : oldFiles(dropped)) {
+            delete(file, dropped);
+        }
+        final @Nullable Path lists = oldLists;
+        if (lists == null || !Files.exists(lists, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!Files.isDirectory(lists, LinkOption.NOFOLLOW_LINKS)) {
+            dropped.accept("old lists not deleted, no folder");
+            return;
+        }
+        try (java.util.stream.Stream<Path> walk = Files.walk(lists)) {
+            // Deepest first, so each folder is empty when its turn comes.
+            for (final Path each : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                delete(each, dropped);
+            }
+        } catch (final IOException e) {
+            dropped.accept("old lists not deleted, " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** {@return the files an older adapter's board copy left; none when it left no folder} */
+    private List<Path> oldFiles(final Consumer<String> dropped) {
+        try (java.util.stream.Stream<Path> files = Files.list(oldCopies)) {
+            return files.filter(
+                            file -> OLD.stream().anyMatch(file.getFileName().toString()::endsWith))
+                    .toList();
+        } catch (final NoSuchFileException e) {
+            return List.of();
+        } catch (final IOException e) {
+            dropped.accept("old board copy not looked for, " + e.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    private static void delete(final Path file, final Consumer<String> dropped) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (final IOException e) {
+            dropped.accept("old board copy's file not deleted, " + e.getClass().getSimpleName());
+        }
     }
 
     private static MessageDigest sha256() {

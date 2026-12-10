@@ -21,7 +21,6 @@ import java.util.TreeSet;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.fuin.porelo.build.github.issues.GitHubIssues;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.forge.github.CursorPage;
@@ -812,9 +811,7 @@ class BoardEventsTest {
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
-        final GitHubIssues issues = GitHubIssues.inFolder(calls, pace, files, line -> {});
         return new GitHubIssueTracker(
-                issues,
                 calls,
                 pace,
                 new Access(URI.create(WEB), TOKEN),

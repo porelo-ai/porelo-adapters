@@ -60,7 +60,7 @@ public final class BoardIssueReads {
      * @param references The issues' references, distinct.
      * @return As {@link #read(IssueCall, String, List)} answers.
      */
-    List<@Nullable TrackerIssue> read(
+    public List<@Nullable TrackerIssue> read(
             final IssueCall call, final ProjectFieldsRead look, final List<String> references) {
         // A reference of no GitHub issue holds its place as null, as one GitHub shows none for.
         final List<GitHubGraphQl.@Nullable IssueNumber> numbers = new ArrayList<>();

@@ -19,7 +19,6 @@ import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueFieldValue;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.BoardField;
-import org.fuin.porelo.issues.api.IssuePage;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.jspecify.annotations.Nullable;
 
@@ -397,30 +396,6 @@ final class IssueAnswers {
      */
     static String time(final OffsetDateTime time) {
         return time(time.toInstant());
-    }
-
-    /**
-     * Measures what a page takes on the wire, from above: every text's UTF-8 bytes, a character
-     * JSON escapes counted twice, and the member names around them.
-     *
-     * @param page The page.
-     * @return Its bytes, at least.
-     */
-    static long bytes(final IssuePage page) {
-        long bytes = PAGE_OVERHEAD + text(page.cursor()) + text(page.changes());
-        final List<BoardField> fields = page.fields();
-        if (fields != null) {
-            for (final BoardField field : fields) {
-                bytes += ISSUE_OVERHEAD / 8 + text(field.name());
-                for (final String option : field.options()) {
-                    bytes += text(option);
-                }
-            }
-        }
-        for (final TrackerIssue issue : page.issues()) {
-            bytes += bytes(issue);
-        }
-        return bytes;
     }
 
     /** {@return the bytes one issue takes on the wire, as a page counts it} */

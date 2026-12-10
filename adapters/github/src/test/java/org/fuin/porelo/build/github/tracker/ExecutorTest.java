@@ -18,12 +18,10 @@ import java.util.Set;
 import java.util.function.Function;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
-import org.fuin.porelo.build.github.issues.BoardBefore;
 import org.fuin.porelo.build.github.issues.BoardIssueReads;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
-import org.fuin.porelo.build.github.issues.WriteLaying;
 import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -363,7 +361,43 @@ class ExecutorTest {
     }
 
     private List<BatchResult> execute(final org.fuin.porelo.issues.api.command.Batch... batches) {
-        return Executor.execute(call, pace, FIELDS, BOARD, List.of(batches));
+        return Executor.execute(call, pace, cache(), "acme", FIELDS, List.of(batches));
+    }
+
+    /** The project's cache holding every issue GitHub shows now, as a hard refresh laid it. */
+    private Cache cache() {
+        final List<Cached.Issue> issues = new ArrayList<>();
+        final List<Cached.Item> items = new ArrayList<>();
+        for (final GitHubGraphQl.IssueOnBoard on : projects.byNumber.values()) {
+            issues.add(CacheParts.outside(on.issue(), WEB));
+            final @Nullable String item = on.itemId();
+            if (item != null) {
+                final Cached.@Nullable Item laid =
+                        CacheParts.item(
+                                new GitHubGraphQl.ProjectItem(
+                                        item,
+                                        false,
+                                        Instant.parse("2026-12-09T10:00:00Z"),
+                                        on.issue(),
+                                        on.values(),
+                                        on.valuesPage(),
+                                        on.valueCount()),
+                                on.values());
+                if (laid != null) {
+                    items.add(laid);
+                }
+            }
+        }
+        final Cache cache = new Cache(Cached.State.empty(), java.time.Clock.systemUTC());
+        cache.hardRefresh(
+                FIELDS.projectId(),
+                "2026-12-09T10:00:00Z",
+                CacheParts.fields(FIELDS),
+                List.of(),
+                List.of(new Cached.Repository(REPOSITORY, issues.size(), null)),
+                issues,
+                items);
+        return cache;
     }
 
     /** Every request asked of GitHub, REST and GraphQL together. */
@@ -422,7 +456,7 @@ class ExecutorTest {
     // ------------------------------------------------------------------ request budgets
 
     @Test
-    void aMoveOfOneIssueCostsTwoRequestsAndAnswersTheIssueAsItsWriteReadItBack() {
+    void aMoveOfOneIssueCostsOneRequestAndAnswersTheIssueAsItsWriteLeftIt() {
         // Harm: a move that costs more than its budget, or answers the board as it stood before.
         final Held seven = new Held(7);
         projects.changeAnswers.add(
@@ -435,7 +469,7 @@ class ExecutorTest {
         final BatchResult.Written result =
                 written(execute(batch("move", new Command.MoveTo(id(), SEVEN, "Done"))).getFirst());
 
-        assertThat(requests()).as("a read and one write that reads its item back").isEqualTo(2);
+        assertThat(requests()).as("one write, its item laid into the cache").isEqualTo(1);
         assertThat(changesSent(0))
                 .as("the column set as the option's id on the issue's item")
                 .containsExactly(
@@ -452,81 +486,8 @@ class ExecutorTest {
     }
 
     @Test
-    void aMoveLaysTheIssueAsReadBackOnTheCopyAndNamesNoneUnsure() {
-        // Harm: a write the copy is not told of answers the next look from a stale copy, or
-        // makes the adapter forget the copy and read the board whole.
-        final Held seven = new Held(7);
-        projects.changeAnswers.add(
-                changes -> {
-                    seven.status = "Done";
-                    seven.show();
-                    return answer(List.of(Batch.Outcome.of("ITEM_7")));
-                });
-        final List<String> laid = new java.util.ArrayList<>();
-        final List<String> shown = new java.util.ArrayList<>();
-        final List<String> unsure = new java.util.ArrayList<>();
-        final List<@Nullable Instant> times = new java.util.ArrayList<>();
-        final List<@Nullable BoardBefore> befores = new java.util.ArrayList<>();
-        projects.lookAnswers.add(
-                () ->
-                        new GitHubGraphQl.Look(
-                                UPDATED,
-                                1,
-                                List.of(),
-                                false,
-                                Map.of(),
-                                Map.of(),
-                                FakeGitHubProjects.COST,
-                                null));
-
-        Executor.execute(
-                call,
-                pace,
-                FIELDS,
-                BOARD,
-                List.of(batch("move", new Command.MoveTo(id(), SEVEN, "Done"))),
-                new WriteLaying() {
-                    @Override
-                    public void laid(
-                            final List<String> references,
-                            final List<BoardIssueReads.@Nullable Placed> placed,
-                            final @Nullable ProjectFieldsRead look,
-                            final @Nullable BoardBefore before) {
-                        times.add(look == null ? null : look.updatedAt());
-                        befores.add(before);
-                        laid.addAll(references);
-                        placed.forEach(
-                                one ->
-                                        shown.add(
-                                                one == null
-                                                        ? "none"
-                                                        : one.issue().fields().get("Status")));
-                    }
-
-                    @Override
-                    public void unsure(final List<String> references) {
-                        unsure.addAll(references);
-                    }
-                });
-
-        assertThat(laid).as("the moved issue is laid on the copy").containsExactly(SEVEN.value());
-        assertThat(shown).as("as GitHub holds it after the write").containsExactly("Done");
-        assertThat(unsure).as("nothing left to read by name").isEmpty();
-        assertThat(times)
-                .as("the board's time GitHub gave the write, kept as the copy's own")
-                .containsExactly(WRITTEN);
-        assertThat(befores)
-                .as("the board as the look beside the read before found it")
-                .containsExactly(new BoardBefore(UPDATED, 1));
-        assertThat(requests())
-                .as("the read before with a look beside it, one write, no read back of its own")
-                .isEqualTo(3);
-    }
-
-    @Test
-    void aFieldATitleAndABodyEachCostTwoRequestsAndACloseThree() {
-        // Harm: a single edit that costs more than a read and one write, or a close by REST more
-        // than a read, the update and a read back.
+    void aFieldATitleABodyAndACloseEachCostOneRequest() {
+        // Harm: a single edit, a close by REST among them, that costs more than one request.
         new Held(7);
         final List<Command> each =
                 List.of(
@@ -541,9 +502,7 @@ class ExecutorTest {
 
             final BatchResult result = execute(batch("one", command)).getFirst();
 
-            assertThat(requests())
-                    .as("the budget of " + command)
-                    .isEqualTo(command instanceof Command.Close ? 3 : 2);
+            assertThat(requests()).as("the budget of " + command).isEqualTo(1);
             assertThat(written(result).commands())
                     .as("the edit is done: " + command)
                     .containsExactly(new CommandResult.Done(command.id()));
@@ -632,7 +591,7 @@ class ExecutorTest {
     }
 
     @Test
-    void aMoveWithACloseCostsFourRequestsTheCloseByRestTheMoveByGraphQl() {
+    void aMoveWithACloseCostsTwoRequestsTheCloseByRestTheMoveByGraphQl() {
         // Harm: a stage's move and close that cost more than four requests.
         new Held(7);
         saving();
@@ -645,9 +604,7 @@ class ExecutorTest {
                                         new Command.MoveTo(id(), SEVEN, "Done")))
                         .getFirst();
 
-        assertThat(requests())
-                .as("a read, a REST update, one GraphQL write, a read back")
-                .isEqualTo(4);
+        assertThat(requests()).as("a REST update and one GraphQL write, nothing read").isEqualTo(2);
         final IssuesUpdateRequest update =
                 (IssuesUpdateRequest) rest.calls("updateIssue").getFirst().arguments().get(1);
         assertThat(update.state())
@@ -660,7 +617,7 @@ class ExecutorTest {
     }
 
     @Test
-    void eightBlockersCostThreeRequests() {
+    void eightBlockersCostTwoRequests() {
         // Harm: links written one request each, so a story's blockers cost a request apiece.
         new Held(7);
         final List<IssueId> blockers = new ArrayList<>();
@@ -677,7 +634,7 @@ class ExecutorTest {
                                                 id(), SEVEN, new Members.Exactly<>(blockers))))
                         .getFirst();
 
-        assertThat(requests()).as("one read of all nine, one write, one read back").isEqualTo(3);
+        assertThat(requests()).as("one read of the nine it links, one write").isEqualTo(2);
         assertThat(changesSent(0))
                 .as("each blocker added by its node id")
                 .hasSize(8)
@@ -688,7 +645,7 @@ class ExecutorTest {
     }
 
     @Test
-    void everythingAtOnceCostsFourRequests() {
+    void everythingAtOnceCostsThreeRequests() {
         // Harm: a stage result that writes every part of an issue costs a request per part.
         new Held(7);
         new Held(1);
@@ -726,8 +683,8 @@ class ExecutorTest {
                         .getFirst();
 
         assertThat(requests())
-                .as("a read, a REST update, one GraphQL call, a read back")
-                .isEqualTo(4);
+                .as("a read of the issues it links, a REST update, one GraphQL call")
+                .isEqualTo(3);
         assertThat(rest.calls("updateIssue")).as("one update of the issue's own parts").hasSize(1);
         assertThat(projects.calls("changeIssues")).as("one call of the rest").hasSize(1);
         assertThat(changesSent(0))
@@ -738,7 +695,7 @@ class ExecutorTest {
     }
 
     @Test
-    void aStageResultOfCommentTextFieldAndColumnCostsThreeAndAnswersTheCommentsReference() {
+    void aStageResultOfCommentTextFieldAndColumnCostsOneAndAnswersTheCommentsReference() {
         // Harm: a stage result costs more than three, or its comment cannot be named afterwards.
         new Held(7);
         saving(change -> change instanceof GitHubGraphQl.ItemChange.Comment ? "IC_9" : "ITEM_7");
@@ -759,7 +716,7 @@ class ExecutorTest {
                                                 new Command.MoveTo(id(), SEVEN, "Done")))
                                 .getFirst());
 
-        assertThat(requests()).as("a read, one write, a read back").isEqualTo(3);
+        assertThat(requests()).as("one write, nothing read").isEqualTo(1);
         assertThat(result.comments())
                 .as("the comment by the id GitHub gave it")
                 .containsExactly(Map.entry(comment.id(), new CommentRef("IC_9")));
@@ -794,7 +751,7 @@ class ExecutorTest {
     }
 
     @Test
-    void aCreatedIssueWithColumnAndFieldCostsFourAndMapsItsLocalIdToItsReference() {
+    void aCreatedIssueWithColumnAndFieldCostsThreeAndMapsItsLocalIdToItsReference() {
         // Harm: a new issue the caller cannot name afterwards, or one made at a cost past its
         // budget.
         final LocalId made = new LocalId("new");
@@ -823,8 +780,8 @@ class ExecutorTest {
                                 .getFirst());
 
         assertThat(requests())
-                .as("the creation, the item added, its values, a read back")
-                .isEqualTo(4);
+                .as("the creation, the item added, its values, nothing read back")
+                .isEqualTo(3);
         assertThat(result.created())
                 .as("the local id mapped to the issue GitHub made")
                 .containsExactly(Map.entry(made, new IssueRef("acme/app#41")));
@@ -841,14 +798,14 @@ class ExecutorTest {
     }
 
     @Test
-    void aMoveToTheColumnAnIssueStandsInWritesNothingAndCostsOneRead() {
+    void aMoveToTheColumnAnIssueStandsInWritesNothingAndCostsNothing() {
         // Harm: a write sent for nothing, which moves the issue's time and others' versions.
         new Held(7);
 
         final BatchResult.Written result =
                 written(execute(batch("same", new Command.MoveTo(id(), SEVEN, "Todo"))).getFirst());
 
-        assertThat(requests()).as("the read alone").isEqualTo(1);
+        assertThat(requests()).as("the cache shows the column: nothing asked").isEqualTo(0);
         assertThat(result.commands())
                 .as("answered unchanged")
                 .containsExactly(new CommandResult.Unchanged(new CommandId("c1")));
@@ -941,8 +898,8 @@ class ExecutorTest {
                         new GitHubGraphQl.ItemChange.Value(
                                 GitHubGraphQl.FieldValue.option("ITEM_8", "F_status", "O_done")));
         assertThat(projects.calls("issueBoardByNumber"))
-                .as("both issues read in one request before, none after: the write read its back")
-                .hasSize(1);
+                .as("both issues taken from the cache, none read")
+                .isEmpty();
     }
 
     // ------------------------------------------------------------------ outcomes
@@ -1042,56 +999,6 @@ class ExecutorTest {
     }
 
     @Test
-    void anIssueWithOneChangeSavedAndOneCutIsOwedToTheCopyNeverLaidFromItsReadBack() {
-        // Harm: a change that may stand left out of the copy, which shows the board without it
-        // while no look tells of it.
-        final Held seven = new Held(7);
-        projects.changeAnswers.add(
-                changes -> {
-                    seven.status = "Done";
-                    seven.show();
-                    return answer(
-                            List.of(
-                                    Batch.Outcome.of("ITEM_7"),
-                                    Batch.Outcome.unknown("502 Bad Gateway")));
-                });
-        final List<String> unsure = new ArrayList<>();
-
-        Executor.execute(
-                call,
-                pace,
-                FIELDS,
-                BOARD,
-                List.of(
-                        batch(
-                                "cut",
-                                new Command.MoveTo(id(), SEVEN, "Done"),
-                                new Command.SetField(
-                                        id(),
-                                        SEVEN,
-                                        ESTIMATE,
-                                        new FieldValue.Number(BigDecimal.ONE)))),
-                new WriteLaying() {
-                    @Override
-                    public void laid(
-                            final List<String> references,
-                            final List<BoardIssueReads.@Nullable Placed> placed,
-                            final @Nullable ProjectFieldsRead look,
-                            final @Nullable BoardBefore before) {}
-
-                    @Override
-                    public void unsure(final List<String> references) {
-                        unsure.addAll(references);
-                    }
-                });
-
-        assertThat(unsure).as("the issue is owed to the copy's next look").contains(SEVEN.value());
-        assertThat(projects.calls("issueBoardByNumber"))
-                .as("read by name after the write, not taken from the cut part's read back")
-                .hasSize(2);
-    }
-
-    @Test
     void changesOfTwoIssuesWhereOneNamesTheOtherGoAsOneChainInTheirOrder() {
         // Harm: a blocker, sub-issue or rank sent beside the change of the issue it names, so
         // what GitHub holds depends on which request came first.
@@ -1122,8 +1029,8 @@ class ExecutorTest {
                 .isInstanceOf(GitHubGraphQl.ItemChange.Value.class);
         assertThat(written(result).whole()).as("both stand").isTrue();
         assertThat(projects.calls("issueBoardByNumber"))
-                .as("read by name after the links, never laid from an item read before one")
-                .hasSize(2);
+                .as("the issues it links read once before, none after")
+                .hasSize(1);
     }
 
     @Test
@@ -1177,7 +1084,8 @@ class ExecutorTest {
     void aWriteThatFailsWholeNeverThrowsAndAnswersItsPartsUnknown() {
         // Harm: execute throws for what GitHub answered and the caller loses what was written.
         new Held(7);
-        projects.failingOnce.put(
+        // Failing every time, so neither the move nor its one resend after the read stands.
+        projects.failing.put(
                 "changeIssues", GitHubException.of(FailureKind.UNAVAILABLE, "Bad Gateway", null));
         final Command move = new Command.MoveTo(id(), SEVEN, "Done");
 
@@ -1190,8 +1098,10 @@ class ExecutorTest {
 
     @Test
     void aReadRefusedForTheRateBeforeAnyWriteAnswersEveryBatchNotWritten() {
-        // Harm: a write sent unchecked when its read failed.
+        // Harm: a write sent unchecked when its read failed. A link moves no time GitHub shows, so
+        // the issues a batch links are read before it, the cache aside.
         new Held(7);
+        new Held(8);
         projects.readFailingOnce.put(
                 "issueBoardByNumber",
                 GitHubException.of(
@@ -1201,7 +1111,10 @@ class ExecutorTest {
 
         final List<BatchResult> results =
                 execute(
-                        batch("a", new Command.MoveTo(id(), SEVEN, "Done")),
+                        batch(
+                                "a",
+                                new Command.SetBlockers(
+                                        id(), SEVEN, Members.add(new IssueRef(REPOSITORY + "#8")))),
                         batch("b", new Command.SetTitle(id(), SEVEN, "x")));
 
         assertThat(results)
@@ -1297,274 +1210,18 @@ class ExecutorTest {
     }
 
     @Test
-    void aValueRefusedOnKeptFieldsWhoseOptionWasMadeAnewIsSentOnceMoreOnFreshFields() {
-        // Harm: after an option was made anew under the same name, a write on the copy's kept
-        // fields is refused on every call until a whole read of the board.
-        final Held seven = new Held(7);
-        final String recreated = "O_done_anew";
-        // GitHub knows the option by its new id only: the kept one is refused.
-        final Function<List<GitHubGraphQl.ItemChange>, Batch<String>> github =
-                changes -> {
-                    final GitHubGraphQl.ItemChange.Value value =
-                            (GitHubGraphQl.ItemChange.Value) changes.getFirst();
-                    if (!recreated.equals(value.value().optionId())) {
-                        return answer(
-                                List.of(
-                                        Batch.Outcome.refused(
-                                                "The single select option Id does not belong to"
-                                                        + " the field")));
-                    }
-                    seven.status = "Done";
-                    seven.show();
-                    return answer(List.of(Batch.Outcome.of("ITEM_7")));
-                };
-        projects.changeAnswers.add(github::apply);
-        projects.changeAnswers.add(github::apply);
-        final List<ProjectFieldsRead> reads = new ArrayList<>();
-        // The look finds the board's time where the kept fields were read.
-        lookAt(UPDATED);
-        final Laying laying = new Laying();
-
-        final BatchResult.Written result =
-                written(
-                        Executor.execute(
-                                        call,
-                                        pace,
-                                        FIELDS,
-                                        BOARD,
-                                        List.of(
-                                                batch(
-                                                        "move",
-                                                        new Command.MoveTo(id(), SEVEN, "Done"))),
-                                        laying,
-                                        () -> {
-                                            final ProjectFieldsRead fresh = withDone(recreated);
-                                            reads.add(fresh);
-                                            return fresh;
-                                        })
-                                .getFirst());
-
-        assertThat(reads).as("the board's fields read anew once").hasSize(1);
-        assertThat(projects.calls("changeIssues")).as("the move sent twice").hasSize(2);
-        assertThat(changesSent(1))
-                .as("sent again with the option's new id")
-                .containsExactly(
-                        new GitHubGraphQl.ItemChange.Value(
-                                GitHubGraphQl.FieldValue.option("ITEM_7", "F_status", recreated)));
-        assertThat(result.commands())
-                .as("the move is done")
-                .containsExactly(new CommandResult.Done(new CommandId("c1")));
-        assertThat(laying.looks)
-                .as("the copy laid with the fresh fields, so a later write meets the new id")
-                .singleElement()
-                .satisfies(
-                        look ->
-                                assertThat(
-                                                java.util.Objects.requireNonNull(look)
-                                                        .field("Status")
-                                                        .options()
-                                                        .get("Done"))
-                                        .as("the option's id laid on the copy")
-                                        .isEqualTo(recreated));
-    }
-
-    @Test
-    void aValueRefusedAgainOnFreshFieldsFailsWithGitHubsWordsAndIsNotSentAThirdTime() {
-        // Harm: a refusal that stands sends the write on and on, or is told in other words than
-        // GitHub's.
-        new Held(7);
-        projects.changeAnswers.add(
-                changes -> answer(List.of(Batch.Outcome.refused("Field value is not valid"))));
-        projects.changeAnswers.add(
-                changes ->
-                        answer(List.of(Batch.Outcome.refused("Field value is still not valid"))));
-        final List<ProjectFieldsRead> reads = new ArrayList<>();
-        // The look finds the board's time where the kept fields were read.
-        lookAt(UPDATED);
-        final Laying laying = new Laying();
-
-        final BatchResult.Written result =
-                written(
-                        Executor.execute(
-                                        call,
-                                        pace,
-                                        FIELDS,
-                                        BOARD,
-                                        List.of(
-                                                batch(
-                                                        "move",
-                                                        new Command.MoveTo(id(), SEVEN, "Done"))),
-                                        laying,
-                                        () -> {
-                                            final ProjectFieldsRead fresh = withDone("O_done_anew");
-                                            reads.add(fresh);
-                                            return fresh;
-                                        })
-                                .getFirst());
-
-        assertThat(reads).as("the board's fields read anew once").hasSize(1);
-        assertThat(projects.calls("changeIssues")).as("sent twice, never a third time").hasSize(2);
-        assertThat(result.commands().getFirst())
-                .as("the second refusal in GitHub's words, on the column")
-                .isInstanceOfSatisfying(
-                        CommandResult.Failed.class,
-                        failed ->
-                                assertThat(failed.why())
-                                        .as("refused, on the column")
-                                        .isEqualTo(
-                                                new Failure.Refused(
-                                                        Part.Own.COLUMN,
-                                                        "Field value is still not valid")));
-    }
-
-    @Test
-    void keptFieldsThatNameAllTheWriteSetsServeWithoutAReadOfTheirOwn() {
-        // Harm: a write on fields the copy keeps costs a read of the fields it does not need.
-        new Held(7);
-        saving();
-        final List<ProjectFieldsRead> reads = new ArrayList<>();
-        lookAt(UPDATED);
-
-        Executor.execute(
-                call,
-                pace,
-                FIELDS,
-                BOARD,
-                List.of(batch("move", new Command.MoveTo(id(), SEVEN, "Done"))),
-                new Laying(),
-                () -> {
-                    reads.add(FIELDS);
-                    return FIELDS;
-                });
-
-        assertThat(reads).as("no read of the board's fields").isEmpty();
-        assertThat(changesSent(0))
-                .as("the move sent on the kept option's id")
-                .containsExactly(
-                        new GitHubGraphQl.ItemChange.Value(
-                                GitHubGraphQl.FieldValue.option("ITEM_7", "F_status", "O_done")));
-    }
-
-    @Test
-    void aRefusedValueWhoseFreshReadFailedKeepsGitHubsWordsAndNamesTheReadsFailure() {
-        // Harm: a value refused on stale ids is told without why it was not sent again, and the
-        // caller cannot tell a refusal from a board it could not read.
-        new Held(7);
-        projects.changeAnswers.add(
-                changes -> answer(List.of(Batch.Outcome.refused("Field value is not valid"))));
-        lookAt(UPDATED);
-
-        final BatchResult.Written result =
-                written(
-                        Executor.execute(
-                                        call,
-                                        pace,
-                                        FIELDS,
-                                        BOARD,
-                                        List.of(
-                                                batch(
-                                                        "move",
-                                                        new Command.MoveTo(id(), SEVEN, "Done"))),
-                                        new Laying(),
-                                        () -> {
-                                            throw GitHubException.of(
-                                                    FailureKind.UNAVAILABLE, "Bad Gateway", null);
-                                        })
-                                .getFirst());
-
-        assertThat(projects.calls("changeIssues")).as("sent once").hasSize(1);
-        assertThat(result.commands().getFirst())
-                .as("the refusal")
-                .isInstanceOfSatisfying(
-                        CommandResult.Failed.class,
-                        failed -> {
-                            assertThat(failed.why().message())
-                                    .as("GitHub's words and the fresh read's failure")
-                                    .contains("Field value is not valid", "Bad Gateway")
-                                    .doesNotContain(TOKEN);
-                            assertThat(failed.why())
-                                    .as("still a refusal")
-                                    .isInstanceOf(Failure.Refused.class);
-                        });
-    }
-
-    @Test
-    void aMoveToAnOptionWhoseIdsGitHubGaveAnewIsSentOnceMoreToTheNewIdOfItsName() {
-        // Harm: after the options were set on GitHub, which gives every option a new id and moves
-        // no time of the board, a move on kept fields is refused on every call until a whole read.
-        final Held seven = new Held(7);
-        // Todo renamed to Backlog: GitHub gave every option a new id and knows no kept one.
-        final Map<String, String> anew = new LinkedHashMap<>();
-        anew.put("Backlog", "O_backlog_new");
-        anew.put("Done", "O_done_new");
-        final Map<String, ProjectFieldsRead.Field> fields = new LinkedHashMap<>(FIELDS.fields());
-        fields.put("Status", new ProjectFieldsRead.Field("F_status", 2, "SINGLE_SELECT", anew));
-        final ProjectFieldsRead renamed =
-                new ProjectFieldsRead(FIELDS.projectId(), FIELDS.updatedAt(), fields);
-        final Function<List<GitHubGraphQl.ItemChange>, Batch<String>> github =
-                changes -> {
-                    final GitHubGraphQl.ItemChange.Value value =
-                            (GitHubGraphQl.ItemChange.Value) changes.getFirst();
-                    if (!anew.containsValue(value.value().optionId())) {
-                        return answer(
-                                List.of(
-                                        Batch.Outcome.refused(
-                                                "The single select option Id does not belong to"
-                                                        + " the field")));
-                    }
-                    seven.status = "Done";
-                    seven.show();
-                    return answer(List.of(Batch.Outcome.of("ITEM_7")));
-                };
-        projects.changeAnswers.add(github::apply);
-        projects.changeAnswers.add(github::apply);
-        final List<ProjectFieldsRead> reads = new ArrayList<>();
-        lookAt(UPDATED);
-
-        final BatchResult.Written result =
-                written(
-                        Executor.execute(
-                                        call,
-                                        pace,
-                                        FIELDS,
-                                        BOARD,
-                                        List.of(
-                                                batch(
-                                                        "move",
-                                                        new Command.MoveTo(id(), SEVEN, "Done"))),
-                                        new Laying(),
-                                        () -> {
-                                            reads.add(renamed);
-                                            return renamed;
-                                        })
-                                .getFirst());
-
-        assertThat(reads).as("the board's fields read anew once").hasSize(1);
-        assertThat(changesSent(0))
-                .as("first sent on the kept id")
-                .containsExactly(
-                        new GitHubGraphQl.ItemChange.Value(
-                                GitHubGraphQl.FieldValue.option("ITEM_7", "F_status", "O_done")));
-        assertThat(changesSent(1))
-                .as("sent again on the new id of the option named Done")
-                .containsExactly(
-                        new GitHubGraphQl.ItemChange.Value(
-                                GitHubGraphQl.FieldValue.option(
-                                        "ITEM_7", "F_status", "O_done_new")));
-        assertThat(result.commands())
-                .as("the move is done")
-                .containsExactly(new CommandResult.Done(new CommandId("c1")));
-    }
-
-    @Test
     void aFailureOfTheAdaptersOwnInAWriteIsUnknownAndItsCauseLoggedWithoutTheToken() {
         // Harm: a write that broke inside the adapter is answered unknown with no line saying why,
         // and nobody can find the fault from the adapter's log.
         new Held(7);
-        projects.changeAnswers.add(
-                changes -> {
-                    throw new IllegalStateException("no node id for an issue, asked with " + TOKEN);
-                });
+        // Both the move and its one resend after the read break inside the adapter.
+        for (int sent = 0; sent < 2; sent++) {
+            projects.changeAnswers.add(
+                    changes -> {
+                        throw new IllegalStateException(
+                                "no node id for an issue, asked with " + TOKEN);
+                    });
+        }
         final java.io.ByteArrayOutputStream logged = new java.io.ByteArrayOutputStream();
         final java.io.PrintStream before = System.err;
         final BatchResult.Written result;
@@ -1601,33 +1258,5 @@ class ExecutorTest {
                                 Map.of(),
                                 FakeGitHubProjects.COST,
                                 null));
-    }
-
-    /** A copy's laying that keeps the fields each lay gave it. */
-    private static final class Laying implements WriteLaying {
-
-        final List<@Nullable ProjectFieldsRead> looks = new ArrayList<>();
-
-        @Override
-        public void laid(
-                final List<String> references,
-                final List<BoardIssueReads.@Nullable Placed> placed,
-                final @Nullable ProjectFieldsRead look,
-                final @Nullable BoardBefore before) {
-            looks.add(look);
-        }
-
-        @Override
-        public void unsure(final List<String> references) {}
-    }
-
-    /** The board's fields as a fresh read finds them after the option Done was made anew. */
-    private static ProjectFieldsRead withDone(final String option) {
-        final Map<String, String> options = new LinkedHashMap<>();
-        options.put("Todo", "O_todo");
-        options.put("Done", option);
-        final Map<String, ProjectFieldsRead.Field> fields = new LinkedHashMap<>(FIELDS.fields());
-        fields.put("Status", new ProjectFieldsRead.Field("F_status", 2, "SINGLE_SELECT", options));
-        return new ProjectFieldsRead(FIELDS.projectId(), FIELDS.updatedAt(), fields);
     }
 }

@@ -18,7 +18,7 @@ What each adapter serves is what its describe names:
 
 | Adapter | Issues functions |
 |---|---|
-| GitHub | `read`, `create`, `edit`, `comment`, `board`, `labels`, `label-edit`, `account`, `sign-in` |
+| GitHub | `read`, `unlisted`, `comments`, `labels`, `execute` |
 | Forgejo | none: it serves no issues service |
 
 Every service of both adapters takes a credential of kind `token`. A function an adapter leaves out, such as
@@ -242,9 +242,10 @@ The administration service writes with the token, each write sent once; a write 
 ### Issues and project boards on GitHub
 
 The issues service (`org.fuin.porelo.Issues1`, the commands-and-views interface) reads and writes GitHub's issues and
-the boards of its projects (Projects, the second version), with the token lent for each call. A caller reads views,
-each answered whole, and executes batches of commands. The adapter knows nothing of the planner's stories or stages:
-it answers GitHub's issues as the interface's plain issues, and a field's options in GitHub's own words.
+the boards of its projects (Projects, the second version), with the token lent for each call. Its functions are
+`read`, `unlisted`, `comments`, `labels` and `execute`; `read` answers the views `Schema`, `WholeBoard`, `Issues` and
+`ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the
+interface's plain issues, and a field's options in GitHub's own words.
 
 - **A reference** is `<owner>/<repository>#<number>`. **A board** is a project's address,
   `https://github.com/orgs/<org>/projects/<number>`; a scope is a repository's address. Every issue is made the same
@@ -252,70 +253,97 @@ it answers GitHub's issues as the interface's plain issues, and a field's option
   its own parts and its board fields, never GitHub's update time: a comment moves that time but no time of the board,
   so a version holding it would change unseen by `ChangedSince`. A version of an earlier form names no part as
   unchanged.
-- **The views.** `WholeBoard` answers the board's items, then the open issues of its repositories that are no items
-  of it, then the issues outside the board that one of them waits for; `onBoard` tells them apart. `ChangedSince`
-  answers what changed since a token across the same three: the board's items, the open issues of its repositories
-  that are no items, and the issues off the board that an item waits on. `Issues` reads named issues, a hundred a
-  request; `Unlisted` the open issues of the board's repositories that are no items, each repository's list on its
-  own and a list that fails named failed alone; `Comments` an issue's comments, `Labels` a repository's labels, and
-  `Schema` the board's fields.
-- **The board copy.** The adapter keeps one copy of each board per token, made by one walk of its items, a hundred a
-  page, and taken on by each call that needs it as far as the call's time allows. A finished copy is also kept in a
-  file per board and token under `$XDG_CACHE_HOME/porelo/adapters/github/boards/` (owner-only, named by a digest
-  that holds no token, written under a temporary name and moved into place whole). The file is written again after
-  every change the copy takes on, a delta or a write through the adapter, so an adapter started anew takes the copy
-  on from it; a file of another version, unparsable, too large or made for other fields is deleted and read as
-  absent. Before a whole board read answers from a copy taken from its file or last checked an hour ago or more, the
-  adapter walks the board's item stamps (times, and sub-issue and blocking references, a hundred items a page) and
-  reads again by id only the issues that are new, changed or linked differently, since GitHub moves no time for a
-  sub-issue or a blocking issue linked.
-- **A token is a position in the copy.** A token is a short handle, 36 characters at any board size, within the
-  interface's bound for a change token. What it stands for (the time GitHub last changed the project, a digest of its
-  fields, and each repository's list mark) is kept by the adapter beside the board copy's file, the last 256 of them
-  per board and credential, owner-only. `ChangedSince` places a token by its handle on the copy that its read was
-  answered from, and answers only what changed since then. A token that cannot be placed (malformed, of another
-  board or credential, dropped for newer ones, or whose copy is gone) is answered `whole` from the copy, never an
-  error; a poll whose marks cannot be kept fails with the cause and answers no token, so the caller keeps its own.
-- **A poll first looks** at the board and its repositories in one GraphQL request, 50 repositories a request: the
-  project's last change and count of items, and each repository's open issues counted with the time of the newest.
-  A repository's list of open issues is asked again only when that count or time moved, without its tag since the look
-  already saw it change, or by the tag its token kept when the look cannot vouch for it; a list whose mark stands is
-  as it was, whatever the board's time did. A whole read marks every list with a second look right after them, so its
-  first poll is a quiet one too. A list's issue is told only when it is new to the list or its version differs from the
-  one kept beside the board copy's file under the list's tag that
-  the caller's token holds, so a comment, which moves an issue's time but not its version, is not
-  told; with no version kept it is told. An off-board issue an item waits on is read again by name unless it is open
-  in a repository whose mark stands. A poll that finds the board and every repository as marked reads nothing else but the
-  board's fields, once: no change to a field's definition moves the project's time, and setting a field's options
-  anew gives every option a new id and empties every item's value of that field, so a poll whose fields' digest
-  differs from its token's treats the board as changed.
-- **A time settles after a minute.** GitHub's times are to the second, so a time less than a minute before GitHub's
-  own answer time (its `Date`) is not trusted as a mark: a change by someone else in the same second could follow it.
-  The first poll after a write through the adapter therefore checks the board by its page tags and the written
-  repositories' lists, and the next confirms the copy once; after that a quiet board is the look and the fields again. A
-  write sends its values on the fields its copy keeps; GitHub refuses a value on an id it no longer knows, and that
-  value is sent once more on the fields read anew, which the copy keeps from then on.
-- **What changed** on the board, when the project's time or count of items moved or a repository's mark did, is found
-  by the board's REST item list, every page asked with the tag the copy kept for it, twelve pages at once through the
-  one rate gate: a page answered 304 is as it was and costs no request of GitHub's limit. A changed item, an existing
-  issue added to the board or an item removed costs one page answered 200 and the rest answer 304. An issue opened or
-  closed in a repository changes every page that holds an item of that repository, since each item carries the
-  repository's count of open issues; one opened on the board costs those pages and one read by name of the new
-  issue. On a page answered anew the items whose summary differs from the copy's are read again by number; items the
-  list no longer names left the board. GitHub's search filter is never asked. A delta is believed only when it
-  accounts for the board's own time: the newest of the changed items reaches it, an item left, the adapter's own
-  writes reach it, or the stamps explain it; else the read answers the whole board. Every issue answered is read by
-  name first, so none is older than that read would show it.
-- **`execute`** carries out the batches of one call through the executor, in this order: one read of the issues the
-  batches expect or name, a hundred a request, with a look at the board's time and count of items side by side with it;
-  each batch's expectations checked on that read, a batch whose check fails written not at all (`Conflict`); one REST
-  request per issue created; one REST update per issue whose open state, assignees, labels or type change; the
-  GraphQL item changes of all batches (texts, board values, column, rank, links, comments), several mutations side
-  by side; one REST request per other comment and per label change; and one read back of every issue written, laid
-  on the copy. The copy is told only of these writes when the look found the board as the copy holds it; otherwise
-  the next read asks GitHub. A failure before the first write answers every batch `NotWritten`; after it, each
-  command is answered as it stands, and a part sent without an answer is never sent again.
-- **Labels** are created, updated and deleted by the commands `CreateLabel`, `UpdateLabel` and `DeleteLabel`.
+- **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
+  repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
+  them apart. `ChangedSince` answers what changed since a token across the same three, and the issues that left
+  them. `Schema` answers the board's fields and `Unlisted` the open issues of the board's repositories that are no
+  items. `Issues` answers named issues and the issues around them; one the cache does not hold, or one a write left
+  unclear, is read from GitHub with the rest, a hundred a request. `Comments` reads an issue's comments and `Labels` a
+  repository's labels from GitHub at each call, since the cache holds neither.
+
+#### The cache
+
+Every view but `Comments` and `Labels` answers from a cache, so a poll of a quiet board costs GitHub only the quick
+check and an adapter started anew answers without reading the board again.
+
+- **One cache per project and credential**, kept in memory and in a file under
+  `$XDG_CACHE_HOME/porelo/adapters/github/boards/` (the same folders in the home directory's cache folder when the
+  variable is unset or not absolute). The file is named by a digest of the instance, the project and a digest of the credential,
+  so another credential never finds it, and it holds no token. Its folder and the file are readable by their owner
+  alone; the file is written whole under a temporary name and moved into place after each call that changed the
+  cache. A file that is no regular file, readable by others, of another format or too large is deleted and read as
+  none, one that cannot be read is read as none and kept, and why is logged in one line. At its first read the adapter
+  deletes what the board copy of earlier versions left beside the caches.
+- **Each issue carries a cache time**: the time its last change entered the cache, from the adapter's own clock and
+  never at or before a time already handed out, even when that clock stands still or goes back, also after a restart.
+  A change token is `t1:<cacheId>:<ms>`, the cache's id and the latest cache time handed out, so a change that enters
+  the cache after an answer always lies after that answer's token.
+- **`ChangedSince` answers the issues whose cache time lies after the token's.** A token from before the last hard
+  refresh, of another cache or of another form is answered `whole`, never an error.
+
+#### The hard refresh
+
+`WholeBoard`, and any call that finds the cache holding nothing, reads the project anew: its fields, every item with
+all its values, every issue of the repositories its items lie in, open and closed, by REST, the organization's issue
+field definitions, the blockers of every issue that has any, and the parents and blockers that lie outside those
+repositories, at most four reads at once. The project's time is read before the items, so a change made during the
+read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
+every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
+refresh is logged in one line with its project, its length and its cause.
+
+#### The soft refresh
+
+`ChangedSince` first asks one quick check, a GraphQL look at the project's time, its count of items and its fields,
+each repository's newest issue time and count of open issues, and the times of the issues outside the repositories;
+it asks in as many requests as GitHub's limits on repositories and issues need. Then it reads only what moved:
+
+- **A repository whose newest issue time moved** is read through GitHub's REST list of issues changed since the
+  newest time the cache saw.
+- **A repository whose count of open issues still differs** from the cache's has its open issues' ids read; an open
+  issue the cache holds that is not among them leaves.
+- **A moved project time** reads the items GitHub's item filter finds changed since the day of the cache's project
+  time, asked once more after five seconds when it finds none, since the filter lags behind a change.
+- **Every item's time** is read instead, and the items whose time differs are read with their values, when the filter
+  still finds none, the count of items fell or does not add up with what the filter brought, or a week passed since
+  the items were last compared whole.
+- **Fields read differently** read every item anew: setting a field's options anew gives every option a new id and
+  empties every item's value of that field, and no change to a field moves the project's time.
+- **An issue outside the repositories whose time moved** is read again by its id, and so is every issue a write left
+  unclear.
+
+A change that moves no version, such as a comment or GitHub's time alone, is kept without a new cache time and so is
+not told. A time that lies within ten seconds of GitHub's answer is not taken as a mark, since a change in the same
+moment may not show yet, so the next soft refresh reads that part again. A repository GitHub refuses is answered among
+the failed scopes, keeps its marks and is read again at the next soft refresh. A failing quick check fails the call
+and leaves the cache as it was.
+
+#### Writing
+
+`execute` carries out the batches of one call in this order:
+
+1. **The cache is brought up to date** with a soft refresh, or a hard refresh when it holds nothing, so each batch is
+   checked against the board as it is.
+2. **Each batch's expectations are checked against the cache.** A batch whose check fails is answered `Conflict` and
+   nothing of it is sent. An issue whose parent, children or blockers a command sets, and every issue such a command
+   names, is read from GitHub first, since a link moves no time GitHub shows; so is an issue the cache does not hold.
+3. **The writes are sent**: one REST request per issue created; one REST update per issue whose open state, assignees,
+   labels, type or organization issue fields change; the GraphQL item changes of all batches (texts, board values,
+   column, rank, links, comments), several mutations side by side; one REST request per other comment and per label
+   change. Labels are created, updated and deleted by the commands `CreateLabel`, `UpdateLabel` and `DeleteLabel`.
+4. **What GitHub saved is laid into the cache** from the commands and GitHub's answers, with no read back.
+
+An answer that leaves unclear whether a change stands reads the issues concerned once, together: a change that stands
+is saved, one that is missing is sent once more, and what stays unclear is answered `Unknown` and its issue read again
+at the next refresh. A value GitHub refuses is answered failed and not sent again. A failure before the first write
+answers every batch `NotWritten`; after it, each command is answered as it stands.
+
+A field the project lacks, such as Priority, is the organization's issue field. It is set by the issue's one REST
+update from the definitions and values the cache holds, every other value the issue holds sent back as it stands,
+since GitHub replaces them all; a value the issue holds that cannot go back as it stands refuses the change rather than
+clearing it, and the values the issue then holds are laid into the cache. A field name or option the cache does not
+know reads the organization's definitions once more before it is refused; a column, field or option of the board the
+cache does not know reads the board's fields anew. An issue of another organization than the project's is checked
+against that organization's definitions, read for the call, and read again at the next refresh.
 
 `execute` never throws once its batches are sent: a batch whose result did not arrive has every command `Unknown`,
 and the caller reads before it writes again. Porelo's side, the installed tracker, reaches the adapter through
@@ -325,7 +353,8 @@ at least every 10 seconds, so a read or batch of any length never waits longer t
 large for one reply is sent without its issues, then with its failures' words cut; a reply never holds the lent
 token. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
 with GitHub's wait before asking anything, and it spaces the issues and comments it creates as GitHub asks of content
-writes. No token appears in a log line or a failure.
+writes. The token never follows a redirect: GitHub's clients refuse an HTTP client that follows one, so the token
+never leaves GitHub. No token appears in a log line or a failure.
 
 ## Forgejo Actions
 

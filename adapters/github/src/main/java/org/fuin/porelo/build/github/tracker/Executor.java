@@ -13,16 +13,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
-import org.fuin.porelo.build.github.issues.BoardBefore;
 import org.fuin.porelo.build.github.issues.BoardIssueReads;
-import org.fuin.porelo.build.github.issues.BoardWrites;
 import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.IssueFieldUpdates;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
 import org.fuin.porelo.build.github.issues.SideBySideChanges;
-import org.fuin.porelo.build.github.issues.WriteLaying;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
@@ -57,98 +54,36 @@ import org.fuin.porelo.issues.api.model.Version;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Carries out the batches of one {@code execute} on a GitHub board: it reads every issue the
- * batches expect or name once, checks each batch's expectations on that read and writes nothing of
- * a batch whose check fails, merges what survives of all batches into as few requests as GitHub
- * takes, writes them, reads back every issue touched once, and answers each batch on its own.
+ * Carries out the batches of one {@code execute} on a GitHub board, on the project's cache just
+ * brought up to date: it takes every issue the batches expect or name from the cache, reading only
+ * one the cache does not hold or whose links a command sets, checks each batch's expectations there
+ * and writes nothing of a batch whose check fails, merges what survives of all batches into as few
+ * requests as GitHub takes, writes them, lays what GitHub saved into the cache from the commands
+ * and GitHub's answers, and answers each batch on its own.
  *
  * <p>The requests, in their order:
  *
  * <ol>
- *   <li>one read of the issues named, 100 a request, none when nothing needs reading;
+ *   <li>one read of the issues the cache cannot answer, 100 a request, none when it answers all;
  *   <li>one REST request per issue created;
- *   <li>one REST issue update per issue whose open state, assignees, labels or type change, since
- *       REST takes those by name where GraphQL wants node ids nobody read;
+ *   <li>one REST issue update per issue whose open state, assignees, labels, type or organization
+ *       issue fields change, since REST takes those by name where GraphQL wants node ids;
  *   <li>the GraphQL item changes of all batches (texts, board values, column, rank, links,
  *       comments) through the client's {@code changeIssues}, one call per round: a second round
  *       only for values of an item added to the board in the first, or a change of a target one
  *       already in the round holds;
  *   <li>one REST request per comment on an issue nothing else read, and per label list change;
- *   <li>one read back of every issue a written batch named, when anything was written.
+ *   <li>one read of the issues an unclear answer concerns, and the part found missing sent once
+ *       more; and one read of an issue outside the cache's repositories that a batch wrote.
  * </ol>
  *
  * <p>It never throws for what GitHub answered: a failure before the first write answers every batch
  * {@code NotWritten}, a failure after it answers each command truthfully. A batch sends nothing
- * more once one of its parts did not stand; a part sent without an answer is never sent again.
+ * more once one of its parts did not stand.
  */
 final class Executor {
 
     private Executor() {}
-
-    /**
-     * Carries out batches.
-     *
-     * @param call The call, with its clients and token.
-     * @param pace The pace every request goes through.
-     * @param fields The board's fields as GitHub holds them: its node id, field and option ids.
-     * @param board The board as an issue's values need it.
-     * @param batches The batches, independent of each other.
-     * @return One result per batch, in the order given.
-     */
-    static List<BatchResult> execute(
-            final IssueCall call,
-            final Pace pace,
-            final ProjectFieldsRead fields,
-            final IssueModel.Board board,
-            final List<Batch> batches) {
-        return execute(call, pace, fields, board, batches, WriteLaying.NONE);
-    }
-
-    /**
-     * Carries out batches and lays what they wrote on the adapter's board copy.
-     *
-     * @param call The call, with its clients and token.
-     * @param pace The pace every request goes through.
-     * @param fields The board's fields as GitHub holds them: its node id, field and option ids.
-     * @param board The board as an issue's values need it.
-     * @param batches The batches, independent of each other.
-     * @param laying Where the issues written are laid.
-     * @return One result per batch, in the order given.
-     */
-    static List<BatchResult> execute(
-            final IssueCall call,
-            final Pace pace,
-            final ProjectFieldsRead fields,
-            final IssueModel.Board board,
-            final List<Batch> batches,
-            final WriteLaying laying) {
-        return execute(call, pace, fields, board, batches, laying, null);
-    }
-
-    /**
-     * Carries out batches on fields kept from an earlier read, and lays what they wrote on the
-     * adapter's board copy.
-     *
-     * @param call The call, with its clients and token.
-     * @param pace The pace every request goes through.
-     * @param fields The board's fields as a copy kept them.
-     * @param board The board as an issue's values need it.
-     * @param batches The batches, independent of each other.
-     * @param laying Where the issues written are laid.
-     * @param fresh Reads the board's fields anew, once, when GitHub refuses a field's value sent on
-     *     the kept ones; null when the fields were just read.
-     * @return One result per batch, in the order given.
-     */
-    static List<BatchResult> execute(
-            final IssueCall call,
-            final Pace pace,
-            final ProjectFieldsRead fields,
-            final IssueModel.Board board,
-            final List<Batch> batches,
-            final WriteLaying laying,
-            final @Nullable Supplier<ProjectFieldsRead> fresh) {
-        return new Run(call, pace, fields, board, batches, laying, fresh, null).run();
-    }
 
     /**
      * Carries out batches on a project's cache: the issues named are taken from it, checked there,
@@ -170,16 +105,7 @@ final class Executor {
             final String owner,
             final ProjectFieldsRead fields,
             final List<Batch> batches) {
-        final Run run =
-                new Run(
-                        call,
-                        pace,
-                        fields,
-                        cache.modelBoard(fields),
-                        batches,
-                        WriteLaying.NONE,
-                        null,
-                        cache);
+        final Run run = new Run(call, pace, fields, cache.modelBoard(fields), batches, cache);
         run.owner = owner;
         return run.run();
     }
@@ -355,24 +281,14 @@ final class Executor {
 
         private final Pace pace;
 
-        /** The board's fields, read anew once when GitHub refused a value sent on kept ones. */
-        private ProjectFieldsRead fields;
-
-        /** Reads the fields anew; null once read, or when they were read for this run. */
-        private @Nullable Supplier<ProjectFieldsRead> fresh;
-
-        /**
-         * Why the fields could not be read anew to send a refused value again; null if they were.
-         */
-        private @Nullable String rereadFailed;
+        /** The board's fields the batches are sent on. */
+        private final ProjectFieldsRead fields;
 
         private final IssueModel.Board board;
 
         private final List<Batch> batches;
 
         private final BoardIssueReads reads;
-
-        private final WriteLaying laying;
 
         private final @Nullable BatchResult[] results;
 
@@ -411,14 +327,8 @@ final class Executor {
         private final Map<String, List<org.fuin.porelo.forge.github.model.IssueField>> issueFields =
                 new HashMap<>();
 
-        /** Whether anything may have changed an issue, so it is read back. */
+        /** Whether anything may have changed an issue. */
         private boolean wrote;
-
-        /**
-         * Whether every write went as item changes that read their items back, so the issues need
-         * no read back of their own; a REST write or a comment round reads nothing back.
-         */
-        private boolean onlyReadBack = true;
 
         /** The issues, by key, a change of which GitHub saved. */
         private final Set<String> changed = new HashSet<>();
@@ -426,17 +336,11 @@ final class Executor {
         /** The issues, by key, a change of which may or may not stand. */
         private final Set<String> uncertain = new HashSet<>();
 
-        /** The board as a look found it before the writes, or null when none did. */
-        private @Nullable BoardBefore before;
-
-        /** The latest time GitHub gave a write that read its items back, or null before one. */
-        private @Nullable Instant writtenAt;
-
         /** The latest item each issue's changes read back, by the issue's key. */
         private final Map<String, GitHubGraphQl.ProjectItem> backItems = new HashMap<>();
 
-        /** The project's cache the run reads from and lays into; null for a run without one. */
-        private final @Nullable Cache cache;
+        /** The project's cache the run reads from and lays into. */
+        private final Cache cache;
 
         /** The project's owner, whose issue field definitions the cache holds. */
         private String owner = "";
@@ -469,15 +373,11 @@ final class Executor {
                 final ProjectFieldsRead fields,
                 final IssueModel.Board board,
                 final List<Batch> batches,
-                final WriteLaying laying,
-                final @Nullable Supplier<ProjectFieldsRead> fresh,
-                final @Nullable Cache cache) {
+                final Cache cache) {
             this.cache = cache;
             this.call = call;
-            this.laying = laying;
             this.pace = pace;
             this.fields = fields;
-            this.fresh = fresh;
             this.board = board;
             this.batches = List.copyOf(batches);
             this.reads = new BoardIssueReads(pace);
@@ -494,22 +394,9 @@ final class Executor {
 
         List<BatchResult> run() {
             final List<IssueRef> first = named();
-            final @Nullable Failure failed;
-            final @Nullable Cache held = cache;
-            if (held != null) {
-                // The cache was just brought up to date: only an issue it does not hold is read,
-                // and an issue whose links a command sets, since a link moves no time on GitHub.
-                failed = read(fromCache(held, first, linked()));
-            } else if (laying == WriteLaying.NONE || first.isEmpty()) {
-                failed = read(first);
-            } else {
-                // The board's look goes side by side with the read before, so it costs no wait:
-                // the copy is told only of these writes when nobody else changed the board.
-                final BoardBefore.Beside<@Nullable Failure> both =
-                        BoardBefore.beside(call, pace, fields.projectId(), () -> read(first));
-                failed = both.read();
-                before = both.before();
-            }
+            // The cache was just brought up to date: only an issue it does not hold is read, and an
+            // issue whose links a command sets, since a link moves no time on GitHub.
+            final @Nullable Failure failed = read(fromCache(cache, first, linked()));
             if (failed != null) {
                 for (int b = 0; b < batches.size(); b++) {
                     results[b] = new BatchResult.NotWritten(batches.get(b).id(), null, failed);
@@ -524,10 +411,8 @@ final class Executor {
             sendUpdates();
             sendPieces();
             sendRest();
-            if (cache != null) {
-                settle();
-            }
-            return answer(cache != null ? laid(cache) : readBack());
+            settle();
+            return answer(laid(cache));
         }
 
         // ---------------------------------------------------------------- the read before
@@ -797,7 +682,7 @@ final class Executor {
             final Failure none =
                     new Failure.Invalid(part, "The board has no field " + set.field() + ".");
             final @Nullable Cache held = cache;
-            if (held != null && projects(held, set.issue())) {
+            if (held != null && projects(set.issue())) {
                 return cachedField(held, set, none);
             }
             if (!(set.issue() instanceof IssueRef ref)) {
@@ -988,7 +873,6 @@ final class Executor {
                                                                 null)),
                                 true);
                 wrote = true;
-                onlyReadBack = false;
                 final @Nullable String node = answer.nodeId();
                 final @Nullable Integer number = answer.number();
                 if (node == null || number == null) {
@@ -1009,7 +893,6 @@ final class Executor {
             } catch (final RuntimeException e) {
                 result = Outcomes.thrown(e, null);
                 wrote |= result.kind() == Outcomes.Kind.UNKNOWN;
-                onlyReadBack = false;
             }
             record(job, result);
         }
@@ -1595,7 +1478,6 @@ final class Executor {
                 wrote |=
                         result.kind() == Outcomes.Kind.SAVED
                                 || result.kind() == Outcomes.Kind.UNKNOWN;
-                onlyReadBack = false;
                 for (final RestPart part : live) {
                     record(part.job(), result);
                 }
@@ -1750,27 +1632,16 @@ final class Executor {
             // A change that names another issue (a rank after it, a sub-issue, a blocker) depends
             // on that issue's changes: the two go as one chain, in their order; every other
             // issue's changes still go side by side.
-            final boolean linked = asked.stream().anyMatch(Executor::namesAnother);
-            if (linked) {
-                // An item read back before a link to it was made misses the link: every issue is
-                // read by name after the writes.
-                onlyReadBack = false;
-            }
             final List<String> issues = chains(groups, asked);
             // Each issue's changes stay together and in order; the issues go side by side. A round
             // without a comment reads its items back with its mutation, so nothing is read after.
             final List<SideBySideChanges.Sent> answers =
                     new ArrayList<>(sent(issues, asked, creates));
-            resendRefused(groups, issues, asked, creates, answers);
             for (int at = 0; at < groups.size(); at++) {
                 final SideBySideChanges.Sent answer = answers.get(at);
                 keep(groups.get(at).pieces.getFirst().issue(), answer.item());
-                final boolean setsValue = asked.get(at) instanceof GitHubGraphQl.ItemChange.Value;
                 for (final Piece piece : groups.get(at).pieces) {
-                    final Outcomes.Result result =
-                            setsValue
-                                    ? notSentAgain(result(answer, piece.job().part()))
-                                    : result(answer, piece.job().part());
+                    final Outcomes.Result result = result(answer, piece.job().part());
                     wrote |=
                             result.kind() == Outcomes.Kind.SAVED
                                     || result.kind() == Outcomes.Kind.UNKNOWN;
@@ -1789,21 +1660,6 @@ final class Executor {
                     record(piece.job(), result);
                 }
             }
-        }
-
-        /** A value's refusal, naming why it was not sent again when a fresh read failed. */
-        private Outcomes.Result notSentAgain(final Outcomes.Result result) {
-            final @Nullable String why = rereadFailed;
-            if (why != null && result.failure() instanceof Failure.Refused refused) {
-                return Outcomes.Result.failed(
-                        new Failure.Refused(
-                                refused.part(),
-                                refused.message()
-                                        + " Reading the board's fields anew to send it again"
-                                        + " failed: "
-                                        + why));
-            }
-            return result;
         }
 
         /** Logs why a command's part failed or is not known, the token never. */
@@ -1849,7 +1705,7 @@ final class Executor {
                 ownLaid.put(key, values.holds());
                 return values.sent();
             }
-            return BoardWrites.fieldValues(
+            return IssueFieldUpdates.fieldValues(
                     issueFields(issue.owner()),
                     pace.read(
                             call,
@@ -1881,79 +1737,11 @@ final class Executor {
                 final List<GitHubGraphQl.ItemChange> asked,
                 final boolean creates) {
             if (creates) {
-                onlyReadBack = false;
                 return SideBySideChanges.send(
                         call, pace, fields.projectId(), issues, asked, creates);
             }
-            final SideBySideChanges.ReadBack back =
-                    SideBySideChanges.sendReadBack(call, pace, fields.projectId(), issues, asked);
-            final @Nullable Instant at = back.projectUpdatedAt();
-            final @Nullable Instant last = writtenAt;
-            if (at != null && (last == null || at.isAfter(last))) {
-                writtenAt = at;
-            }
-            return back.sent();
-        }
-
-        /**
-         * Sends once more a field's value GitHub refused when it went on kept fields whose ids a
-         * fresh read finds changed, as when an option was made anew under its name; a second
-         * refusal stands with GitHub's words, and nothing else is sent again.
-         */
-        private void resendRefused(
-                final List<Group> groups,
-                final List<String> issues,
-                final List<GitHubGraphQl.ItemChange> asked,
-                final boolean creates,
-                final List<SideBySideChanges.Sent> answers) {
-            final @Nullable Supplier<ProjectFieldsRead> reread = fresh;
-            if (reread == null) {
-                return;
-            }
-            final List<Integer> refused = new ArrayList<>();
-            for (int at = 0; at < groups.size(); at++) {
-                if (asked.get(at) instanceof GitHubGraphQl.ItemChange.Value
-                        && result(answers.get(at), groups.get(at).pieces.getFirst().job().part())
-                                        .failure()
-                                instanceof Failure.Refused) {
-                    refused.add(at);
-                }
-            }
-            if (refused.isEmpty()) {
-                return;
-            }
-            fresh = null;
-            final ProjectFieldsRead kept = fields;
-            final ProjectFieldsRead read;
-            try {
-                read = reread.get();
-            } catch (final RuntimeException e) {
-                // The refusals stand as GitHub gave them, with why they were not sent again.
-                rereadFailed = Outcomes.ofRead(e, "board " + kept.projectId()).message();
-                return;
-            }
-            fields = read;
-            final List<Integer> again = new ArrayList<>();
-            final List<GitHubGraphQl.ItemChange> changes = new ArrayList<>();
-            for (final int at : refused) {
-                final GitHubGraphQl.ItemChange.Value value =
-                        (GitHubGraphQl.ItemChange.Value) asked.get(at);
-                final GitHubGraphQl.@Nullable FieldValue moved = anew(kept, read, value.value());
-                if (moved != null) {
-                    again.add(at);
-                    changes.add(new GitHubGraphQl.ItemChange.Value(moved));
-                }
-            }
-            if (again.isEmpty()) {
-                return;
-            }
-            // Two sends with a read between vouch for no single moment of the board.
-            before = null;
-            final List<SideBySideChanges.Sent> second =
-                    sent(again.stream().map(issues::get).toList(), changes, creates);
-            for (int index = 0; index < again.size(); index++) {
-                answers.set(again.get(index), second.get(index));
-            }
+            return SideBySideChanges.sendReadBack(call, pace, fields.projectId(), issues, asked)
+                    .sent();
         }
 
         /** Comments on issues nothing else read, and the label list changes, one request each. */
@@ -1968,7 +1756,6 @@ final class Executor {
                 } catch (final RuntimeException e) {
                     result = Outcomes.thrown(e, null);
                 }
-                onlyReadBack = false;
                 record(job, result);
             }
         }
@@ -2063,8 +1850,8 @@ final class Executor {
             job.parts.add(result);
             told(job, result);
             if (result.kind() == Outcomes.Kind.SAVED || result.kind() == Outcomes.Kind.UNKNOWN) {
-                // What the command names may have changed: a saved change is laid on the copy,
-                // an unknown one owed to its next look; a refused or unsent one neither.
+                // What the command names may have changed: a saved change is laid into the cache,
+                // an unknown one read again; a refused or unsent one neither.
                 final Set<String> into = result.kind() == Outcomes.Kind.SAVED ? changed : uncertain;
                 if (job.command instanceof Command.CreateIssue create) {
                     final @Nullable Created made = created.get(local(job.batch, create.as()));
@@ -2085,100 +1872,6 @@ final class Executor {
         }
 
         // ---------------------------------------------------------------- the answer
-
-        /** Reads back every issue a written batch named, once; none when nothing was written. */
-        private Map<String, Issue> readBack() {
-            final Map<String, IssueRef> named = new LinkedHashMap<>();
-            for (int b = 0; b < batches.size(); b++) {
-                if (results[b] == null) {
-                    for (final IssueRef ref : touched(b)) {
-                        named.putIfAbsent(key(ref), ref);
-                    }
-                }
-            }
-            if (!wrote) {
-                // Nothing changed since the read before, which therefore still stands.
-                return Map.copyOf(now);
-            }
-            final Map<String, Issue> back = new HashMap<>();
-            if (named.isEmpty()) {
-                return back;
-            }
-            final List<IssueRef> refs = List.copyOf(named.values());
-            final List<String> values = refs.stream().map(IssueRef::value).toList();
-            final List<String> doubtful =
-                    refs.stream()
-                            .filter(ref -> uncertain.contains(key(ref)))
-                            .map(IssueRef::value)
-                            .toList();
-            if (!doubtful.isEmpty()) {
-                // Read by name below whatever the read back held, and owed to the copy's next look.
-                laying.unsure(doubtful);
-            }
-            if (onlyReadBack
-                    && doubtful.isEmpty()
-                    && refs.stream().allMatch(ref -> backItems.containsKey(key(ref)))) {
-                try {
-                    // The mutations read every issue back already: none is read again.
-                    final List<BoardIssueReads.Placed> placed =
-                            reads.placed(
-                                    call,
-                                    fields,
-                                    refs.stream()
-                                            .map(
-                                                    ref ->
-                                                            Objects.requireNonNull(
-                                                                    backItems.get(key(ref))))
-                                            .toList());
-                    final @Nullable Instant time = writtenAt;
-                    lay(
-                            refs,
-                            new ArrayList<>(placed),
-                            time == null
-                                    ? null
-                                    : new ProjectFieldsRead(
-                                            fields.projectId(), time, fields.fields()),
-                            before);
-                    for (int at = 0; at < placed.size(); at++) {
-                        final BoardIssueReads.Placed one = placed.get(at);
-                        back.put(
-                                key(refs.get(at)),
-                                IssueModel.of(one.issue(), one.itemId() != null, board));
-                    }
-                    return back;
-                } catch (final RuntimeException e) {
-                    // A cut list could not be read whole: the issues are read back below.
-                    back.clear();
-                }
-            }
-            try {
-                final List<BoardIssueReads.@Nullable Placed> placed =
-                        reads.readBack(call, fields, values);
-                lay(refs, placed, null, null);
-                for (int at = 0; at < placed.size(); at++) {
-                    final BoardIssueReads.@Nullable Placed one = placed.get(at);
-                    if (one != null) {
-                        back.put(
-                                key(refs.get(at)),
-                                IssueModel.of(one.issue(), one.itemId() != null, board));
-                    }
-                }
-            } catch (final RuntimeException e) {
-                // An issue not read back is left out; the caller and the copy read it by name.
-                final List<String> owed =
-                        refs.stream()
-                                .filter(
-                                        ref ->
-                                                changed.contains(key(ref))
-                                                        || uncertain.contains(key(ref)))
-                                .map(IssueRef::value)
-                                .toList();
-                if (!owed.isEmpty()) {
-                    laying.unsure(owed);
-                }
-            }
-            return back;
-        }
 
         /**
          * Lays into the cache what GitHub saved, from the commands and GitHub's answers, and
@@ -2586,7 +2279,7 @@ final class Executor {
          * {@return whether an issue is of the organization whose definitions the cache holds: one
          * the batch makes is, as its repository is one of the project's}
          */
-        private boolean projects(final Cache held, final IssueId issue) {
+        private boolean projects(final IssueId issue) {
             return !(issue instanceof IssueRef ref)
                     || References.issue(ref.value()).owner().equals(owner);
         }
@@ -2607,37 +2300,6 @@ final class Executor {
                 }
             }
             return known;
-        }
-
-        /**
-         * Lays on the copy the issues a saved change reached, as read back: never one whose changes
-         * were all refused or not sent, nor one off the board before and after, nor one owed for an
-         * unknown outcome.
-         */
-        private void lay(
-                final List<IssueRef> refs,
-                final List<BoardIssueReads.@Nullable Placed> placed,
-                final @Nullable ProjectFieldsRead look,
-                final @Nullable BoardBefore seen) {
-            final List<String> references = new ArrayList<>();
-            final List<BoardIssueReads.@Nullable Placed> laid = new ArrayList<>();
-            for (int at = 0; at < refs.size(); at++) {
-                final String key = key(refs.get(at));
-                if (!changed.contains(key) || uncertain.contains(key)) {
-                    continue;
-                }
-                final BoardIssueReads.@Nullable Placed one = placed.get(at);
-                final @Nullable Issue held = now.get(key);
-                if (one != null && one.itemId() == null && (held == null || !held.onBoard())) {
-                    // Off the board before and after: the board did not change.
-                    continue;
-                }
-                references.add(refs.get(at).value());
-                laid.add(one);
-            }
-            if (!references.isEmpty()) {
-                laying.laid(references, laid, look, seen);
-            }
         }
 
         /** The issues a batch's commands named, those it made among them. */
@@ -2914,44 +2576,6 @@ final class Executor {
             return a.value().compareTo(b.value()) == 0;
         }
         return Objects.equals(one, other);
-    }
-
-    /**
-     * A field's value with the ids a fresh read gives its field and option by their names; null
-     * when they are the same, or when the fresh read no longer names them.
-     */
-    private static GitHubGraphQl.@Nullable FieldValue anew(
-            final ProjectFieldsRead kept,
-            final ProjectFieldsRead read,
-            final GitHubGraphQl.FieldValue value) {
-        for (final Map.Entry<String, ProjectFieldsRead.Field> held : kept.fields().entrySet()) {
-            if (!held.getValue().id().equals(value.fieldId())) {
-                continue;
-            }
-            final ProjectFieldsRead.@Nullable Field now = read.field(held.getKey());
-            if (now == null) {
-                return null;
-            }
-            @Nullable String option = value.optionId();
-            if (option != null) {
-                @Nullable String named = null;
-                for (final Map.Entry<String, String> each : held.getValue().options().entrySet()) {
-                    if (each.getValue().equals(option)) {
-                        named = each.getKey();
-                    }
-                }
-                option = named == null ? null : now.options().get(named);
-                if (option == null) {
-                    return null;
-                }
-            }
-            if (now.id().equals(value.fieldId()) && Objects.equals(option, value.optionId())) {
-                return null;
-            }
-            return new GitHubGraphQl.FieldValue(
-                    value.itemId(), now.id(), option, value.text(), value.number());
-        }
-        return null;
     }
 
     private static GitHubGraphQl.ItemChange value(final GitHubGraphQl.FieldValue value) {

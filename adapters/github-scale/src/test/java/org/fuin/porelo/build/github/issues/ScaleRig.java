@@ -362,9 +362,7 @@ final class ScaleRig implements AutoCloseable {
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
-        final GitHubIssues issues = GitHubIssues.inFolder(calls, pace, files, log::add);
         return new GitHubIssueTracker(
-                issues,
                 calls,
                 pace,
                 ACCESS,

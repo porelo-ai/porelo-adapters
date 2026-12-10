@@ -1,20 +1,8 @@
 {
   "comment": [
-    "The classes the board copy's file is written and read as: Fory builds their serializers from their fields and constructors."
+    "The classes the project cache's file is written and read as: Fory builds their serializers from their fields and constructors."
   ],
   "reflection": [
-    {
-      "type": "org.fuin.porelo.build.github.issues.BoardCopyFiles$Stored",
-      "allDeclaredFields": true,
-      "allDeclaredConstructors": true,
-      "allDeclaredMethods": true
-    },
-    {
-      "type": "org.fuin.porelo.build.github.issues.BoardCopyFiles$StoredField",
-      "allDeclaredFields": true,
-      "allDeclaredConstructors": true,
-      "allDeclaredMethods": true
-    },
     {
       "type": "org.fuin.porelo.issues.api.TrackerIssue",
       "allDeclaredFields": true,

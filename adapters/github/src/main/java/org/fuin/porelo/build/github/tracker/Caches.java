@@ -55,7 +55,11 @@ public final class Caches {
      */
     public static Caches inFolder(
             final Path folder, final Consumer<String> log, final InstantSource clock) {
-        return new Caches(new CacheFile(folder), clock, log);
+        // An older adapter kept its board copies and lists in two folders of the same folder.
+        return new Caches(
+                new CacheFile(folder, folder.resolve("boards"), folder.resolve("lists")),
+                clock,
+                log);
     }
 
     /**

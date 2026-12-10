@@ -15,9 +15,7 @@ import java.util.Map;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.Models;
-import org.fuin.porelo.build.github.issues.GitHubIssues;
 import org.fuin.porelo.build.github.issues.IssueCall;
-import org.fuin.porelo.build.github.issues.IssuesForTests;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHub;
@@ -121,10 +119,8 @@ final class TrackerScene {
                         web -> locked(GitHubProjects.class, projects, lock),
                         Duration.ofMinutes(5),
                         clock);
-        final GitHubIssues issues = IssuesForTests.make(calls, pace, line -> {}, copies);
         tracker =
                 new GitHubIssueTracker(
-                        issues,
                         calls,
                         pace,
                         new Access(URI.create(WEB), TOKEN),

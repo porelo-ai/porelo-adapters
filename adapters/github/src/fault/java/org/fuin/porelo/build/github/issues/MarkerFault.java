@@ -12,7 +12,7 @@ import org.fuin.porelo.forge.github.GitHubException;
  * A test build's fault: when a write is answered while the file {@code limit-now} lies in the
  * adapter's cache folder, the next read of GitHub's takes the file away and answers GitHub's rate
  * limit with a wait of 30 seconds, which the adapter's pace then holds every request of the token
- * for. So a save's read back meets the limit, and the token's real limit is not spent.
+ * for. So a read after a write meets the limit, and the token's real limit is not spent.
  */
 public final class MarkerFault implements ReadFault {
 
@@ -37,22 +37,6 @@ public final class MarkerFault implements ReadFault {
     public void written() {
         if (Files.exists(marker)) {
             armed = true;
-        }
-    }
-
-    @Override
-    public void whole(final String reason) {
-        // A test build's record of why a read with a token was answered whole, beside the marker.
-        try {
-            Files.createDirectories(marker.getParent());
-            Files.writeString(
-                    marker.resolveSibling("whole.log"),
-                    java.time.Instant.now() + " " + reason + "\n",
-                    java.nio.charset.StandardCharsets.UTF_8,
-                    java.nio.file.StandardOpenOption.CREATE,
-                    java.nio.file.StandardOpenOption.APPEND);
-        } catch (final IOException e) {
-            throw new UncheckedIOException(e);
         }
     }
 

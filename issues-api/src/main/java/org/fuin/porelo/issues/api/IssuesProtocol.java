@@ -160,37 +160,6 @@ public final class IssuesProtocol {
     }
 
     /**
-     * Tells whether an issue to create holds to the contract's bounds: its text, its parent and the
-     * issues it waits for.
-     *
-     * @param issue The issue.
-     * @return Whether it does.
-     */
-    static boolean holds(final NewIssue issue) {
-        return fits(issue.title(), issue.body())
-                && (issue.parent() == null || isReference(issue.parent()))
-                && issue.blockedBy().stream().allMatch(IssuesProtocol::isReference);
-    }
-
-    /**
-     * Tells whether an edit's changes hold to the contract's bounds: their text and every reference
-     * they name, a parent of {@code ""} taking the issue from its parent.
-     *
-     * @param changes The changes.
-     * @return Whether they do.
-     */
-    static boolean holds(final IssueChanges changes) {
-        return fits(changes.title(), changes.body())
-                && (changes.parent() == null
-                        || changes.parent().isEmpty()
-                        || isReference(changes.parent()))
-                && (changes.children() == null
-                        || changes.children().stream().allMatch(IssuesProtocol::isReference))
-                && (changes.blockedBy() == null
-                        || changes.blockedBy().stream().allMatch(IssuesProtocol::isReference));
-    }
-
-    /**
      * Tells whether an issue answered holds to the contract's bounds: its text and every reference
      * it names.
      *

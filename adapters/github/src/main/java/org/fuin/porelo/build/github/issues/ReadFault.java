@@ -15,13 +15,6 @@ public interface ReadFault {
     /** Throws the fault when it is due before a read; returns otherwise. */
     void before();
 
-    /**
-     * Told why a board read with a token is answered whole; the reason holds times and counts only.
-     *
-     * @param reason Why.
-     */
-    void whole(String reason);
-
     /** The fault a test build provides, or null. */
     final class Provided {
 
@@ -37,14 +30,6 @@ public interface ReadFault {
             final @Nullable ReadFault fault = FAULT;
             if (fault != null) {
                 fault.written();
-            }
-        }
-
-        /** Tells the provided fault why a read with a token is answered whole. */
-        static void whole(final String reason) {
-            final @Nullable ReadFault fault = FAULT;
-            if (fault != null) {
-                fault.whole(reason);
             }
         }
 

@@ -1,0 +1,2 @@
+title: "The GitHub issues adapter no longer keeps the board copy of earlier versions, and deletes the files that copy left in its cache folder."
+type: removed

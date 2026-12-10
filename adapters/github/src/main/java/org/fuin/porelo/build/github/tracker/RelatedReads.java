@@ -7,7 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.fuin.porelo.build.github.issues.GitHubIssues;
+import org.fuin.porelo.build.github.issues.BoardIssueReads;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.issues.api.Progress;
@@ -27,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  */
 final class RelatedReads {
 
-    private final GitHubIssues issues;
+    private final BoardIssueReads issues;
 
     private final IssueCall call;
 
@@ -43,7 +43,7 @@ final class RelatedReads {
     private final Set<String> absent = new HashSet<>();
 
     private RelatedReads(
-            final GitHubIssues issues,
+            final BoardIssueReads issues,
             final IssueCall call,
             final ProjectFieldsRead look,
             final IssueModel.Board board,
@@ -66,7 +66,7 @@ final class RelatedReads {
      * @return The issues read, the named that GitHub does not show among the missing.
      */
     static IssueSet read(
-            final GitHubIssues issues,
+            final BoardIssueReads issues,
             final IssueCall call,
             final ProjectFieldsRead look,
             final View.Issues view,
@@ -148,7 +148,7 @@ final class RelatedReads {
             }
         }
         while (!left.isEmpty()) {
-            final List<@Nullable TrackerIssue> answered = issues.boardIssues(call, look, left);
+            final List<@Nullable TrackerIssue> answered = issues.read(call, look, left);
             if (answered.isEmpty()) {
                 // The read promises at least one issue; none would ask forever.
                 throw new IllegalStateException("a read of issues by reference answered none");

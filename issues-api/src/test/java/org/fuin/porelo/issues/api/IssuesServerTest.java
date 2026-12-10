@@ -37,6 +37,8 @@ import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterProtocol;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
+import org.fuin.porelo.wire.varlink.Allowed;
+import org.fuin.porelo.wire.varlink.Caller;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.fuin.porelo.wire.varlink.VarlinkServer;
@@ -188,6 +190,12 @@ class IssuesServerTest {
                                     .filter(name -> name.startsWith(IFACE + ".")))
                     .as("registered issues methods match the published description")
                     .containsExactlyInAnyOrderElementsOf(declared);
+            // Harm: one method answers a task, which then works the board with its owner's token.
+            for (final String method : declared) {
+                assertThat(rig.server.allowedOf(method))
+                        .as("who may call %s", method)
+                        .contains(Allowed.OWNER);
+            }
         }
         assertThat(IssuesContract.ISSUES.mandatory())
                 .as("read is the one mandatory function")
@@ -628,13 +636,15 @@ class IssuesServerTest {
             server.method(
                     IFACE,
                     "WholeBoard",
-                    (parameters, replies) -> {
+                    Allowed.OWNER,
+                    (caller, parameters, replies) -> {
                         throw new VarlinkException(IFACE + ".Bogus", Map.of("message", TOKEN));
                     });
             server.method(
                     IFACE,
                     "Schema",
-                    (parameters, replies) -> {
+                    Allowed.OWNER,
+                    (caller, parameters, replies) -> {
                         throw new VarlinkException(
                                 IFACE + ".NotFound",
                                 Map.of("what", TOKEN, "message", "no " + TOKEN));
@@ -642,7 +652,8 @@ class IssuesServerTest {
             server.method(
                     IFACE,
                     "Labels",
-                    (parameters, replies) -> {
+                    Allowed.OWNER,
+                    (caller, parameters, replies) -> {
                         throw new VarlinkException(
                                 IFACE + ".RateLimited", Map.of("message", TOKEN));
                     });
@@ -716,7 +727,8 @@ class IssuesServerTest {
             server.method(
                     IFACE,
                     "WholeBoard",
-                    (parameters, replies) -> {
+                    Allowed.OWNER,
+                    (caller, parameters, replies) -> {
                         final List<Map<String, Object>> frames = script.get();
                         for (int at = 0; at < frames.size() - 1; at++) {
                             replies.more(frames.get(at));
@@ -738,6 +750,62 @@ class IssuesServerTest {
                 }
             }
         }
+    }
+
+    @Test
+    void aTaskCallingTheIssuesInterfaceIsAnsweredNothingAndOpensNoTracker() throws IOException {
+        // Harm: a task reads or writes the board with the forge token Porelo passed for its owner.
+        final FakeTracker tracker = new FakeTracker();
+        final List<BoardRef> opened = new CopyOnWriteArrayList<>();
+        try (VarlinkServer server =
+                new VarlinkServer(
+                        directory.resolve("t.sock"),
+                        AdapterProtocol.INTERFACE,
+                        (channel, call) -> new Caller.Task("project", "task"))) {
+            new IssuesService(
+                            (access, board) -> {
+                                opened.add(board);
+                                return tracker;
+                            })
+                    .register(
+                            server,
+                            AdapterDescription.of(
+                                            "tracker",
+                                            List.of(),
+                                            AdapterDescription.Service.of(
+                                                    IssuesContract.ISSUES,
+                                                    List.of("token"),
+                                                    "read",
+                                                    "execute"))
+                                    .checked(List.of(IssuesContract.ISSUES)));
+            Thread.ofPlatform().daemon().start(server);
+            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+                final InstalledIssueTracker installed =
+                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE);
+                assertThatThrownBy(() -> installed.read(new View.WholeBoard()))
+                        .as("a read by a task")
+                        .isInstanceOf(BuildReaderException.class);
+            }
+            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+                final InstalledIssueTracker installed =
+                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE);
+                assertThat(installed.execute(List.of(IssuesExamples.batch("b1"))))
+                        .as("a write by a task is claimed written nowhere")
+                        .singleElement()
+                        .isInstanceOfSatisfying(
+                                BatchResult.Written.class,
+                                written ->
+                                        assertThat(written.commands())
+                                                .allMatch(
+                                                        each ->
+                                                                each
+                                                                        instanceof
+                                                                        CommandResult.Unknown));
+            }
+        }
+        assertThat(opened).as("trackers opened for a task").isEmpty();
+        assertThat(tracker.views).as("reads a task reached").isEmpty();
+        assertThat(tracker.executed).as("writes a task reached").isEmpty();
     }
 
     private static Map<String, Object> without(final Map<String, Object> map, final String key) {

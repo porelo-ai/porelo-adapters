@@ -18,6 +18,7 @@ import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterProtocol;
+import org.fuin.porelo.wire.varlink.Allowed;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.fuin.porelo.wire.varlink.VarlinkServer;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,8 @@ class IssuesExecuteTest {
             server.method(
                     IFACE,
                     "Execute",
-                    (parameters, replies) ->
+                    Allowed.OWNER,
+                    (caller, parameters, replies) ->
                             // Written as asked, then answered out of the interface's shape.
                             replies.last(Map.of("results", List.of("no result"))));
             Thread.ofPlatform().daemon().start(server);

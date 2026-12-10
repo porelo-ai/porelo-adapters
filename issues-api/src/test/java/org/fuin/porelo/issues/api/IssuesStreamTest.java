@@ -30,6 +30,7 @@ import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterProtocol;
+import org.fuin.porelo.wire.varlink.Allowed;
 import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.fuin.porelo.wire.varlink.VarlinkServer;
@@ -164,7 +165,8 @@ class IssuesStreamTest {
             server.method(
                     IFACE,
                     "WholeBoard",
-                    (parameters, replies) -> {
+                    Allowed.OWNER,
+                    (caller, parameters, replies) -> {
                         for (int at = 0; at < 50; at++) {
                             replies.more(page(true));
                         }

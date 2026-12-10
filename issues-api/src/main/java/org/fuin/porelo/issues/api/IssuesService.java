@@ -38,6 +38,7 @@ import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.fuin.porelo.wire.adapter.ServiceContract;
+import org.fuin.porelo.wire.varlink.Allowed;
 import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.fuin.porelo.wire.varlink.VarlinkServer;
 import org.fuin.porelo.wire.varlink.VarlinkServer.Replies;
@@ -172,7 +173,8 @@ public final class IssuesService implements ExtraService {
         server.method(
                 IFACE,
                 method,
-                (parameters, replies) -> {
+                Allowed.OWNER,
+                (caller, parameters, replies) -> {
                     if (!description.serves(IssuesContract.ISSUES.name(), function)) {
                         throw new VarlinkException(
                                 IssuesContract.ISSUES.method(FunctionNotSupported.ERROR),

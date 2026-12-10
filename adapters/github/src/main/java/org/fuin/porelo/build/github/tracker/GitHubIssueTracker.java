@@ -242,7 +242,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             call = calls.start(access);
             final References.Project project = References.project(board.value());
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE);
+                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE, true);
             } else {
                 // The quick check, then what moved: expectations are checked on the board as it is.
                 SoftRefresh.run(call, pace, project, cache, sleeper);
@@ -297,10 +297,27 @@ public final class GitHubIssueTracker implements IssueTracker {
     private BoardContent wholeBoard(final ForgeAccess access, final Progress progress) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
-        hardRefresh(access, key, cache, "the board was asked whole", progress);
-        final BoardContent answer = cache.board();
-        caches.save(key, cache);
-        return answer;
+        synchronized (cache.refreshing()) {
+            if (cache.takeFilledUnasked()) {
+                // A whole read's schema read just filled an empty cache from GitHub: reading
+                // the project again would take as long for nothing new, the quick check catches up.
+                SoftRefresh.run(
+                        calls.start(access),
+                        pace,
+                        References.project(board.value()),
+                        cache,
+                        sleeper);
+                caches.log(
+                        "github cache: "
+                                + board.value()
+                                + " answered whole from the cache this process just filled");
+            } else {
+                hardRefresh(access, key, cache, "the board was asked whole", progress, false);
+            }
+            final BoardContent answer = cache.board();
+            caches.save(key, cache);
+            return answer;
+        }
     }
 
     /** {@return the project and credential a call's cache belongs to} */
@@ -315,12 +332,17 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Caches.Key key,
             final Cache cache,
             final String cause,
-            final Progress progress) {
+            final Progress progress,
+            final boolean forAnotherView) {
         final IssueCall call = calls.start(access);
         final long started = System.nanoTime();
         // One refresh of a cache at a time; it is reentrant for a poll that finds no cache.
         synchronized (cache.refreshing()) {
             HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
+            if (forAnotherView) {
+                // Noted under the same hold, so a whole read waiting on it finds the note.
+                cache.filledUnasked();
+            }
             caches.save(key, cache);
         }
         caches.log(
@@ -336,7 +358,7 @@ public final class GitHubIssueTracker implements IssueTracker {
     private Cache loaded(final ForgeAccess access, final Caches.Key key) {
         final Cache cache = caches.cache(key);
         if (!cache.loaded()) {
-            hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
+            hardRefresh(access, key, cache, "no cache was held", Progress.NONE, true);
         }
         return cache;
     }
@@ -351,7 +373,7 @@ public final class GitHubIssueTracker implements IssueTracker {
         // One refresh of a board at a time, so a poll and a write never read the same change twice.
         synchronized (cache.refreshing()) {
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
+                hardRefresh(access, key, cache, "no cache was held", Progress.NONE, true);
                 final Changes whole = cache.changedSince(since);
                 caches.save(key, cache);
                 return whole;

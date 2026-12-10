@@ -65,6 +65,13 @@ public class Pace {
     /** The longest a write waits for its turn, before the factor {@code retries}. */
     static final Duration MOST_WAIT = Duration.ofSeconds(60);
 
+    /**
+     * The pauses before a read GitHub did not answer is sent again, before the factor {@code
+     * retries}: one dropped connection or one 502 among the hundreds of reads of a whole project
+     * must not throw it away, and a GitHub that stays down is told after these.
+     */
+    static final List<Duration> AGAIN = List.of(Duration.ofSeconds(2), Duration.ofSeconds(8));
+
     /** The most tokens and instances kept; the one used least lately is forgotten first. */
     static final int MOST_KEPT = 256;
 
@@ -150,6 +157,9 @@ public class Pace {
 
     private final Duration mostWait;
 
+    /** The pauses before a read GitHub did not answer is sent again, the factor applied. */
+    private final List<Duration> again;
+
     /** Makes the pace on the system's clock with the factors at 1.0. */
     public Pace() {
         this(Clock.systemUTC(), LimitFactors.DEFAULT);
@@ -189,6 +199,7 @@ public class Pace {
         this.shared = shared;
         this.withoutAWord = limits.retryPause(WITHOUT_A_WORD);
         this.mostWait = limits.retryPause(MOST_WAIT);
+        this.again = AGAIN.stream().map(limits::retryPause).toList();
     }
 
     /**
@@ -225,9 +236,45 @@ public class Pace {
      * @throws ForgeIssuesRefused RateLimited before the request while GitHub's limit of the call's
      *     token is known spent, or when GitHub refused it for its rate, the wait remembered for
      *     every request of that token after it.
-     * @throws GitHubException Any other failure of GitHub's, as the client threw it.
+     * @throws GitHubException Any other failure of GitHub's, as the client threw it; one where
+     *     GitHub gave no answer or failed itself only after the read was sent {@link #AGAIN} more
+     *     times, each within the call's deadline.
      */
     public <T> T read(final IssueCall call, final Supplier<T> read) {
+        for (int tried = 0; ; tried++) {
+            try {
+                return readOnce(call, read);
+            } catch (final GitHubException e) {
+                // A query too costly fails again as it is; its caller asks a smaller one instead.
+                if (e.kind() != FailureKind.UNAVAILABLE
+                        || IssueLists.tooCostly(e)
+                        || tried >= again.size()) {
+                    throw e;
+                }
+                final Duration pause = again.get(tried);
+                if (!shared.clock.instant().plus(pause).isBefore(call.deadline())) {
+                    throw e;
+                }
+                System.err.println(
+                        "github read: GitHub gave no answer ("
+                                + (e.status() == 0 ? "" : e.status() + ", ")
+                                + e.getMessage()
+                                + "), asked again in "
+                                + pause.toMillis()
+                                + " ms");
+                try {
+                    shared.sleeper.sleep(pause);
+                } catch (final InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    e.addSuppressed(stopped);
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** Sends one read of a call once; see {@link #read(IssueCall, Supplier)}. */
+    private <T> T readOnce(final IssueCall call, final Supplier<T> read) {
         final CallMeter meter = call.meter();
         final Limit limit;
         final long began;

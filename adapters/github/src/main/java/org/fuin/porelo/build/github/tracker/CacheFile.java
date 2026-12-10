@@ -274,7 +274,12 @@ final class CacheFile {
      */
     private void sweep(final Consumer<String> dropped) {
         for (final Path file : oldFiles(dropped)) {
-            delete(file, dropped);
+            // The older adapter kept its marks of a board in a folder of files.
+            if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
+                deleteFolder(file, "old board copy's folder", dropped);
+            } else {
+                delete(file, dropped);
+            }
         }
         final @Nullable Path lists = oldLists;
         if (lists == null || !Files.exists(lists, LinkOption.NOFOLLOW_LINKS)) {
@@ -284,13 +289,27 @@ final class CacheFile {
             dropped.accept("old lists not deleted, no folder");
             return;
         }
-        try (java.util.stream.Stream<Path> walk = Files.walk(lists)) {
+        deleteFolder(lists, "old lists", dropped);
+    }
+
+    /** Deletes a folder with all it holds; a link in it is deleted as itself, never followed. */
+    private static void deleteFolder(
+            final Path folder, final String what, final Consumer<String> dropped) {
+        try (java.util.stream.Stream<Path> walk = Files.walk(folder)) {
             // Deepest first, so each folder is empty when its turn comes.
             for (final Path each : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
                 delete(each, dropped);
             }
         } catch (final IOException e) {
-            dropped.accept("old lists not deleted, " + e.getClass().getSimpleName());
+            dropped.accept(what + " not deleted, " + e.getClass().getSimpleName());
+        } catch (final java.io.UncheckedIOException e) {
+            // A folder in it that cannot be listed stays, and the cache is read all the same.
+            dropped.accept(
+                    what
+                            + " not deleted, "
+                            + java.util.Objects.requireNonNullElse(e.getCause(), e)
+                                    .getClass()
+                                    .getSimpleName());
         }
     }
 

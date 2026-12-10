@@ -94,6 +94,49 @@ class CacheFileTest {
     }
 
     @Test
+    void anOldCopysFolderOfMarksIsDeletedWholeWithoutFollowingALink() throws IOException {
+        // Harm: the older adapter's folders of marks stay on disk for good and every start of the
+        // adapter tells a failure; or a link in them leads the sweep to delete what lies elsewhere.
+        final Path boards = Files.createDirectories(directory.resolve("boards"));
+        final Path marks = Files.createDirectories(boards.resolve("a1.marks"));
+        Files.writeString(marks.resolve("x1.m"), "old");
+        Files.writeString(Files.createDirectories(marks.resolve("deeper")).resolve("x2.m"), "old");
+        final Path elsewhere = Files.createDirectories(directory.resolve("elsewhere"));
+        final Path theirs = Files.writeString(elsewhere.resolve("theirs.m"), "kept");
+        Files.createSymbolicLink(marks.resolve("x3.m"), elsewhere);
+        final Path linked = Files.createSymbolicLink(boards.resolve("a2.marks"), elsewhere);
+        final List<String> told = new java.util.ArrayList<>();
+
+        new CacheFile(boards, boards, null).read(WEB, "acme", 1, TOKEN, told::add);
+
+        assertThat(marks).as("the old folder of marks is gone").doesNotExist();
+        assertThat(linked).as("a link named as one is deleted itself").doesNotExist();
+        assertThat(theirs).as("never what a link points at").exists();
+        assertThat(told).as("nothing is told of a sweep that deleted everything").isEmpty();
+    }
+
+    @Test
+    void anOldFolderThatCannotBeWalkedIsToldAndTheCacheStillRead() throws IOException {
+        // Harm: one unreadable folder the older adapter left makes every start's first cache read
+        // fail, and the board is read from GitHub whole each time.
+        final Path boards = Files.createDirectories(directory.resolve("boards"));
+        final CacheFile file = new CacheFile(boards, boards, null);
+        file.write(WEB, "acme", 1, TOKEN, CacheTest.filled(new CacheTest.Clock()).state());
+        final Path closed = Files.createDirectories(boards.resolve("a1.marks").resolve("closed"));
+        Files.setPosixFilePermissions(closed, java.util.Set.of());
+        final List<String> told = new java.util.ArrayList<>();
+        try {
+            assertThat(new CacheFile(boards, boards, null).read(WEB, "acme", 1, TOKEN, told::add))
+                    .as("the cache read beside the folder that stays")
+                    .isNotNull();
+        } finally {
+            Files.setPosixFilePermissions(
+                    closed, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+        assertThat(told).as("the folder that stays, told in one line").hasSize(1);
+    }
+
+    @Test
     void aCallersFolderSweepsOnlyTheOldCopyItHeldAndNothingBesideIt() throws IOException {
         // Harm: a folder of the caller's neighbor deleted because it is named as the old lists.
         final Path folder = Files.createDirectories(directory.resolve("mine"));

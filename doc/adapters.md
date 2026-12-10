@@ -273,7 +273,8 @@ check and an adapter started anew answers without reading the board again.
   alone; the file is written whole under a temporary name and moved into place after each call that changed the
   cache. A file that is no regular file, readable by others, of another format or too large is deleted and read as
   none, one that cannot be read is read as none and kept, and why is logged in one line. At its first read the adapter
-  deletes what the board copy of earlier versions left beside the caches.
+  deletes what the board copy of earlier versions left beside the caches, its files and folders, never following a
+  link.
 - **Each issue carries a cache time**: the time its last change entered the cache, from the adapter's own clock and
   never at or before a time already handed out, even when that clock stands still or goes back, also after a restart.
   A change token is `t1:<cacheId>:<ms>`, the cache's id and the latest cache time handed out, so a change that enters
@@ -289,7 +290,12 @@ field definitions, the blockers of every issue that has any, and the parents and
 repositories, at most four reads at once. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
-refresh is logged in one line with its project, its length and its cause.
+refresh is logged in one line with its project, its length and its cause. The first `WholeBoard` after another call
+of the same process filled an empty cache is answered from that fill after a soft refresh, so a caller that asks
+`Schema` and then `WholeBoard` reads the project from GitHub once.
+
+A read GitHub gives no answer to, or answers with a server error, is sent again twice, 2 s and then 8 s later, as long as the
+call's deadline allows, and each time is logged in one line with GitHub's words; a refusal for the rate is never sent again early, and a write is never sent again blind.
 
 #### The soft refresh
 

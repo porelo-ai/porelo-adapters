@@ -1,0 +1,2 @@
+title: "The GitHub issues adapter reads a project from GitHub once for a whole read asked with its schema on an empty cache, asks a read again twice when GitHub gave no answer or a server error, and deletes the folders the board copy of earlier versions left."
+type: fixed

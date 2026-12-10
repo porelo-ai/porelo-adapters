@@ -38,6 +38,7 @@ import org.fuin.porelo.forge.github.fake.Fault;
 import org.fuin.porelo.forge.github.fake.Served;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.Failure;
+import org.fuin.porelo.issues.api.TrackerException;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
@@ -369,6 +370,79 @@ class BoardEventsTest {
                 .isSubsetOf(repositoryOf(issue.ref()));
         settle();
         assertSettledThenQuiet(changes.token(), Set.of(repositoryOf(issue.ref())));
+    }
+
+    @Test
+    void aWholeReadAskedWithItsSchemaOnAnEmptyCacheReadsTheProjectOnce() {
+        // Harm: the planner's whole read, its schema first, reads a project of thousands of issues
+        // from GitHub twice, minutes each, and meets GitHub's limits.
+        github.clearServed();
+        tracker.read(new View.BoardSchema());
+        assertThat(listsRead())
+                .as("the schema on an empty cache reads every repository")
+                .isNotEmpty();
+        github.clearServed();
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        assertThat(whole.issues()).as("the board answered").isNotEmpty();
+        assertThat(listsRead())
+                .as("repository lists the whole read after it asks: none, it was just read")
+                .isEmpty();
+        assertThat(walked() + pagesAnew())
+                .as("item pages the whole read after it asks: none")
+                .isZero();
+        // A whole read the cache did not just take for an empty cache still reads GitHub anew.
+        github.clearServed();
+        tracker.read(new View.WholeBoard());
+        assertThat(listsRead()).as("a later whole read reads the repositories anew").isNotEmpty();
+    }
+
+    @Test
+    void aTokenOfAWholeReadBeforeARestartIsAnsweredByTheQuickCheckAlone() {
+        // Harm: a planner restarted with its token gets the whole board again, read from GitHub
+        // for minutes, instead of what changed.
+        tracker.read(new View.BoardSchema());
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        settle();
+        tracker = opened();
+        final Changes changes = poll(whole.token());
+        assertThat(changes.whole()).as("answered whole after the restart").isFalse();
+        assertThat(changes.changed()).as("issues told changed on a quiet board").isEmpty();
+        assertThat(kinds())
+                .as("requests of the first poll after the restart: a quiet board's")
+                .isEqualTo(quiet());
+    }
+
+    @Test
+    void aWholeReadOutlastsOneReadGitHubDidNotAnswer() {
+        // Harm: one dropped connection or one 502 of GitHub's among hundreds of reads throws a
+        // whole read of minutes away, and the project is left out of the planner's board.
+        github.faults().next(1, REPOSITORY_LIST, Fault.CUT);
+        github.faults().next(1, ITEM_PAGES, Fault.BAD_GATEWAY);
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        github.faults().clear();
+        assertThat(whole.issues()).as("the board answered").isNotEmpty();
+        assertThat(kinds())
+                .as("the reads GitHub did not answer, each asked again")
+                .containsEntry(REPOSITORY_LIST + " fault CUT", 1)
+                .containsEntry(ITEM_PAGES + " fault BAD_GATEWAY", 1);
+    }
+
+    @Test
+    void aReadGitHubKeepsFailingEndsTheWholeReadUnreachable() {
+        // Harm: a read tried again without end keeps the planner waiting on a GitHub that is down.
+        github.faults().next(100, REPOSITORY_LIST, Fault.BAD_GATEWAY);
+        final Throwable thrown =
+                org.assertj.core.api.Assertions.catchThrowable(
+                        () -> tracker.read(new View.WholeBoard()));
+        github.faults().clear();
+        assertThat(thrown).as("the whole read refused").isInstanceOf(TrackerException.class);
+        assertThat(((TrackerException) thrown).failure())
+                .as("as GitHub unreachable")
+                .isInstanceOf(Failure.Unreachable.class);
+        // Three tries of each list read that was running when the first gave up, four at once.
+        assertThat(kinds().getOrDefault(REPOSITORY_LIST + " fault BAD_GATEWAY", 0))
+                .as("tries of the failing reads")
+                .isBetween(3, 12);
     }
 
     @Test

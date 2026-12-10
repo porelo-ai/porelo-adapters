@@ -21,11 +21,11 @@ import org.junit.jupiter.api.io.TempDir;
 class OpenedTrackerTest {
 
     @Test
-    void anOpenedTrackerKeepsItsCopyInTheFolderGivenAndAsksTheTokenAtEachCall(
+    void anOpenedTrackerKeepsItsCacheInTheFolderGivenAndAsksTheTokenAtEachCall(
             @TempDir(factory = OnDisk.class) final Path files) throws IOException {
-        // Harm: a copy kept outside the caller's folder is lost to its restart or mixed with
+        // Harm: a cache kept outside the caller's folder is lost to its restart or mixed with
         // another process's; a token read once is lent stale after the caller renewed it.
-        try (ScaleRig rig = new ScaleRig("anOpenedTrackerKeepsItsCopyInTheFolderGiven", files)) {
+        try (ScaleRig rig = new ScaleRig("anOpenedTrackerKeepsItsCacheInTheFolderGiven", files)) {
             final Path folder = Files.createDirectories(files.resolve("opened"));
             final AtomicInteger asked = new AtomicInteger();
             final IssueTracker tracker =
@@ -47,10 +47,10 @@ class OpenedTrackerTest {
                     .as("the opened tracker read the board over HTTP")
                     .isNotEmpty();
             final long kept;
-            try (Stream<Path> walk = Files.walk(folder.resolve("boards"))) {
+            try (Stream<Path> walk = Files.walk(folder)) {
                 kept = walk.filter(Files::isRegularFile).count();
             }
-            assertThat(kept).as("board copies kept under the folder given").isPositive();
+            assertThat(kept).as("the project cache kept under the folder given").isPositive();
             assertThat(asked.get())
                     .as("the token asked once for each of the two reads")
                     .isEqualTo(2);

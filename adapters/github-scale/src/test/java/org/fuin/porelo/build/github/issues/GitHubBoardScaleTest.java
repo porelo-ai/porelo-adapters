@@ -1,9 +1,11 @@
 package org.fuin.porelo.build.github.issues;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.fuin.porelo.build.github.issues.ScaleRig.MOST_ITEM_PAGES;
+import static org.fuin.porelo.build.github.issues.ScaleRig.LATER;
+import static org.fuin.porelo.build.github.issues.ScaleRig.MOST_LIST_PAGES;
 import static org.fuin.porelo.build.github.issues.ScaleRig.SCOPES;
-import static org.fuin.porelo.build.github.issues.ScaleRig.SETTLED;
+import static org.fuin.porelo.build.github.issues.ScaleRig.SHAPE;
+import static org.fuin.porelo.build.github.issues.ScaleRig.WHOLE_PAGES;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -22,12 +24,17 @@ import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
 import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.command.Expectation;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.FieldValue;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.LocalId;
+import org.fuin.porelo.issues.api.model.Part;
 import org.fuin.porelo.issues.api.model.ScopeRef;
+import org.fuin.porelo.issues.api.view.View;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -49,27 +56,48 @@ class GitHubBoardScaleTest {
     /** The most time a quiet poll may take, so the planner shows a board at once. */
     private static final long QUIET_POLL_MILLIS = 1000;
 
+    /** The requests of a quiet poll: the quick check alone. */
+    private static final int QUIET_POLL_REQUESTS = 1;
+
+    /**
+     * The most requests a poll after someone else's change may ask: the quick check, the changed
+     * repository's {@code since=} list and the filtered item page.
+     */
+    private static final int CHANGE_POLL_REQUESTS = 3;
+
     /** The most time a move of one issue may take. */
     private static final long ONE_MOVE_MILLIS = 2000;
 
-    /** The most requests a move of one issue may ask. */
-    private static final int ONE_MOVE_REQUESTS = 3;
+    /** The most requests a move of one issue may ask: the quick check and the mutation. */
+    private static final int ONE_MOVE_REQUESTS = 2;
 
     /**
-     * The most requests a story's forty moves may take: the read by name, the look beside it, and
-     * eight mutations of five read-back changes, the most the client sends whole.
+     * The most requests a story's forty moves may take: the quick check and eight mutations of five
+     * changes, the most the client sends at once.
      */
-    private static final int STORY_MOVE_REQUESTS = 10;
+    private static final int STORY_MOVE_REQUESTS = 9;
 
     /** The most time a story's forty moves may take. */
     private static final long STORY_MOVE_MILLIS = 10_000;
 
+    /** The requests of a restarted adapter's poll on an unchanged board: the quick check alone. */
+    private static final int RESTART_POLL_REQUESTS = 1;
+
     /** The most time a restarted adapter's first poll may take. */
     private static final long RESTART_POLL_MILLIS = 2000;
 
-    /** A log line that names a whole answer and why it was whole. */
-    private static final Pattern WHOLE_WITH_CAUSE =
-            Pattern.compile("(?i)\\bwhole\\b.*\\b(because|cause)\\b");
+    /** The requests of an organization issue field's write: the quick check and the update. */
+    private static final int PRIORITY_REQUESTS = 2;
+
+    /** The REST update of one issue. */
+    private static final String ISSUE_UPDATE = "PATCH /repos/{owner}/{repo}/issues/{number}";
+
+    /** The log line of a hard refresh, which names its cause. */
+    private static final Pattern HARD_REFRESH_LINE =
+            Pattern.compile(
+                    "github cache: hard refresh of "
+                            + Pattern.quote(ScaleRig.BOARD)
+                            + " in \\d+ ms, because \\S.*");
 
     /** Writes the requests the fake did not know, for its maintainer; an empty file for none. */
     @AfterAll
@@ -84,30 +112,46 @@ class GitHubBoardScaleTest {
     @Order(1)
     void aFirstOpeningReadsTheBoardWholeOnce(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a reader that opens the board twice walks every item page twice, spending
-        // GitHub's limit and the person's time on what the adapter already holds.
+        // Harm: an opening that reads the items twice, or every repository's list more than once,
+        // spends GitHub's limit and the person's time on what one hard refresh already read.
         try (ScaleRig rig = new ScaleRig("aFirstOpeningReadsTheBoardWholeOnce", files)) {
-            final var first = rig.measure("whole read without a copy", rig::wholeRead);
+            final var first = rig.measure("whole read without a cache", rig::wholeRead);
             first.get();
+            final ScaleRig.Step step = first.step();
             rig.target(
-                    "whole read without a copy, elapsed ms",
+                    "whole read without a cache, elapsed ms",
                     "recorded only",
-                    first.step().elapsedMillis(),
+                    step.elapsedMillis(),
                     true);
-            final var second = rig.measure("second whole read right after", rig::wholeRead);
-            second.get();
-            final int pages = second.step().itemPages();
             rig.target(
-                    "item page requests of a second whole read",
-                    "at most " + MOST_ITEM_PAGES,
-                    pages,
-                    pages <= MOST_ITEM_PAGES);
-            assertThat(pages)
+                    "pages of every item with values",
+                    String.valueOf(WHOLE_PAGES),
+                    step.allItemPages(),
+                    step.allItemPages() == WHOLE_PAGES);
+            rig.target(
+                    "repository list pages",
+                    SHAPE.repositories() + " to " + MOST_LIST_PAGES,
+                    step.wholeListPages(),
+                    step.wholeListPages() >= SHAPE.repositories()
+                            && step.wholeListPages() <= MOST_LIST_PAGES);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(step.allItemPages())
                     .as(
-                            "item page requests of a second whole read right after the first:"
-                                    + " target at most %d, was %d (%d over)",
-                            MOST_ITEM_PAGES, pages, pages - MOST_ITEM_PAGES)
-                    .isLessThanOrEqualTo(MOST_ITEM_PAGES);
+                            "pages of every item a first opening reads: target %d, was %d; %s",
+                            WHOLE_PAGES, step.allItemPages(), step.kinds())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(step.wholeListPages())
+                    .as(
+                            "repository list pages of a first opening: target %d to %d, was %d",
+                            SHAPE.repositories(), MOST_LIST_PAGES, step.wholeListPages())
+                    .isBetween(SHAPE.repositories(), MOST_LIST_PAGES);
+            soft.assertThat(step.stampPages() + step.filteredItemPages() + step.sinceLists())
+                    .as(
+                            "times-only, filtered and since= reads of a first opening: target none,"
+                                    + " were %d, %d and %d",
+                            step.stampPages(), step.filteredItemPages(), step.sinceLists())
+                    .isZero();
+            soft.assertAll();
         }
     }
 
@@ -115,24 +159,47 @@ class GitHubBoardScaleTest {
     @Order(2)
     void aQuietPollAnswersUnderOneSecond(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a poll of an unchanged board that waits on GitHub keeps the planner's board from
-        // showing for seconds every time it looks.
+        // Harm: a poll of an unchanged board that asks GitHub more than the quick check spends
+        // the limit on nothing and keeps the planner's board from showing at once.
         try (ScaleRig rig = new ScaleRig("aQuietPollAnswersUnderOneSecond", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
             final var poll = rig.measure("quiet poll", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
             final long charged = poll.step().elapsedMillis();
-            rig.target("board's answer to the quiet poll", "unchanged", answer.answer(), true);
+            final int requests = poll.step().requests();
+            rig.target(
+                    "board's answer to the quiet poll",
+                    "unchanged",
+                    answer.answer(),
+                    answer.answer() == ScaleRig.Answer.UNCHANGED);
+            rig.target(
+                    "quiet poll, requests",
+                    String.valueOf(QUIET_POLL_REQUESTS),
+                    requests,
+                    requests == QUIET_POLL_REQUESTS);
             rig.target(
                     "quiet poll, elapsed ms",
                     "under " + QUIET_POLL_MILLIS,
                     charged,
                     charged < QUIET_POLL_MILLIS);
-            assertThat(charged)
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(answer.answer())
+                    .as("the board's answer to a quiet poll")
+                    .isEqualTo(ScaleRig.Answer.UNCHANGED);
+            soft.assertThat(requests)
+                    .as(
+                            "requests of a quiet poll: target %d, the quick check, was %d; %s",
+                            QUIET_POLL_REQUESTS, requests, poll.step().kinds())
+                    .isEqualTo(QUIET_POLL_REQUESTS);
+            soft.assertThat(poll.step().quickChecks())
+                    .as("quick checks of a quiet poll")
+                    .isEqualTo(1);
+            soft.assertThat(charged)
                     .as(
                             "elapsed ms of a quiet poll: target under %d, was %d (%d over)",
                             QUIET_POLL_MILLIS, charged, charged - QUIET_POLL_MILLIS + 1)
                     .isLessThan(QUIET_POLL_MILLIS);
+            soft.assertAll();
         }
     }
 
@@ -140,21 +207,20 @@ class GitHubBoardScaleTest {
     @Order(3)
     void aChangeBySomeoneElseIsADeltaPoll(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a person's move of one issue that the adapter answers by walking the whole board
-        // costs a whole read on every change; one it misses leaves the planner's board wrong.
+        // Harm: a person's move of one issue that the adapter answers by reading every item costs
+        // a whole read on every change; one it misses leaves the planner's board wrong.
         try (ScaleRig rig = new ScaleRig("aChangeBySomeoneElseIsADeltaPoll", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
             Edits.move(rig.board, 0, "Dropped");
-            rig.advance(SETTLED);
+            rig.advance(LATER);
             final var poll = rig.measure("poll after a person's move", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            // A delta answers only what changed; a field value moves no issue time on GitHub.
             final List<Issue> changed = answer.issues();
-            final int pages = poll.step().itemPages();
+            final ScaleRig.Step step = poll.step();
             rig.target(
                     "poll after a person's move, elapsed ms",
                     "recorded only",
-                    poll.step().elapsedMillis(),
+                    step.elapsedMillis(),
                     true);
             rig.target(
                     "board's answer",
@@ -167,14 +233,15 @@ class GitHubBoardScaleTest {
                     changed.stream().map(i -> i.ref().value() + " " + i.column()).toList(),
                     changed.size() == 1 && "Dropped".equals(changed.getFirst().column()));
             rig.target(
-                    "item page requests",
-                    "at most " + MOST_ITEM_PAGES,
-                    pages,
-                    pages <= MOST_ITEM_PAGES);
+                    "requests",
+                    "at most " + CHANGE_POLL_REQUESTS,
+                    step.requests(),
+                    step.requests() <= CHANGE_POLL_REQUESTS);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as(
-                            "the board's answer to a poll after one move: target DELTA, was %s with %d issues",
+                            "the board's answer to a poll after one move: target DELTA, was %s"
+                                    + " with %d issues",
                             answer.answer(), answer.issues().size())
                     .isEqualTo(ScaleRig.Answer.DELTA);
             soft.assertThat(changed.stream().map(Issue::column).toList())
@@ -183,63 +250,82 @@ class GitHubBoardScaleTest {
                                     + " the one moved, in Dropped; were %s",
                             changed.stream().map(issue -> issue.ref().value()).toList())
                     .containsExactly("Dropped");
-            soft.assertThat(pages)
+            soft.assertThat(step.requests())
                     .as(
-                            "item page requests of a poll after one move: target at most %d, was %d",
-                            MOST_ITEM_PAGES, pages)
-                    .isLessThanOrEqualTo(MOST_ITEM_PAGES);
+                            "requests of a poll after one move: target at most %d, was %d; %s",
+                            CHANGE_POLL_REQUESTS, step.requests(), step.kinds())
+                    .isLessThanOrEqualTo(CHANGE_POLL_REQUESTS);
+            soft.assertThat(step.filteredItemPages())
+                    .as("filtered item pages of a poll after one move: the change read by its time")
+                    .isPositive();
+            soft.assertThat(step.allItemPages() + step.stampPages())
+                    .as(
+                            "pages of every item, with values or times, of a poll after one move:"
+                                    + " target none, were %d and %d",
+                            step.allItemPages(), step.stampPages())
+                    .isZero();
             soft.assertAll();
         }
     }
 
     @Test
     @Order(3)
-    void anItemRemovedAtTheEndOfAListPageIsToldGoneForThatOnePage(
-            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
-        // Harm: a removal someone else made at the end of an item list page missed, or paid for
-        // with a walk of every page, as the next page's kept cursor names the item gone.
-        try (ScaleRig rig = new ScaleRig("anItemRemovedAtTheEndOfAListPage", files)) {
+    void anItemRemovedIsFoundByTheTimesOnlyRead(@TempDir(factory = OnDisk.class) final Path files)
+            throws IOException {
+        // Harm: a removal someone else made is missed, since no filter answers an item that is
+        // gone, or is paid for with a read of every item's values.
+        try (ScaleRig rig = new ScaleRig("anItemRemovedIsFoundByTheTimesOnlyRead", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            final int before = held.issues.size();
-            rig.removeLastOfFirstListPage();
-            rig.advance(SETTLED);
+            final ScaleRig.Listed removed = rig.openItems(held).getFirst();
+            rig.removeItem(removed.itemId());
+            rig.advance(LATER);
             final var poll = rig.measure("poll after a removal", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final String list = "GET /orgs/{org}/projectsV2/{number}/items";
-            final int listed = poll.step().kinds().getOrDefault(list, 0);
-            final int unchanged = poll.step().kinds().getOrDefault(list + " 304", 0);
-            final int listPages = ScaleRig.WHOLE_PAGES;
+            final ScaleRig.Step step = poll.step();
+            final boolean left = leftTheBoard(held, removed.reference());
+            rig.target(
+                    "the removed item's issue",
+                    "no longer an item",
+                    String.valueOf(held.issues.get(removed.reference())),
+                    left);
+            rig.target(
+                    "pages of items with times alone",
+                    "1 to " + WHOLE_PAGES,
+                    step.stampPages(),
+                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as("answered as a delta")
                     .isEqualTo(ScaleRig.Answer.DELTA);
-            soft.assertThat(held.issues)
-                    .as("the removed item's issue told gone, every other issue kept")
-                    .hasSize(before - 1);
-            soft.assertThat(listed)
-                    .as("the item list's pages answered 200: the removed item's page alone")
-                    .isEqualTo(1);
-            soft.assertThat(unchanged)
-                    .as("every other page of the item list answered 304")
-                    .isEqualTo(listPages - 1);
-            soft.assertThat(poll.step().requests())
-                    .as("the look, the list's pages, and five; was %s", poll.step().kinds())
-                    .isLessThanOrEqualTo(1 + listPages + 5);
+            soft.assertThat(left)
+                    .as(
+                            "the removed item's issue no longer shown as an item; held %s",
+                            held.issues.get(removed.reference()))
+                    .isTrue();
+            soft.assertThat(step.stampPages())
+                    .as(
+                            "pages of items with times alone, read since the count fell: target 1"
+                                    + " to %d, was %d; %s",
+                            WHOLE_PAGES, step.stampPages(), step.kinds())
+                    .isBetween(1, WHOLE_PAGES);
+            soft.assertThat(step.allItemPages())
+                    .as("pages of every item with values: none, the times tell the removal")
+                    .isZero();
+            soft.assertThat(step.quickChecks()).as("one quick check").isEqualTo(1);
             soft.assertAll();
         }
     }
 
     @Test
     @Order(4)
-    void aMoveOfOneIssueIsSavedUnderTwoSecondsWithAtMostThreeRequests(
+    void aMoveOfOneIssueIsSavedWithTheQuickCheckAndOneMutation(
             @TempDir(factory = OnDisk.class) final Path files) throws IOException {
-        // Harm: a move the planner saves that takes seconds and many requests holds the person's
-        // board; one the next poll does not show, or shows only by a whole read, is lost or costly.
+        // Harm: a move the planner saves that asks more than the quick check and its mutation
+        // holds the person's board; one the next poll does not show is lost.
         try (ScaleRig rig =
-                new ScaleRig(
-                        "aMoveOfOneIssueIsSavedUnderTwoSecondsWithAtMostThreeRequests", files)) {
+                new ScaleRig("aMoveOfOneIssueIsSavedWithTheQuickCheckAndOneMutation", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            final Issue issue = ScaleRig.firstItem(held);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
             final String status = ScaleRig.otherStatus(issue);
             final var write =
                     rig.measure(
@@ -286,6 +372,9 @@ class GitHubBoardScaleTest {
                             requests - ONE_MOVE_REQUESTS,
                             write.step().kinds())
                     .isLessThanOrEqualTo(ONE_MOVE_REQUESTS);
+            soft.assertThat(write.step().quickChecks())
+                    .as("quick checks before the write")
+                    .isEqualTo(1);
             soft.assertThat(answer.answer())
                     .as(
                             "the next poll's board answer: target no whole read, was %s",
@@ -352,9 +441,14 @@ class GitHubBoardScaleTest {
                     write.step().requests(),
                     write.step().requests() <= STORY_MOVE_REQUESTS);
             rig.target(
-                    "story and five sub-issues, elapsed ms",
+                    "story and five sub-issues, requests",
                     "recorded only",
-                    story.step().elapsedMillis(),
+                    story.step().requests(),
+                    true);
+            rig.target(
+                    "poll after the story, requests",
+                    "recorded only",
+                    poll.step().requests(),
                     true);
             rig.target(
                     "next poll shows the story with its five children",
@@ -367,9 +461,12 @@ class GitHubBoardScaleTest {
             soft.assertThat(outcomes).as("the forty moves' outcomes").containsOnly("Done");
             soft.assertThat(write.step().requests())
                     .as(
-                            "requests of forty moves: target at most %d, was %d",
-                            STORY_MOVE_REQUESTS, write.step().requests())
+                            "requests of forty moves: target at most %d, was %d; %s",
+                            STORY_MOVE_REQUESTS, write.step().requests(), write.step().kinds())
                     .isLessThanOrEqualTo(STORY_MOVE_REQUESTS);
+            soft.assertThat(write.step().quickChecks())
+                    .as("quick checks before the forty moves")
+                    .isEqualTo(1);
             soft.assertThat(made)
                     .as("the story and its five sub-issues made, by reference")
                     .hasSize(6);
@@ -380,7 +477,8 @@ class GitHubBoardScaleTest {
                     .isLessThan(STORY_MOVE_MILLIS);
             soft.assertThat(children)
                     .as(
-                            "the children of the story the next poll answers (board answer %s, %s): target %s",
+                            "the children of the story the next poll answers (board answer %s, %s):"
+                                    + " target %s",
                             answer.answer(),
                             shown == null ? "story not answered" : "story answered",
                             parts)
@@ -393,46 +491,55 @@ class GitHubBoardScaleTest {
     @Order(6)
     void aRestartedAdapterShowsTheBoardWithoutAWholeRead(
             @TempDir(factory = OnDisk.class) final Path files) throws IOException {
-        // Harm: a restarted adapter that forgets its copy walks the whole board for every reader
-        // after each start.
+        // Harm: a restarted adapter that forgets its cache reads the whole project for every
+        // reader after each start.
         try (ScaleRig rig =
                 new ScaleRig("aRestartedAdapterShowsTheBoardWithoutAWholeRead", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            final Issue issue = ScaleRig.firstItem(held);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
             rig.prepare(
                     () ->
                             rig.tracker.execute(
                                     moves(List.of(issue), List.of(ScaleRig.otherStatus(issue)))));
+            // The planner's next poll comes a poll interval later, past the time GitHub's filter
+            // may lag, so it takes the write's project time for good.
+            rig.advance(LATER);
+            rig.prepare(() -> rig.poll(held));
             rig.restart();
             final var poll =
                     rig.measure("poll after a restart, with the old token", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final long charged = poll.step().elapsedMillis();
-            final int pages = poll.step().itemPages();
+            final ScaleRig.Step step = poll.step();
+            final long charged = step.elapsedMillis();
             rig.target(
                     "board's answer",
                     "no whole read",
                     answer.answer(),
                     answer.answer() != ScaleRig.Answer.WHOLE);
             rig.target(
-                    "item page requests",
-                    "at most " + MOST_ITEM_PAGES,
-                    pages,
-                    pages <= MOST_ITEM_PAGES);
+                    "requests",
+                    String.valueOf(RESTART_POLL_REQUESTS),
+                    step.requests(),
+                    step.requests() == RESTART_POLL_REQUESTS);
             rig.target(
                     "poll after a restart, elapsed ms",
                     "under " + RESTART_POLL_MILLIS,
                     charged,
                     charged < RESTART_POLL_MILLIS);
             final SoftAssertions soft = new SoftAssertions();
-            soft.assertThat(pages)
+            soft.assertThat(answer.answer())
+                    .as("a restarted adapter's poll: target no whole read")
+                    .isNotEqualTo(ScaleRig.Answer.WHOLE);
+            soft.assertThat(step.requests())
                     .as(
-                            "item page requests of a restarted adapter's poll (board answer %s): target at most %d, was %d",
-                            answer.answer(), MOST_ITEM_PAGES, pages)
-                    .isLessThanOrEqualTo(MOST_ITEM_PAGES);
+                            "requests of a restarted adapter's poll on an unchanged board: target"
+                                    + " %d, the quick check, was %d; %s",
+                            RESTART_POLL_REQUESTS, step.requests(), step.kinds())
+                    .isEqualTo(RESTART_POLL_REQUESTS);
             soft.assertThat(charged)
                     .as(
-                            "elapsed ms of a restarted adapter's poll: target under %d, was %d (%d over)",
+                            "elapsed ms of a restarted adapter's poll: target under %d, was %d (%d"
+                                    + " over)",
                             RESTART_POLL_MILLIS, charged, charged - RESTART_POLL_MILLIS + 1)
                     .isLessThan(RESTART_POLL_MILLIS);
             soft.assertAll();
@@ -443,7 +550,7 @@ class GitHubBoardScaleTest {
     @Order(7)
     void aRateLimitDuringAPollKeepsTheBoard(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a rate limit that makes the adapter drop its copy turns the next poll into a
+        // Harm: a rate limit that makes the adapter drop its cache turns the next poll into a
         // whole read, spending more of the limit just met.
         try (ScaleRig rig = new ScaleRig("aRateLimitDuringAPollKeepsTheBoard", files)) {
             faultedPoll(rig, Fault.RATE_LIMIT, Failure.RateLimited.class);
@@ -454,7 +561,7 @@ class GitHubBoardScaleTest {
     @Order(8)
     void aCutConnectionDuringAPollKeepsTheBoard(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a broken line that makes the adapter drop its copy turns the next poll into a
+        // Harm: a broken line that makes the adapter drop its cache turns the next poll into a
         // whole read.
         try (ScaleRig rig = new ScaleRig("aCutConnectionDuringAPollKeepsTheBoard", files)) {
             faultedPoll(rig, Fault.CUT, Failure.Unreachable.class);
@@ -469,16 +576,13 @@ class GitHubBoardScaleTest {
         // the same, and the planner then writes it twice or shows the board wrong.
         try (ScaleRig rig = new ScaleRig("aCutConnectionDuringAWriteNeverLosesItsOutcome", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            final Issue issue = ScaleRig.firstItem(held);
-            rig.github.faults().next(1, "GraphQL mutation", Fault.CUT);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
+            final String status = ScaleRig.otherStatus(issue);
+            rig.github.faults().next(1, ScaleRig.MUTATION, Fault.CUT);
             final var write =
                     rig.measure(
                             "execute of one move, its mutation cut",
-                            () ->
-                                    rig.tracker.execute(
-                                            moves(
-                                                    List.of(issue),
-                                                    List.of(ScaleRig.otherStatus(issue)))));
+                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
             rig.github.faults().clear();
             final String outcome = outcome(write);
             final boolean cut =
@@ -486,8 +590,10 @@ class GitHubBoardScaleTest {
                             .anyMatch(kind -> kind.endsWith("fault CUT"));
             final var poll = rig.measure("poll after the cut write", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
+            final @Nullable String shown = shownStatus(answer, issue.ref().value());
+            final boolean told = outcome.equals("Done") || outcome.equals("Unknown");
             rig.target("the cut met the write's mutation", "yes", write.step().kinds(), cut);
-            rig.target("the write's outcome", "Unknown", outcome, outcome.equals("Unknown"));
+            rig.target("the write's outcome", "Done or Unknown", outcome, told);
             rig.target(
                     "next poll's board answer",
                     "no whole read",
@@ -501,9 +607,18 @@ class GitHubBoardScaleTest {
                     .isTrue();
             soft.assertThat(outcome)
                     .as(
-                            "the outcome of a write whose mutation was cut: target Unknown, was %s",
+                            "the outcome of a write whose mutation was cut: target Done or Unknown,"
+                                    + " never a failure, was %s",
                             outcome)
-                    .isEqualTo("Unknown");
+                    .isIn("Done", "Unknown");
+            soft.assertThat(write.step().quickChecks())
+                    .as("quick checks before the cut write")
+                    .isEqualTo(1);
+            if (outcome.equals("Done")) {
+                soft.assertThat(shown)
+                        .as("the status the next poll shows for a write answered Done")
+                        .isEqualTo(status);
+            }
             soft.assertThat(answer.answer())
                     .as(
                             "the next poll's board answer: target no whole read, was %s",
@@ -515,11 +630,494 @@ class GitHubBoardScaleTest {
 
     @Test
     @Order(10)
-    void everyWholeReadIsLogged(@TempDir(factory = OnDisk.class) final Path files)
+    void aWriteAfterTheOptionsWereSetAnewSendsTheValueOnItsNewId(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a value sent on an option id that no longer exists is refused, or sent twice,
+        // and the move the person made is lost.
+        try (ScaleRig rig =
+                new ScaleRig("aWriteAfterTheOptionsWereSetAnewSendsTheValueOnItsNewId", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
+            final String status = ScaleRig.otherStatus(issue);
+            rig.prepare(
+                    () -> {
+                        rig.setStatusOptionsAnew();
+                        return Boolean.TRUE;
+                    });
+            rig.advance(LATER);
+            final var write =
+                    rig.measure(
+                            "execute of one move after the options were set anew",
+                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+            final List<String> outcomes = outcomes(write.get());
+            final var poll = rig.measure("poll after the write", () -> rig.poll(held));
+            final @Nullable String shown = shownStatus(poll.get(), issue.ref().value());
+            final ScaleRig.Step step = write.step();
+            rig.target("the write's outcome", "Done", outcomes, outcomes.equals(List.of("Done")));
+            rig.target("writes sent", "1", step.writes(), step.writes() == 1);
+            rig.target(
+                    "pages of every item with values",
+                    String.valueOf(WHOLE_PAGES),
+                    step.allItemPages(),
+                    step.allItemPages() == WHOLE_PAGES);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(outcomes).as("the write's outcome").containsExactly("Done");
+            soft.assertThat(step.writes())
+                    .as(
+                            "writes sent: target 1, on the new option id, was %d; %s",
+                            step.writes(), step.kinds())
+                    .isEqualTo(1);
+            soft.assertThat(step.quickChecks()).as("quick checks before the write").isEqualTo(1);
+            soft.assertThat(step.allItemPages())
+                    .as(
+                            "pages of every item with values, read since the fields changed:"
+                                    + " target %d, was %d",
+                            WHOLE_PAGES, step.allItemPages())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(shown).as("the status the next poll shows").isEqualTo(status);
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(11)
+    void aWriteExpectingAValueSomeoneElseChangedIsAConflictAndSendsNothing(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a change made on GitHub since the planner's last poll overwritten in silence.
+        try (ScaleRig rig =
+                new ScaleRig(
+                        "aWriteExpectingAValueSomeoneElseChangedIsAConflictAndSendsNothing",
+                        files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final ScaleRig.Listed item = rig.openItems(held).getFirst();
+            final Issue issue = held.issues.get(item.reference());
+            final String theirs = ScaleRig.otherStatus(issue);
+            final String mine =
+                    ScaleRig.STATUSES.stream()
+                            .filter(s -> !s.equals(theirs) && !s.equals(issue.column()))
+                            .findFirst()
+                            .orElseThrow();
+            Edits.move(rig.board, item.itemId(), theirs);
+            rig.advance(LATER);
+            final Batch guarded =
+                    new Batch(
+                            new BatchId("guarded"),
+                            List.of(
+                                    Expectation.unchanged(
+                                            issue.ref(), issue.version(), Part.Own.COLUMN)),
+                            List.of(new Command.MoveTo(new CommandId("move"), issue.ref(), mine)));
+            final var write =
+                    rig.measure(
+                            "execute of a move expecting the old status",
+                            () -> rig.tracker.execute(List.of(guarded)));
+            final List<String> outcomes = outcomes(write.get());
+            final ScaleRig.Step step = write.step();
+            final boolean conflict =
+                    outcomes.size() == 1 && outcomes.getFirst().startsWith("Conflict");
+            rig.target("the batch's outcome", "Conflict", outcomes, conflict);
+            rig.target("writes sent", "0", step.writes(), step.writes() == 0);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(conflict).as("the batch answered Conflict; was %s", outcomes).isTrue();
+            soft.assertThat(step.writes())
+                    .as("writes sent for a conflict: none; requests were %s", step.kinds())
+                    .isZero();
+            soft.assertThat(step.quickChecks()).as("quick checks before the check").isEqualTo(1);
+            soft.assertThat(step.allItemPages() + step.stampPages())
+                    .as("pages of every item or every item's time: none, only what moved is read")
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(12)
+    void aValueGitHubRefusesIsAnsweredFailedAndSentOnce(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a refused value sent again on its own reads anew what the next poll brings, or
+        // answered as done, shows the person a move GitHub never took.
+        try (ScaleRig rig = new ScaleRig("aValueGitHubRefusesIsAnsweredFailedAndSentOnce", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
+            final String status = ScaleRig.otherStatus(issue);
+            // Someone sets the options anew in the second between the quick check and the write.
+            rig.afterNextLook(rig::setStatusOptionsAnew);
+            final var write =
+                    rig.measure(
+                            "execute of one move whose option is gone",
+                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+            final List<String> outcomes = outcomes(write.get());
+            final ScaleRig.Step step = write.step();
+            rig.target(
+                    "the command's outcome",
+                    "Failed",
+                    outcomes,
+                    outcomes.equals(List.of("Failed")));
+            rig.target("writes sent", "1", step.writes(), step.writes() == 1);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(outcomes).as("the refused command's outcome").containsExactly("Failed");
+            soft.assertThat(step.writes())
+                    .as("writes sent: target 1, never again; requests were %s", step.kinds())
+                    .isEqualTo(1);
+            soft.assertThat(step.quickChecks()).as("quick checks before the write").isEqualTo(1);
+            soft.assertThat(
+                            step.count("GraphQL ProjectFields")
+                                    + step.allItemPages()
+                                    + step.stampPages())
+                    .as("fields, items or item times read anew after the refusal: none")
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(13)
+    void aCutMutationIsSettledByOneReRead(@TempDir(factory = OnDisk.class) final Path files)
             throws IOException {
-        // Harm: a whole read whose log says no cause cannot be told from a needed one, so a fault
-        // that walks the board on every poll goes unseen.
-        try (ScaleRig rig = new ScaleRig("everyWholeReadIsLogged", files)) {
+        // Harm: an unclear write answered Unknown when one read of the issue would have told,
+        // or settled by reading the whole board.
+        try (ScaleRig rig = new ScaleRig("aCutMutationIsSettledByOneReRead", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
+            final String status = ScaleRig.otherStatus(issue);
+            rig.github.faults().next(1, ScaleRig.MUTATION, Fault.CUT);
+            final var write =
+                    rig.measure(
+                            "execute of one move, its mutation cut",
+                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+            rig.github.faults().clear();
+            final String outcome = outcome(write);
+            final ScaleRig.Step step = write.step();
+            final var poll = rig.measure("poll after the settled write", () -> rig.poll(held));
+            final @Nullable String shown = shownStatus(poll.get(), issue.ref().value());
+            rig.target("the write's outcome", "Done", outcome, outcome.equals("Done"));
+            rig.target("reads of the issue", "1", step.issueReads(), step.issueReads() == 1);
+            rig.target(
+                    "mutations",
+                    "2: the cut one and the missing part",
+                    step.count(ScaleRig.MUTATION),
+                    step.count(ScaleRig.MUTATION) == 2);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(outcome)
+                    .as("the outcome of a cut mutation settled by a re-read")
+                    .isEqualTo("Done");
+            soft.assertThat(step.issueReads())
+                    .as("reads of the issue after the cut: target 1, was %s", step.kinds())
+                    .isEqualTo(1);
+            soft.assertThat(step.count(ScaleRig.MUTATION))
+                    .as("mutations: the cut one and the one sending what was missing")
+                    .isEqualTo(2);
+            soft.assertThat(step.allItemPages() + step.wholeListPages() + step.stampPages())
+                    .as("whole reads or item times to settle the cut: none")
+                    .isZero();
+            soft.assertThat(shown).as("the status the next poll shows").isEqualTo(status);
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(14)
+    void aRestartedAdapterAnswersFromItsCacheFileWithoutAWholeRead(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a restart that reads the whole project before its first answer makes every
+        // start of the adapter as slow as the first opening.
+        try (ScaleRig rig =
+                new ScaleRig("aRestartedAdapterAnswersFromItsCacheFileWithoutAWholeRead", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final boolean kept = rig.cacheFileKept();
+            final ScaleRig.Listed item = rig.openItems(held).getFirst();
+            final String status = ScaleRig.otherStatus(held.issues.get(item.reference()));
+            rig.restart();
+            final var schema =
+                    rig.measure(
+                            "schema read after a restart",
+                            () -> rig.tracker.read(new View.BoardSchema()));
+            schema.get();
+            Edits.move(rig.board, item.itemId(), status);
+            rig.advance(LATER);
+            final var poll = rig.measure("poll after a restart and a change", () -> rig.poll(held));
+            final ScaleRig.Poll answer = poll.get();
+            final @Nullable String shown = shownStatus(answer, item.reference());
+            rig.target("cache file kept", "yes", kept, kept);
+            rig.target(
+                    "schema read after a restart, requests",
+                    "0",
+                    schema.step().requests(),
+                    schema.step().requests() == 0);
+            rig.target(
+                    "poll after the restart",
+                    "delta with the moved issue",
+                    answer.answer() + " " + shown,
+                    answer.answer() == ScaleRig.Answer.DELTA && status.equals(shown));
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(kept).as("a cache file kept under the adapter's folder").isTrue();
+            soft.assertThat(schema.step().requests())
+                    .as(
+                            "requests of a schema read right after a restart: none, the cache file"
+                                    + " answers; were %s",
+                            schema.step().kinds())
+                    .isZero();
+            soft.assertThat(answer.answer())
+                    .as("the poll after a restart and a change")
+                    .isEqualTo(ScaleRig.Answer.DELTA);
+            soft.assertThat(shown).as("the moved issue's status").isEqualTo(status);
+            soft.assertThat(poll.step().hardRefresh())
+                    .as("the poll after a restart reads the project whole; %s", poll.step().kinds())
+                    .isFalse();
+            soft.assertThat(poll.step().allItemPages() + poll.step().stampPages())
+                    .as(
+                            "the poll after a restart reads every item or its time; %s",
+                            poll.step().kinds())
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(15)
+    void aTransferredIssueIsAnsweredChangedUnderItsNewReferenceAndGoneUnderItsOld(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a transferred issue shown twice, or under a reference GitHub no longer knows,
+        // so the planner writes to an issue that is not there.
+        try (ScaleRig rig =
+                new ScaleRig(
+                        "aTransferredIssueIsAnsweredChangedUnderItsNewReferenceAndGoneUnderItsOld",
+                        files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final ScaleRig.Listed item = rig.openItems(held).getFirst();
+            final String first = ScaleRig.ORG + "/repo-01";
+            final String to =
+                    item.reference().startsWith(first + "#") ? ScaleRig.ORG + "/repo-02" : first;
+            final String moved = Edits.transfer(rig.board, item.reference(), to);
+            rig.advance(LATER);
+            final var poll = rig.measure("poll after a transfer", () -> rig.poll(held));
+            final ScaleRig.Poll answer = poll.get();
+            final List<String> changed =
+                    answer.issues().stream().map(i -> i.ref().value()).toList();
+            rig.target("new reference answered changed", moved, changed, changed.contains(moved));
+            rig.target(
+                    "old reference answered gone",
+                    item.reference(),
+                    answer.gone(),
+                    answer.gone().contains(item.reference()));
+            rig.target(
+                    "poll after a transfer, requests",
+                    "at most 6",
+                    poll.step().requests(),
+                    poll.step().requests() <= 6);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(answer.answer())
+                    .as("the poll after a transfer")
+                    .isEqualTo(ScaleRig.Answer.DELTA);
+            soft.assertThat(changed)
+                    .as("the issues answered changed hold the new reference %s", moved)
+                    .contains(moved);
+            soft.assertThat(answer.gone())
+                    .as("the issues answered gone hold the old reference")
+                    .contains(item.reference());
+            soft.assertThat(held.issues)
+                    .as("the reader holds the old reference no more")
+                    .doesNotContainKey(item.reference());
+            soft.assertThat(poll.step().hardRefresh())
+                    .as("the poll reads the project whole; %s", poll.step().kinds())
+                    .isFalse();
+            soft.assertThat(poll.step().requests())
+                    .as(
+                            "requests of the poll after a transfer: the look, the two repositories"
+                                    + " and the item filter; were %s",
+                            poll.step().kinds())
+                    .isLessThanOrEqualTo(6);
+            soft.assertThat(poll.step().allItemPages() + poll.step().stampPages())
+                    .as("the poll after a transfer reads every item or its time")
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(16)
+    void anArchivedItemAndARemovedItemLeaveTheBoardAtTheNextPoll(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: an item archived or taken off the project that the planner still shows on its
+        // board, since no filtered read answers an item that left.
+        try (ScaleRig rig =
+                new ScaleRig("anArchivedItemAndARemovedItemLeaveTheBoardAtTheNextPoll", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final List<ScaleRig.Listed> open = rig.openItems(held);
+            final ScaleRig.Listed archived = open.get(0);
+            final ScaleRig.Listed removed = open.get(1);
+            Edits.archive(rig.board, archived.itemId(), true);
+            rig.removeItem(removed.itemId());
+            rig.advance(LATER);
+            final var poll =
+                    rig.measure("poll after an archive and a removal", () -> rig.poll(held));
+            final ScaleRig.Poll answer = poll.get();
+            final ScaleRig.Step step = poll.step();
+            final boolean archivedLeft = leftTheBoard(held, archived.reference());
+            final boolean removedLeft = leftTheBoard(held, removed.reference());
+            rig.target(
+                    "archived item's issue",
+                    "no longer an item",
+                    String.valueOf(held.issues.get(archived.reference())),
+                    archivedLeft);
+            rig.target(
+                    "removed item's issue",
+                    "no longer an item",
+                    String.valueOf(held.issues.get(removed.reference())),
+                    removedLeft);
+            rig.target(
+                    "pages of items with times alone",
+                    "1 to " + WHOLE_PAGES,
+                    step.stampPages(),
+                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(answer.answer())
+                    .as("the poll after an archive and a removal")
+                    .isEqualTo(ScaleRig.Answer.DELTA);
+            soft.assertThat(archivedLeft)
+                    .as(
+                            "the archived item no longer shown as an item; held %s",
+                            held.issues.get(archived.reference()))
+                    .isTrue();
+            soft.assertThat(removedLeft)
+                    .as(
+                            "the removed item no longer shown as an item; held %s",
+                            held.issues.get(removed.reference()))
+                    .isTrue();
+            soft.assertThat(step.stampPages())
+                    .as(
+                            "pages of items with times alone: target 1 to %d; %s",
+                            WHOLE_PAGES, step.kinds())
+                    .isBetween(1, WHOLE_PAGES);
+            soft.assertThat(step.allItemPages())
+                    .as("pages of every item with values: none")
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(17)
+    void aSoftRefreshMoreThanAWeekAfterTheLastComparisonReadsTheItemsTimesOnly(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a filter on a day more than a week back answers most items with their values,
+        // a read of the whole board in all but name.
+        try (ScaleRig rig =
+                new ScaleRig(
+                        "aSoftRefreshMoreThanAWeekAfterTheLastComparisonReadsTheItemsTimesOnly",
+                        files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final ScaleRig.Listed item = rig.openItems(held).getFirst();
+            final String status = ScaleRig.otherStatus(held.issues.get(item.reference()));
+            rig.advance(Duration.ofDays(8));
+            Edits.move(rig.board, item.itemId(), status);
+            rig.advance(LATER);
+            final var poll = rig.measure("poll eight days on", () -> rig.poll(held));
+            final ScaleRig.Poll answer = poll.get();
+            final ScaleRig.Step step = poll.step();
+            final @Nullable String shown = shownStatus(answer, item.reference());
+            rig.target(
+                    "pages of items with times alone",
+                    "1 to " + WHOLE_PAGES,
+                    step.stampPages(),
+                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
+            rig.target(
+                    "filtered item pages",
+                    "0",
+                    step.filteredItemPages(),
+                    step.filteredItemPages() == 0);
+            rig.target("moved issue's status", status, String.valueOf(shown), status.equals(shown));
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(answer.answer())
+                    .as("the poll eight days on")
+                    .isEqualTo(ScaleRig.Answer.DELTA);
+            soft.assertThat(shown).as("the moved issue's status").isEqualTo(status);
+            soft.assertThat(step.stampPages())
+                    .as(
+                            "pages of items with times alone: target 1 to %d; %s",
+                            WHOLE_PAGES, step.kinds())
+                    .isBetween(1, WHOLE_PAGES);
+            soft.assertThat(step.filteredItemPages())
+                    .as("filtered item pages on a day more than a week back: none")
+                    .isZero();
+            soft.assertThat(step.allItemPages())
+                    .as("pages of every item with values: none")
+                    .isZero();
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(18)
+    void aPriorityWriteSendsOneUpdateWithNoReadBeforeIt(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: an organization issue field's write that reads the issue or the field definitions
+        // first doubles every such write's time; one the next poll does not show is lost.
+        try (ScaleRig rig = new ScaleRig("aPriorityWriteSendsOneUpdateWithNoReadBeforeIt", files)) {
+            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+            final Issue issue = held.issues.get(rig.openItems(held).getFirst().reference());
+            final FieldName priority = new FieldName("Priority");
+            // An option the issue does not hold yet, so the next poll can only show it if saved.
+            final FieldValue high =
+                    new FieldValue.Option(
+                            new FieldValue.Option("High").equals(issue.fields().get(priority))
+                                    ? "Urgent"
+                                    : "High");
+            final Batch batch =
+                    new Batch(
+                            new BatchId("priority"),
+                            List.of(
+                                    new Command.SetField(
+                                            new CommandId("priority"),
+                                            issue.ref(),
+                                            priority,
+                                            high)));
+            final var write =
+                    rig.measure(
+                            "execute of one Priority", () -> rig.tracker.execute(List.of(batch)));
+            final List<String> outcomes = outcomes(write.get());
+            final ScaleRig.Step step = write.step();
+            final var poll = rig.measure("poll after the write", () -> rig.poll(held));
+            final @Nullable Issue shown =
+                    poll.get().issues().stream()
+                            .filter(one -> one.ref().equals(issue.ref()))
+                            .findFirst()
+                            .orElse(null);
+            final @Nullable FieldValue value = shown == null ? null : shown.fields().get(priority);
+            rig.target("the write's outcome", "Done", outcomes, outcomes.equals(List.of("Done")));
+            rig.target(
+                    "requests",
+                    String.valueOf(PRIORITY_REQUESTS),
+                    step.requests(),
+                    step.requests() == PRIORITY_REQUESTS);
+            rig.target(
+                    "Priority shown",
+                    String.valueOf(high),
+                    String.valueOf(value),
+                    high.equals(value));
+            final SoftAssertions soft = new SoftAssertions();
+            soft.assertThat(outcomes).as("the write's outcome").containsExactly("Done");
+            soft.assertThat(step.requests())
+                    .as(
+                            "requests of a Priority write: target %d, the quick check and the"
+                                    + " update, was %d; %s",
+                            PRIORITY_REQUESTS, step.requests(), step.kinds())
+                    .isEqualTo(PRIORITY_REQUESTS);
+            soft.assertThat(step.count(ISSUE_UPDATE)).as("the issue's REST update").isEqualTo(1);
+            soft.assertThat(step.count("GET /orgs/{org}/issue-fields") + step.issueReads())
+                    .as("reads of the field definitions or the issue before the write: none")
+                    .isZero();
+            soft.assertThat(value).as("the Priority the next poll shows").isEqualTo(high);
+            soft.assertAll();
+        }
+    }
+
+    @Test
+    @Order(100)
+    void everyHardRefreshIsLoggedWithItsCause(@TempDir(factory = OnDisk.class) final Path files)
+            throws IOException {
+        // Harm: a hard refresh whose log says no cause cannot be told from a needed one, so a
+        // fault that reads the whole project on every poll goes unseen.
+        try (ScaleRig rig = new ScaleRig("everyHardRefreshIsLoggedWithItsCause", files)) {
             if (ScaleRig.ANSWERED.isEmpty()) {
                 // Run alone, the case makes the one whole answer it can be sure of.
                 rig.prepare(rig::wholeRead);
@@ -530,26 +1128,28 @@ class GitHubBoardScaleTest {
             }
             final List<String> silent = new ArrayList<>();
             for (final ScaleRig.Answered one : answered) {
-                if (one.lines().stream().noneMatch(line -> WHOLE_WITH_CAUSE.matcher(line).find())) {
+                if (one.lines().stream()
+                        .noneMatch(line -> HARD_REFRESH_LINE.matcher(line).find())) {
                     silent.add(one.name() + " " + one.what() + ": " + one.lines());
                 }
             }
             rig.target(
-                    "whole answers whose log names no cause",
+                    "whole answers whose log names no hard refresh and cause",
                     "none of " + answered.size(),
                     silent.size(),
                     silent.isEmpty());
             assertThat(silent)
                     .as(
-                            "whole answers whose log line names no cause: target none, were %d of %d",
+                            "whole answers whose log line names no hard refresh and cause: target"
+                                    + " none, were %d of %d",
                             silent.size(), answered.size())
                     .isEmpty();
         }
     }
 
     /**
-     * Plans a fault on the next GraphQL request, polls into it, then moves the clock past the wait
-     * the refusal named and polls again.
+     * Plans a fault on the poll's first GraphQL request, its quick check, polls into it, then moves
+     * the clock past the wait the refusal named and polls again.
      */
     private static void faultedPoll(
             final ScaleRig rig, final Fault fault, final Class<? extends Failure> expected) {
@@ -568,56 +1168,60 @@ class GitHubBoardScaleTest {
                         : first.failure() == null
                                 ? "none, answered " + first.get().answer()
                                 : first.failure().toString();
-        final int firstPages = first.step().itemPages();
-        // A poll that answers in place of its refusal is as good, unless it walked the board to.
+        final ScaleRig.Step firstStep = first.step();
+        // A poll that answers in place of its refusal is as good, unless it read every item.
         final boolean firstKept =
                 refused != null
                         ? expected.isInstance(refused)
-                        : first.failure() == null && firstPages <= MOST_ITEM_PAGES;
+                        : first.failure() == null
+                                && firstStep.allItemPages() + firstStep.stampPages() == 0
+                                && first.get().answer() != ScaleRig.Answer.WHOLE;
         rig.advance(
                 refused instanceof Failure.RateLimited limited
                         ? limited.retryAfter().plusSeconds(1)
                         : Duration.ZERO);
         final var second = rig.measure("poll past the wait", () -> rig.poll(held));
         final ScaleRig.Poll answer = second.get();
-        rig.target("the fault met a request of the poll", "yes", first.step().kinds(), met);
+        rig.target("the fault met the quick check", "yes", firstStep.kinds(), met);
         rig.target(
                 "the first poll's outcome",
-                expected.getSimpleName()
-                        + ", or an answer without an item page walk (at most "
-                        + MOST_ITEM_PAGES
-                        + " item page requests)",
-                refusal + ", " + firstPages + " item page requests",
+                expected.getSimpleName() + ", or an answer that read no item",
+                refusal + ", " + firstStep.kinds(),
                 firstKept);
         rig.target(
-                "second poll's board answer",
-                "no whole read",
-                answer.answer(),
-                answer.answer() != ScaleRig.Answer.WHOLE);
+                "second poll's requests",
+                "1, the quick check, the token standing",
+                second.step().requests(),
+                second.step().requests() == 1);
         final SoftAssertions soft = new SoftAssertions();
         soft.assertThat(met)
                 .as(
                         "the planned %s met a GraphQL request of the poll; requests were %s",
-                        fault, first.step().kinds())
+                        fault, firstStep.kinds())
                 .isTrue();
         soft.assertThat(firstKept)
                 .as(
-                        "the outcome of a poll into a %s: target %s, or an answer with at most %d"
-                                + " item page requests; was %s with %d item page requests (%d"
-                                + " elapsed ms)",
-                        fault,
-                        expected.getSimpleName(),
-                        MOST_ITEM_PAGES,
-                        refusal,
-                        firstPages,
-                        first.step().elapsedMillis())
+                        "the outcome of a poll into a %s: target %s, or an answer that read no"
+                                + " item; was %s with %s",
+                        fault, expected.getSimpleName(), refusal, firstStep.kinds())
                 .isTrue();
         soft.assertThat(answer.answer())
                 .as(
                         "the board's answer to the poll after a %s: target no whole read, was %s",
                         fault, answer.answer())
                 .isNotEqualTo(ScaleRig.Answer.WHOLE);
+        soft.assertThat(second.step().requests())
+                .as(
+                        "requests of the poll after a %s on an unchanged board: target 1, was %s",
+                        fault, second.step().kinds())
+                .isEqualTo(1);
         soft.assertAll();
+    }
+
+    /** Whether the reader holds an issue no longer as an item of the board. */
+    private static boolean leftTheBoard(final ScaleRig.Held held, final String reference) {
+        final @Nullable Issue now = held.issues.get(reference);
+        return now == null || !now.onBoard() || now.archived();
     }
 
     /** The status a poll shows for an issue, or null when it answers no such issue. */

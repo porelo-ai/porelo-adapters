@@ -1,6 +1,10 @@
 package org.fuin.porelo.build.github.issues;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +22,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.fuin.porelo.build.github.tracker.Caches;
 import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
@@ -47,9 +55,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The shipped GitHub adapter's issue tracker on the real GitHub client against the forge clients'
- * fake GitHub, on a generated board of real size, with the board copies in a directory of the
- * test's own. It reads, polls and writes only through {@link IssueTracker}, as the planner does,
- * and measures what each step asked of GitHub.
+ * fake GitHub, on a generated board of real size, with its cache file in a directory of the test's
+ * own. It reads, polls and writes only through {@link IssueTracker}, as the planner does, and
+ * measures what each step asked of GitHub.
  */
 final class ScaleRig implements AutoCloseable {
 
@@ -73,24 +81,39 @@ final class ScaleRig implements AutoCloseable {
     static final List<String> STATUSES =
             List.of("Backlog", "Ready", "In progress", "In review", "Blocked", "Done", "Dropped");
 
-    /** The time that lets a change of GitHub's settle for the adapter's tokens. */
-    static final Duration SETTLED = BoardChanges.SETTLING.plusSeconds(1);
+    /** A minute and a second: a change by someone else then lies after the adapter's last look. */
+    static final Duration LATER = Duration.ofSeconds(61);
 
-    /** The pages of a hundred items a walk of the whole board asks. */
+    /** The pages of a hundred items a read of every item asks. */
     static final int WHOLE_PAGES = (SHAPE.items() + 99) / 100;
 
     /**
-     * The most item page requests a step asks without walking the board: what a delta asks, the
-     * items its filter names. A looser line would hide a partial walk, the fault this test is
-     * after.
+     * The most pages of a hundred issues the repositories' lists take: one page more than their
+     * issues fill for each repository, since no repository's last page is full.
      */
+    static final int MOST_LIST_PAGES =
+            SHAPE.repositories() + (SHAPE.items() - SHAPE.drafts() + SHAPE.issuesOffBoard()) / 100;
+
     /**
      * The share of each charged time the fake waits, so requests sent at once overlap and its
      * longest chain is measured, not overstated; the fake's own guidance names 0.05.
      */
     static final double WAITING = 0.05;
 
-    static final int MOST_ITEM_PAGES = 3;
+    /** The kind of the fake's quick check. */
+    static final String LOOK = "GraphQL Look";
+
+    /** The kind of a page of items with their values. */
+    static final String ITEMS = "GraphQL ProjectItems";
+
+    /** The kind of a page of items with their times alone. */
+    static final String STAMPS = "GraphQL ProjectItemStamps";
+
+    /** The kind of a repository's issue list, with {@code since=} or without. */
+    static final String LIST = "GET /repos/{owner}/{repo}/issues";
+
+    /** The kind of a GraphQL write, its operation's name after it. */
+    static final String MUTATION = "GraphQL mutation";
 
     /** Every whole answer the adapter gave in this JVM, with the log lines of its call. */
     static final List<Answered> ANSWERED = Collections.synchronizedList(new ArrayList<>());
@@ -113,38 +136,98 @@ final class ScaleRig implements AutoCloseable {
     /** The board as the planner reaches it; a new one after a restart, on the same files. */
     IssueTracker tracker;
 
+    /** The rig's own GraphQL client, which no step counts as the adapter's. */
+    private final GitHubGraphQl own;
+
     private final List<Step> steps = new ArrayList<>();
 
     private final List<Target> targets = new ArrayList<>();
 
-    /** One answer of the adapter that was the board or a list whole, and its call's log lines. */
+    /** The adapter's repository lists asked with {@code since=} in the step measured. */
+    private final AtomicInteger sinceLists = new AtomicInteger();
+
+    /** The adapter's item pages asked with a filter in the step measured. */
+    private final AtomicInteger filteredPages = new AtomicInteger();
+
+    /** Run once right after the adapter's next quick check answered, before it goes on. */
+    private final AtomicReference<@Nullable Runnable> afterLook = new AtomicReference<>();
+
+    /**
+     * The requests the rig sent itself during the step measured, by kind, left out of its count.
+     */
+    private final Map<String, Integer> ownRequests = Collections.synchronizedMap(new TreeMap<>());
+
+    /** One answer of the adapter that was the board whole, and its call's log lines. */
     record Answered(String name, String what, List<String> lines) {}
 
     /**
      * What one step asked of GitHub.
      *
      * @param name What the step did.
-     * @param kinds The requests by kind, a 304 or a fault counted under its own key.
+     * @param kinds The requests by kind, a fault counted under its own key.
      * @param requests All requests.
-     * @param notModified The 304s.
      * @param bytes The answers' body bytes.
      * @param chargedMillis The time GitHub would have taken, every request added up.
      * @param elapsedMillis What the program waited for GitHub: the longest chain of requests, those
      *     sent at once side by side.
      * @param wallMillis The time the step took here.
-     * @param itemPages The requests that read the board's items: GraphQL item and stamp pages and
-     *     REST item pages answered whole.
+     * @param quickChecks The quick checks: GraphQL looks at the project and its repositories.
+     * @param sinceLists The repository lists asked with {@code since=}.
+     * @param filteredItemPages The item pages asked with a filter on their time.
+     * @param allItemPages The item pages with values asked without a filter: a read of every item.
+     * @param stampPages The item pages with times alone.
      */
     record Step(
             String name,
             Map<String, Integer> kinds,
             int requests,
-            int notModified,
             long bytes,
             long chargedMillis,
             long elapsedMillis,
             long wallMillis,
-            int itemPages) {}
+            int quickChecks,
+            int sinceLists,
+            int filteredItemPages,
+            int allItemPages,
+            int stampPages) {
+
+        /** {@return the requests of a kind, faulted ones included} */
+        int count(final String kind) {
+            return ScaleRig.count(kinds, kind);
+        }
+
+        /** {@return the writes: GraphQL mutations and REST requests that change something} */
+        int writes() {
+            int count = count(MUTATION);
+            for (final Map.Entry<String, Integer> entry : kinds.entrySet()) {
+                final String kind = entry.getKey();
+                if (kind.startsWith("POST ")
+                        || kind.startsWith("PATCH ")
+                        || kind.startsWith("PUT ")
+                        || kind.startsWith("DELETE ")) {
+                    count += entry.getValue();
+                }
+            }
+            return count;
+        }
+
+        /** {@return the repository list pages read whole, without {@code since=}} */
+        int wholeListPages() {
+            return Math.max(0, count(LIST) - sinceLists);
+        }
+
+        /** {@return the reads of named issues: by node id, by number, or one issue by REST} */
+        int issueReads() {
+            return count("GraphQL IssueBoard")
+                    + count("GraphQL IssueBoardByNumber")
+                    + count("GET /repos/{owner}/{repo}/issues/{issue_number}");
+        }
+
+        /** {@return whether the step read the project whole, as a hard refresh does} */
+        boolean hardRefresh() {
+            return allItemPages >= WHOLE_PAGES && wholeListPages() >= SHAPE.repositories();
+        }
+    }
 
     /** A target a case asserts, with the value measured. */
     record Target(String figure, String target, String value, boolean met) {}
@@ -165,7 +248,7 @@ final class ScaleRig implements AutoCloseable {
     }
 
     /**
-     * What a reader of the board holds between polls: the tokens in memory and the board's issues,
+     * What a reader of the board holds between polls: the token in memory and the board's issues,
      * as the planner holds them.
      */
     static final class Held {
@@ -173,7 +256,7 @@ final class ScaleRig implements AutoCloseable {
         final Map<String, Issue> issues = new LinkedHashMap<>();
     }
 
-    /** How the board's first page of a poll came out. */
+    /** How the board came out of a poll. */
     enum Answer {
         UNCHANGED,
         DELTA,
@@ -184,10 +267,20 @@ final class ScaleRig implements AutoCloseable {
      * One poll's answer.
      *
      * @param answer How the board came out.
-     * @param issues The board's issues it answered.
+     * @param issues The board's issues it answered as changed.
+     * @param gone The issues it answered as gone.
      * @param lists The repositories whose lists the answer named failed.
      */
-    record Poll(Answer answer, List<Issue> issues, Map<String, Integer> lists) {}
+    record Poll(Answer answer, List<Issue> issues, List<String> gone, Map<String, Integer> lists) {}
+
+    /**
+     * An item of the board as the rig reads it with its own client.
+     *
+     * @param itemId The item's node id.
+     * @param reference Its issue's reference, {@code owner/name#number}.
+     * @param open Whether its issue is open.
+     */
+    record Listed(String itemId, String reference, boolean open) {}
 
     /** The board's clock, so the adapter's time is the time the fake's board shows. */
     private static final class BoardClock extends Clock {
@@ -214,78 +307,190 @@ final class ScaleRig implements AutoCloseable {
     }
 
     /**
-     * Starts a fake on a newly generated board whose last change has settled, and an adapter on it.
+     * Starts a fake on a newly generated board whose last change lies a minute back, and an adapter
+     * on it.
      *
      * @param name The case's name, which its record is written under.
-     * @param files Where the adapter keeps its board copies and list tokens.
+     * @param files Where the adapter keeps its cache file.
      */
     ScaleRig(final String name, final Path files) throws IOException {
         this.name = name;
         this.files = files;
-        // Made as long ago as a change takes to settle, so the board's clock then stands with the
-        // system's, which the GitHub client reads a rate limit's reset against.
+        // Made a minute ago, so the board's clock then stands with the system's, which the
+        // GitHub client reads a rate limit's reset against.
         this.board =
                 BoardGenerator.generate(
-                        ORG, 1, SHAPE, SEED, Clock.offset(Clock.systemUTC(), SETTLED.negated()));
-        Edits.advance(board, SETTLED);
+                        ORG, 1, SHAPE, SEED, Clock.offset(Clock.systemUTC(), LATER.negated()));
+        Edits.advance(board, LATER);
         this.github = FakeGitHub.start(board, CostModel.measured().waiting(WAITING));
         this.clock = new BoardClock(board);
+        this.own =
+                new GitHubGraphQl(
+                        github.base(),
+                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                        Strictness.LENIENT);
         this.tracker = adapter();
     }
 
     /**
-     * Stands for a restart of the adapter process: a new pace, new tokens and a new service on the
-     * same files.
+     * Stands for a restart of the adapter process: a new pace, new caches read from their file and
+     * a new service on the same files.
      */
     void restart() {
         tracker = adapter();
     }
 
     private IssueTracker adapter() {
-        // The pace waits for a write's turn by moving the board's clock, never on real time.
+        // The pace and the caches run on the board's clock: a write's turn is waited by moving
+        // it, and a week between comparisons passes when the fake's clock moves on.
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
-        final BoardChanges changes =
-                new BoardChanges(pace, new ListMarkFiles(files.resolve("lists")));
         // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHub rest =
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
-                        .withListener(CallMeter::heard)
-                        .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
+                counted(
+                        GitHub.class,
+                        new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                                .withListener(CallMeter::heard)
+                                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final GitHubProjects projects =
-                new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
-                        .withListener(CallMeter::heard)
-                        .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
+                counted(
+                        GitHubProjects.class,
+                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                                .withListener(CallMeter::heard)
+                                .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
-        final GitHubIssues issues =
-                new GitHubIssues(
-                        calls,
-                        pace,
-                        changes,
-                        log::add,
-                        new BoardCopyFiles(files.resolve("boards")));
-        return new GitHubIssueTracker(issues, calls, pace, ACCESS, new BoardRef(BOARD));
+        final GitHubIssues issues = GitHubIssues.inFolder(calls, pace, files, log::add);
+        return new GitHubIssueTracker(
+                issues,
+                calls,
+                pace,
+                ACCESS,
+                new BoardRef(BOARD),
+                Caches.inFolder(files.resolve("cache"), log::add, clock));
     }
 
     /**
-     * Removes, as someone else on GitHub, the last item of the first page of the board's REST item
-     * list, the item the next page's cursor names.
+     * Wraps a client so the rig learns what the fake's record cannot tell: which repository lists
+     * were asked with {@code since=} and which item pages with a filter. Every call goes on to the
+     * client unchanged; a client it answers is wrapped as well.
      */
-    void removeLastOfFirstListPage() {
-        final HttpClient http =
-                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-        final GitHub rest =
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
-        final var first =
-                java.util.Objects.requireNonNull(
-                        rest.projectItemsIfChanged(ACCESS.token(), ORG, 1, null, 100, null)
-                                .value());
-        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
-                .deleteProjectItems(
-                        ACCESS.token(), board.projectId(), List.of(first.items().getLast().id()));
+    private <C> C counted(final Class<C> type, final C client) {
+        final InvocationHandler handler =
+                (proxy, method, arguments) -> {
+                    final Object[] given = arguments == null ? new Object[0] : arguments;
+                    note(method, given);
+                    final Object answer;
+                    try {
+                        answer = method.invoke(client, given);
+                    } catch (final InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if ("look".equals(method.getName())) {
+                        final @Nullable Runnable then = afterLook.getAndSet(null);
+                        if (then != null) {
+                            then.run();
+                        }
+                    }
+                    return type.isInstance(answer) ? counted(type, type.cast(answer)) : answer;
+                };
+        return type.cast(
+                Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
+    }
+
+    private void note(final Method method, final Object[] given) {
+        final Class<?>[] types = method.getParameterTypes();
+        if ("issues".equals(method.getName())) {
+            for (int at = 0; at < types.length; at++) {
+                if (types[at] == Instant.class && given[at] != null) {
+                    sinceLists.incrementAndGet();
+                }
+            }
+        }
+        if ("projectItems".equals(method.getName()) && types.length >= 6) {
+            final int last = types.length - 1;
+            if (types[last] == String.class
+                    && given[last] instanceof String filter
+                    && !filter.isBlank()) {
+                filteredPages.incrementAndGet();
+            }
+        }
+    }
+
+    /** Runs a change of someone else's right after the adapter's next quick check answered. */
+    void afterNextLook(final Runnable change) {
+        afterLook.set(change);
+    }
+
+    /** The first page of the board's items, read with the rig's own client; drafts left out. */
+    List<Listed> listed() {
+        return prepare(
+                () -> {
+                    final List<Listed> listed = new ArrayList<>();
+                    for (final GitHubGraphQl.ProjectItem item :
+                            own.projectItems(ACCESS.token(), ORG, 1, null, 100).items()) {
+                        final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+                        if (issue != null && !item.archived()) {
+                            listed.add(
+                                    new Listed(
+                                            item.id(),
+                                            issue.repository() + "#" + issue.number(),
+                                            "OPEN".equalsIgnoreCase(issue.state())));
+                        }
+                    }
+                    return listed;
+                });
+    }
+
+    /** The open items of the board's first page the reader holds, as the rig lists them. */
+    List<Listed> openItems(final Held held) {
+        return listed().stream()
+                .filter(Listed::open)
+                .filter(item -> held.issues.containsKey(item.reference()))
+                .toList();
+    }
+
+    /** Removes an item from the board, as someone else on GitHub. */
+    void removeItem(final String itemId) {
+        prepare(() -> own.deleteProjectItems(ACCESS.token(), board.projectId(), List.of(itemId)));
+    }
+
+    /**
+     * Sets the Status field's options anew, as someone else on GitHub: the same names on new ids,
+     * every item's status emptied. Sent in a step, its requests are left out of the step's count.
+     */
+    void setStatusOptionsAnew() {
+        final GitHubGraphQl.ProjectField status =
+                own.projectFields(ACCESS.token(), ORG, 1, null).fields().stream()
+                        .filter(field -> "Status".equals(field.name()))
+                        .findFirst()
+                        .orElseThrow();
+        final List<GitHubGraphQl.NewOption> options = new ArrayList<>();
+        for (final GitHubGraphQl.FieldOption option : status.options()) {
+            final @Nullable String color = option.color();
+            final @Nullable String description = option.description();
+            options.add(
+                    new GitHubGraphQl.NewOption(
+                            option.name(),
+                            color == null ? "GRAY" : color,
+                            description == null ? "" : description));
+        }
+        own.setFieldOptions(ACCESS.token(), status.id(), options);
+        ownRequests.merge("GraphQL ProjectFields", 1, Integer::sum);
+        ownRequests.merge(MUTATION + " SetFieldOptions", 1, Integer::sum);
+    }
+
+    /** {@return whether the adapter keeps a cache file under the rig's folder} */
+    boolean cacheFileKept() throws IOException {
+        final Path folder = files.resolve("cache");
+        if (!Files.isDirectory(folder)) {
+            return false;
+        }
+        try (Stream<Path> walk = Files.walk(folder)) {
+            return walk.anyMatch(Files::isRegularFile);
+        }
     }
 
     /** Moves the board's clock on. */
@@ -302,6 +507,9 @@ final class ScaleRig implements AutoCloseable {
      */
     <T> Outcome<T> measure(final String step, final Supplier<T> work) {
         github.clearServed();
+        sinceLists.set(0);
+        filteredPages.set(0);
+        ownRequests.clear();
         final long started = System.nanoTime();
         @Nullable T value = null;
         @Nullable RuntimeException failure = null;
@@ -309,6 +517,8 @@ final class ScaleRig implements AutoCloseable {
             value = work.get();
         } catch (final RuntimeException e) {
             failure = e;
+        } finally {
+            afterLook.set(null);
         }
         final long wall = (System.nanoTime() - started) / 1_000_000;
         final Step figures = figures(step, github.served(), github.elapsed().toMillis(), wall);
@@ -329,28 +539,54 @@ final class ScaleRig implements AutoCloseable {
     private Step figures(
             final String step, final List<Served> served, final long elapsed, final long wall) {
         final Map<String, Integer> kinds = new TreeMap<>();
-        int notModified = 0;
         long bytes = 0;
         long charged = 0;
-        int itemPages = 0;
         for (final Served one : served) {
             final String key =
-                    one.kind()
-                            + (one.notModified() ? " 304" : "")
-                            + ("none".equals(one.fault()) ? "" : " fault " + one.fault());
+                    one.kind() + ("none".equals(one.fault()) ? "" : " fault " + one.fault());
             kinds.merge(key, 1, Integer::sum);
-            if (one.notModified()) {
-                notModified++;
-            }
             bytes += one.bytes();
             charged += one.charged().toMillis();
-            if (itemPage(one)) {
-                itemPages++;
+        }
+        int requests = served.size();
+        synchronized (ownRequests) {
+            for (final Map.Entry<String, Integer> mine : ownRequests.entrySet()) {
+                final int seen = kinds.getOrDefault(mine.getKey(), 0);
+                requests -= Math.min(mine.getValue(), seen);
+                if (seen > mine.getValue()) {
+                    kinds.put(mine.getKey(), seen - mine.getValue());
+                } else {
+                    kinds.remove(mine.getKey());
+                }
             }
         }
         noteUnknown(served);
+        final int items = count(kinds, ITEMS);
+        final int filtered = Math.min(filteredPages.get(), items);
         return new Step(
-                step, kinds, served.size(), notModified, bytes, charged, elapsed, wall, itemPages);
+                step,
+                kinds,
+                requests,
+                bytes,
+                charged,
+                elapsed,
+                wall,
+                count(kinds, LOOK),
+                sinceLists.get(),
+                filtered,
+                items - filtered,
+                count(kinds, STAMPS));
+    }
+
+    private static int count(final Map<String, Integer> kinds, final String kind) {
+        int count = 0;
+        for (final Map.Entry<String, Integer> entry : kinds.entrySet()) {
+            // A mutation's kind names its operation after it, a fault its kind after it.
+            if (entry.getKey().equals(kind) || entry.getKey().startsWith(kind + " ")) {
+                count += entry.getValue();
+            }
+        }
+        return count;
     }
 
     private void noteUnknown(final List<Served> served) {
@@ -360,13 +596,6 @@ final class ScaleRig implements AutoCloseable {
                         name + ": " + one.method() + " " + one.path() + " (" + one.kind() + ")");
             }
         }
-    }
-
-    private static boolean itemPage(final Served one) {
-        return one.kind().equals("GraphQL ProjectItems")
-                || one.kind().equals("GraphQL ProjectItemStamps")
-                || (one.kind().equals("GET /orgs/{org}/projectsV2/{number}/items")
-                        && one.status() == 200);
     }
 
     /**
@@ -391,14 +620,14 @@ final class ScaleRig implements AutoCloseable {
     }
 
     /**
-     * Polls as the planner's quiet poll asks: one question of what changed since its token, which
-     * covers the board's items, its repositories' lists and the blockers off it; the board whole at
-     * an opening.
+     * Polls as the planner's quiet poll asks: what changed since its token; the board whole at an
+     * opening.
      */
     Poll poll(final Held held) {
         final int before = log.size();
         final Answer answer;
         final List<Issue> answered;
+        final List<String> gone = new ArrayList<>();
         final Map<String, Integer> failed = new TreeMap<>();
         final @Nullable ChangeToken since = held.board;
         if (since == null) {
@@ -416,8 +645,9 @@ final class ScaleRig implements AutoCloseable {
                                     : Answer.DELTA;
             answered = changes.changed();
             held.board = changes.token();
-            for (final IssueRef gone : changes.gone()) {
-                held.issues.remove(gone.value());
+            for (final IssueRef one : changes.gone()) {
+                held.issues.remove(one.value());
+                gone.add(one.value());
             }
             changes.failed().keySet().forEach(scope -> failed.put(scope.value(), 1));
         }
@@ -428,18 +658,13 @@ final class ScaleRig implements AutoCloseable {
         for (final Issue issue : answered) {
             held.issues.put(issue.ref().value(), issue);
         }
-        return new Poll(answer, answered, failed);
+        return new Poll(answer, answered, gone, failed);
     }
 
     private List<String> lines(final int from) {
         synchronized (log) {
             return List.copyOf(log.subList(from, log.size()));
         }
-    }
-
-    /** The first item of the board the reader holds. */
-    static Issue firstItem(final Held held) {
-        return held.issues.values().stream().filter(Issue::onBoard).findFirst().orElseThrow();
     }
 
     /** A status other than the one the issue has. */
@@ -467,9 +692,7 @@ final class ScaleRig implements AutoCloseable {
                         .append(": ")
                         .append(entry.getValue());
             }
-            json.append("}, \"notModified\": ")
-                    .append(step.notModified())
-                    .append(", \"bytes\": ")
+            json.append("}, \"bytes\": ")
                     .append(step.bytes())
                     .append(", \"chargedMillis\": ")
                     .append(step.chargedMillis())
@@ -477,8 +700,16 @@ final class ScaleRig implements AutoCloseable {
                     .append(step.elapsedMillis())
                     .append(", \"wallMillis\": ")
                     .append(step.wallMillis())
-                    .append(", \"itemPageRequests\": ")
-                    .append(step.itemPages())
+                    .append(", \"quickChecks\": ")
+                    .append(step.quickChecks())
+                    .append(", \"sinceLists\": ")
+                    .append(step.sinceLists())
+                    .append(", \"filteredItemPages\": ")
+                    .append(step.filteredItemPages())
+                    .append(", \"allItemPages\": ")
+                    .append(step.allItemPages())
+                    .append(", \"stampPages\": ")
+                    .append(step.stampPages())
                     .append('}');
         }
         json.append("\n  ],\n  \"targets\": [");

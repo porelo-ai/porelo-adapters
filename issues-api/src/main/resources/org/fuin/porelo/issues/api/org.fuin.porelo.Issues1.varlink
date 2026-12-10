@@ -4,9 +4,12 @@
 # adapter keeps no secret, never logs the token and never puts it in an error. The board is named in every call,
 # as IssueTrackers.open(access, board) binds it. Functions: read (Schema, WholeBoard, Issues, ChangedSince),
 # unlisted (Unlisted), comments (Comments), labels (Labels), execute (Execute); read is mandatory.
-# The adapter alone owns the durable copy of the board, its tokens, list marks, lag handling and the one rate-limit
-# gate. A token is a position in that copy; the caller keeps it in memory beside its board and passes it back,
-# never judging it. A token the adapter cannot place is answered whole from its copy, never with an error.
+# The adapter alone owns its durable cache of the board, each issue in it with its cache time, and the one
+# rate-limit gate. WholeBoard is a hard refresh, ChangedSince a soft one; Schema, Unlisted and Issues answer from the
+# cache, Issues reading from the tracker only an issue the cache does not hold or one an unclear write left. A change
+# token holds a cache time; the caller keeps it beside its board and passes it back, never judging
+# it. A change token from before the last hard refresh, or one the adapter never gave, is answered whole from the
+# cache, never with an error.
 interface org.fuin.porelo.Issues1
 
 type Access (api: ?string, token: string)
@@ -16,14 +19,20 @@ type Access (api: ?string, token: string)
 method Schema(access: Access, board: string) -> (schema: Schema)
 # WholeBoard and ChangedSince cover the board's items, the open issues of the board's scopes that are no items,
 # and the issues off the board that an item waits on; Issue.onBoard tells them apart.
+# The hard refresh: reads every repository's issues, the project's items with their values, the project fields and
+# the organization's issue field definitions anew into the cache, and answers the board with a token that is the
+# cache time of that read.
 method WholeBoard(access: Access, board: string) -> (issues: []Issue, read: int, continues: bool, token: ?string)
 # Every open issue of the board's scopes that is no item: the whole picture only, never a change.
 method Unlisted(access: Access, board: string)
     -> (issues: []Issue, failed: [string]Failure, read: int, continues: bool)
 method Issues(access: Access, board: string, refs: []string, related: [](parent, children, siblings, blockers))
     -> (issues: []Asked, missing: []string, read: int, continues: bool)
-# The poll, one call: what changed since the token. failed names the scopes whose list the tracker refused, each
-# keeping its old mark in the token; a failure of the look itself is an error, and the caller keeps its token.
+# The poll, one call: runs the soft refresh (one quick check of the tracker, reads of only what moved), then answers
+# from the cache the issues whose cache time is after the token's time, the issues that left after it, and a new
+# token. whole is true when the token is from before the last hard refresh or one the adapter never gave; then
+# changed is the whole board. failed names the scopes whose read the tracker refused, read again by the next soft
+# refresh; a failure of the quick check itself is an error, and the caller keeps its token.
 method ChangedSince(access: Access, board: string, since: string)
     -> (changed: []Issue, gone: []string, whole: bool, failed: [string]Failure, read: int, continues: bool,
         token: ?string)
@@ -34,6 +43,8 @@ method Labels(access: Access, board: string, scope: string) -> (labels: []Label)
 
 # ---- writes; never fails for what the tracker answers (P9): every batch has its result
 
+# Checks the tracker once before a batch and checks the batch's expectations against the cache just brought up to
+# date; a stale expectation is answered conflict, with nothing sent. Nothing is read back after a write.
 # Asked with more, the results come in replies under the reply bound, in the batches' order; a result too large
 # for one reply comes without its issues, which the caller reads by name.
 method Execute(access: Access, board: string, batches: []Batch) -> (results: []BatchResult, continues: bool)

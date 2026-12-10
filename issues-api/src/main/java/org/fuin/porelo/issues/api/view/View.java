@@ -12,37 +12,43 @@ import org.fuin.porelo.issues.api.model.ScopeRef;
 
 /**
  * One thing a caller wants read, said as what it needs and never as a request to the tracker. Every
- * view is answered whole: an implementation reads as many pages as it takes.
+ * view is answered whole.
  *
- * <p>No view answers an issue older than a read by name would answer it at that moment, and so
- * never older than an {@code execute} answered it before. Where a tracker's lists lag behind its
- * reads by name, the implementation knows it and reads such an issue by name, or, in {@link
- * ChangedSince}, leaves it for a later answer.
+ * <p>The views of the board answer from the implementation's cache of it: {@link WholeBoard} reads
+ * the board anew into the cache, {@link ChangedSince} brings the cache up to date first, and {@link
+ * Unlisted}, {@link Issues} and {@link BoardSchema} answer an issue or a field as the cache holds
+ * it, as fresh as the last refresh or write that took it.
  *
  * @param <R> the view's answer
  */
 public sealed interface View<R> {
 
-    /** What the board is made of: its columns, fields and scopes, and what the tracker offers. */
+    /**
+     * What the board is made of: its columns, fields and scopes, and what the tracker offers,
+     * answered from the fields in the cache.
+     */
     record BoardSchema() implements View<Schema> {}
 
     /**
-     * The whole board: for opening a board and for a reload a person asks for. It covers the
-     * board's items, the open issues of the board's scopes that are no items, and the issues off
-     * the board that an item waits on; {@link Issue#onBoard()} tells them apart.
+     * The whole board: for opening a board and for a reload a person asks for. It is a hard
+     * refresh: it reads every scope's issues, the board's items with their values, the board's
+     * fields and the tracker's issue field definitions anew into the cache, and answers the board
+     * with a token that is the cache time of that read. It covers the board's items, the open
+     * issues of the board's scopes that are no items, and the issues off the board that an item
+     * waits on; {@link Issue#onBoard()} tells them apart.
      */
     record WholeBoard() implements View<BoardContent> {}
 
     /**
-     * The open issues of the board's scopes that are no items of the board, all of them: the whole
-     * picture, for opening a board. What changed among them later is answered by {@link
-     * ChangedSince}.
+     * The open issues of the board's scopes that are no items of the board, all of them, answered
+     * from the cache: the whole picture, for opening a board. What changed among them later is
+     * answered by {@link ChangedSince}.
      */
     record Unlisted() implements View<UnlistedContent> {}
 
     /**
-     * Issues by name, with the issues around them a rule needs. This is the read of every change:
-     * it costs what the issues named cost, never what the board holds.
+     * Issues by name, with the issues around them a rule needs, answered from the cache; only an
+     * issue the cache does not hold, or one an unclear write left, is read from the tracker.
      *
      * @param refs the issues
      * @param with the issues around each that are read as well
@@ -69,12 +75,14 @@ public sealed interface View<R> {
      * What changed on the board since a token: the regular check for other people's changes, one
      * call for the whole poll. It covers what {@link WholeBoard} covers: the board's items, the
      * open issues of the board's scopes that are no items, and the issues off the board that an
-     * item waits on; {@link Issue#onBoard()} tells them apart. The implementation answers it from
-     * its own copy of the board, which it alone keeps and brings up to date; the caller holds no
-     * base of its own to judge a change by.
+     * item waits on; {@link Issue#onBoard()} tells them apart. It runs a soft refresh, one quick
+     * check of the tracker and reads of only what moved, and then answers from the cache the issues
+     * whose cache time is after the token's time, the issues that left after it, and a new token. A
+     * token from before the last hard refresh, or one the implementation never gave, is answered
+     * whole from the cache. The caller holds no base of its own to judge a change by.
      *
      * @param since the token of an earlier {@link BoardContent} or {@link Changes}, as the caller
-     *     kept it in memory
+     *     kept it
      */
     record ChangedSince(ChangeToken since) implements View<Changes> {}
 

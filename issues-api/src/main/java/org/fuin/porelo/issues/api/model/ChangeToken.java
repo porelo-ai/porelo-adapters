@@ -1,15 +1,15 @@
 package org.fuin.porelo.issues.api.model;
 
 /**
- * An opaque token of a board as it was read, for asking what changed since. It is a position in the
- * implementation's own copy of the board, never a mark of the tracker's state: the implementation
- * alone owns that copy, keeps it across its restarts, and alone can place a token in it.
+ * An opaque token of a board as it was answered, for asking what changed since. It holds the cache
+ * time of the answer it came with, a time of the implementation's own cache of the board, never a
+ * time of the tracker: the implementation alone owns that cache and keeps it across its restarts.
  *
- * <p>The caller keeps the token in memory only, beside the board it describes, replaces both
- * together, and passes it back in its next question; it never stores, compares or judges it. A
- * caller that starts anew holds none and reads the whole board, which the implementation answers
- * from its copy. A token the implementation cannot place is answered whole from that copy, never as
- * an error.
+ * <p>The caller keeps the token beside the board it describes, replaces both together, and passes
+ * it back in its next question; it never compares or judges it, and storing it is harmless. A
+ * caller that holds none reads the whole board, which is a hard refresh. A token from before the
+ * implementation's last hard refresh, or one it never gave, is answered whole from the cache, never
+ * as an error.
  *
  * @param value the text, never blank
  */

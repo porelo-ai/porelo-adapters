@@ -10,8 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -146,15 +144,12 @@ class GitHubBoardScaleTest {
         // costs a whole read on every change; one it misses leaves the planner's board wrong.
         try (ScaleRig rig = new ScaleRig("aChangeBySomeoneElseIsADeltaPoll", files)) {
             final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            final Instant moved = rig.board.now().truncatedTo(ChronoUnit.SECONDS);
             Edits.move(rig.board, 0, "Dropped");
             rig.advance(SETTLED);
             final var poll = rig.measure("poll after a person's move", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final List<Issue> changed =
-                    answer.issues().stream()
-                            .filter(issue -> !issue.updated().isBefore(moved))
-                            .toList();
+            // A delta answers only what changed; a field value moves no issue time on GitHub.
+            final List<Issue> changed = answer.issues();
             final int pages = poll.step().itemPages();
             rig.target(
                     "poll after a person's move, elapsed ms",

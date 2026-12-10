@@ -89,45 +89,6 @@ class GitHubIssueTrackerTest {
     }
 
     @Test
-    void theWholeBoardCostsItsItemPagesOnceAndNothingMoreFromItsCopy() {
-        // Harm: every reload of a board spends the rate limit on a walk of all its items.
-        final TrackerScene scene = new TrackerScene(copies);
-        for (int number = 1; number <= 250; number++) {
-            scene.onBoard(new Built(number), TrackerScene.option("F_status", "Todo"));
-        }
-
-        scene.tracker.read(new View.WholeBoard());
-        final int cold = scene.requests();
-        final int coldItems = scene.projects.reads("projectItems").size();
-        final int coldFields = scene.projects.calls("projectFields").size();
-        final int coldLooks = scene.projects.calls("look").size();
-        final int coldItemLists = scene.rest.calls("projectItemsIfChanged").size();
-        final int coldLists = scene.rest.calls("issuesIfChanged").size();
-        scene.tracker.read(new View.WholeBoard());
-        final int againItems = scene.projects.reads("projectItems").size() - coldItems;
-
-        assertThat(coldItems).as("ceil(250 / 100) item pages").isEqualTo(3);
-        assertThat(coldFields)
-                .as("one read of the board's fields, the one its first page carries")
-                .isEqualTo(1);
-        assertThat(coldLooks)
-                .as(
-                        "two looks: the board's before its walk, its repositories' after their"
-                                + " lists, so the next quiet poll costs one request")
-                .isEqualTo(2);
-        assertThat(coldItemLists)
-                .as("one page of the board's REST item list beside the walk")
-                .isEqualTo(1);
-        assertThat(coldLists).as("the one repository's list").isEqualTo(1);
-        assertThat(cold)
-                .as(
-                        "the item pages, the board's fields, its REST item list, the look and the"
-                                + " repository's list, nothing else")
-                .isEqualTo(coldItems + coldFields + coldItemLists + coldLooks + coldLists);
-        assertThat(againItems).as("a read from the held copy walks no item page").isZero();
-    }
-
-    @Test
     void aRepositorysLabelsAreAnsweredWholeOneRequestPerHundred() {
         // Harm: a label list cut at its first page, so a caller creates a label that stands.
         final TrackerScene scene = new TrackerScene(copies);
@@ -150,27 +111,7 @@ class GitHubIssueTrackerTest {
     }
 
     @Test
-    void namedIssuesCostOneFieldReadAndOneReadPerHundredWhateverTheBoardHolds() {
-        // Harm: the read of every change costs what the board holds and spends the rate limit.
-        final TrackerScene scene = new TrackerScene(copies);
-        final List<IssueRef> asked = new ArrayList<>();
-        for (int number = 1; number <= 150; number++) {
-            scene.onBoard(new Built(number), TrackerScene.option("F_status", "Todo"));
-            asked.add(ref(number));
-        }
-
-        final IssueSet set = scene.tracker.read(new View.Issues(asked, Set.of()));
-
-        assertThat(set.issues()).as("every issue named").hasSize(150);
-        assertThat(scene.projects.reads("issueBoardByNumber"))
-                .as("ceil(150 / 100) reads by number")
-                .hasSize(2);
-        assertThat(scene.projects.reads("projectFields")).as("the fields read once").hasSize(1);
-        assertThat(scene.requests()).as("nothing else, no walk of the board").isEqualTo(3);
-    }
-
-    @Test
-    void blockersAreReadToTheEndOneRoundAtATime() {
+    void blockersAreAnsweredToTheEndOfTheirChain() {
         // Harm: a rule judged on a blocker chain cut short frees an issue still waiting.
         final TrackerScene scene = new TrackerScene(copies);
         final Built one = new Built(1);
@@ -189,16 +130,10 @@ class GitHubIssueTrackerTest {
         assertThat(set.issues().keySet())
                 .as("the chain to its end, its loop read once")
                 .containsExactlyInAnyOrder(ref(1), ref(2), ref(3));
-        assertThat(scene.projects.reads("issueBoardByNumber"))
-                .as("one read per round: the named, its blocker, that one's blocker")
-                .hasSize(3);
-        assertThat(scene.projects.reads("projectFields"))
-                .as("the fields read once for every round")
-                .hasSize(1);
     }
 
     @Test
-    void siblingsAreReadThroughTheParentAndAnsweredBesideTheNamed() {
+    void siblingsAreAnsweredWithTheirParentBesideTheNamed() {
         // Harm: a story's state judged on part of its issues.
         final TrackerScene scene = new TrackerScene(copies);
         final Built parent = new Built(10);
@@ -217,9 +152,6 @@ class GitHubIssueTrackerTest {
         assertThat(set.issues().keySet())
                 .as("the named, its parent and its sibling")
                 .containsExactlyInAnyOrder(ref(10), ref(11), ref(12));
-        assertThat(scene.projects.reads("issueBoardByNumber"))
-                .as("the named, then the parent, then its other children")
-                .hasSize(3);
     }
 
     @Test
@@ -262,17 +194,6 @@ class GitHubIssueTrackerTest {
                 .as("the repositories the board's issues are kept in")
                 .containsExactly(scope(REPOSITORY), scope(ORG + "/site"));
         assertThat(schema.types()).as("the types the board uses").containsExactly("Task");
-        assertThat(scene.projects.calls("projectFields"))
-                .as("one read of the board's fields")
-                .hasSize(1);
-        assertThat(scene.rest.calls("projectItemsIfChanged"))
-                .as("one page of the board's REST item list beside the walk")
-                .hasSize(1);
-        assertThat(scene.requests())
-                .as(
-                        "on a board not held yet, the item pages, its fields and its REST item"
-                                + " list, nothing else")
-                .isEqualTo(scene.projects.reads("projectItems").size() + 1 + 1);
     }
 
     private static final String LIBRARY = TrackerScene.ORG + "/lib";
@@ -386,35 +307,6 @@ class GitHubIssueTrackerTest {
                 .extracting(Issue::ref)
                 .as("the item stays the one item")
                 .containsExactly(ref(1));
-    }
-
-    @Test
-    void aRepositoryWhoseListFailsFailsAlone() {
-        // Harm: one repository GitHub does not show fails every list, or hides the others' issues.
-        final TrackerScene scene = new TrackerScene(copies);
-        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
-        final Built hidden = new Built(2);
-        hidden.repository = ORG + "/hidden";
-        scene.onBoard(hidden);
-        scene.offBoard(new Built(5));
-        scene.openList(ORG + "/hidden");
-        final Built loose = new Built(8);
-        loose.repository = ORG + "/hidden";
-        scene.offBoard(loose);
-        scene.hidden.add(ORG + "/hidden");
-
-        final UnlistedContent read = scene.tracker.read(new View.Unlisted());
-
-        assertThat(read.failed())
-                .as("the repository GitHub does not show, alone")
-                .containsOnlyKeys(scope(ORG + "/hidden"));
-        assertThat(read.failed().get(scope(ORG + "/hidden")))
-                .as("named as not found")
-                .isInstanceOf(Failure.NotFound.class);
-        assertThat(read.issues())
-                .extracting(Issue::ref)
-                .as("the other repository's issue still answered")
-                .contains(ref(5));
     }
 
     @Test

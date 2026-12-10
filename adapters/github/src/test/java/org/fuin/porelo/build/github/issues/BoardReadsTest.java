@@ -113,7 +113,13 @@ class BoardReadsTest {
         listed.add(
                 1,
                 new GitHubGraphQl.ProjectItem(
-                        "ITEM_draft", false, null, List.of(), IssueFixtures.END, 0));
+                        "ITEM_draft",
+                        false,
+                        java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                        null,
+                        List.of(),
+                        IssueFixtures.END,
+                        0));
         scene.projects.items.put(ORG + "/1", listed);
 
         final IssuePage first =
@@ -513,7 +519,13 @@ class BoardReadsTest {
         for (int at = 0; at < 100; at++) {
             listed.add(
                     new GitHubGraphQl.ProjectItem(
-                            "ITEM_draft_" + at, false, null, List.of(), IssueFixtures.END, 0));
+                            "ITEM_draft_" + at,
+                            false,
+                            java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                            null,
+                            List.of(),
+                            IssueFixtures.END,
+                            0));
         }
         listed.addAll(items(2));
         scene.projects.items.put(ORG + "/1", listed);

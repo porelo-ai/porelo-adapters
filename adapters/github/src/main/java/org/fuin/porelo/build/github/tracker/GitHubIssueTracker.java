@@ -74,6 +74,8 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     private final BoardRef board;
 
+    private final Caches caches;
+
     /**
      * Opens a board. Nothing is sent yet.
      *
@@ -90,7 +92,27 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Pace pace,
             final Access access,
             final BoardRef board) {
-        this(issues, calls, pace, access.api(), access::token, board);
+        this(issues, calls, pace, access, board, Caches.fromEnvironment(System.err::println));
+    }
+
+    /**
+     * Opens a board on the caches given. Nothing is sent yet.
+     *
+     * @param issues The adapter process's issues service, which answers comments and labels.
+     * @param calls Makes one call's clients, bound to its deadline.
+     * @param pace The adapter process's pace of GitHub's rate limit.
+     * @param access Where GitHub is and the token lent for the calls.
+     * @param board The project's https address.
+     * @param caches The adapter process's caches, one per project and credential.
+     */
+    public GitHubIssueTracker(
+            final GitHubIssues issues,
+            final IssueCall.Maker calls,
+            final Pace pace,
+            final Access access,
+            final BoardRef board,
+            final Caches caches) {
+        this(issues, calls, pace, access.api(), access::token, board, caches);
     }
 
     /**
@@ -136,7 +158,8 @@ public final class GitHubIssueTracker implements IssueTracker {
                 pace,
                 webBase,
                 token,
-                board);
+                board,
+                Caches.inFolder(files, System.err::println));
     }
 
     private GitHubIssueTracker(
@@ -145,8 +168,10 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Pace pace,
             final @Nullable URI api,
             final Supplier<String> token,
-            final BoardRef board) {
+            final BoardRef board,
+            final Caches caches) {
         this.issues = issues;
+        this.caches = caches;
         this.calls = calls;
         this.pace = pace;
         final String where = where(api);
@@ -285,22 +310,51 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     private BoardContent wholeBoard(final ForgeAccess access, final Progress progress) {
-        // One rule for the whole board and its token: the items, the open issues of their
-        // repositories that are no items, and the issues off the board the items wait on.
-        final Changes whole =
-                ChangedSinceReads.whole(
-                        issues,
-                        access,
-                        board.value(),
-                        model(access),
-                        looker(access),
-                        progress::read);
-        return new BoardContent(whole.changed(), whole.token());
+        final Caches.Key key = key(access);
+        final Cache cache = caches.cache(key);
+        hardRefresh(access, key, cache, "the board was asked whole", progress);
+        final BoardContent answer = cache.board();
+        caches.save(key, cache);
+        return answer;
+    }
+
+    /** {@return the project and credential a call's cache belongs to} */
+    private Caches.Key key(final ForgeAccess access) {
+        final References.Project project = References.project(board.value());
+        return new Caches.Key(access.api(), project.owner(), project.number(), access.token());
+    }
+
+    /** Reads the project anew into its cache and writes the cache's file. */
+    private void hardRefresh(
+            final ForgeAccess access,
+            final Caches.Key key,
+            final Cache cache,
+            final String cause,
+            final Progress progress) {
+        final IssueCall call = calls.start(access);
+        final long started = System.nanoTime();
+        HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
+        caches.save(key, cache);
+        System.err.println(
+                "github cache: hard refresh of "
+                        + board.value()
+                        + " in "
+                        + (System.nanoTime() - started) / 1_000_000
+                        + " ms, because "
+                        + cause);
+    }
+
+    /** {@return a call's cache, read whole from GitHub first when it holds nothing yet} */
+    private Cache loaded(final ForgeAccess access, final Caches.Key key) {
+        final Cache cache = caches.cache(key);
+        if (!cache.loaded()) {
+            hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
+        }
+        return cache;
     }
 
     private org.fuin.porelo.issues.api.model.Schema schema(final ForgeAccess access) {
-        final Whole whole = whole(access, Progress.NONE);
-        return Schemas.schema(whole.fields(), whole.issues());
+        return loaded(access, key(access)).schema();
     }
 
     private Changes changedSince(final ForgeAccess access, final ChangeToken since) {
@@ -365,20 +419,17 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     private org.fuin.porelo.issues.api.view.UnlistedContent unlisted(
             final ForgeAccess access, final Progress progress) {
-        final Whole whole = whole(access, Progress.NONE);
-        return UnlistedViews.read(
-                        issues,
-                        access,
-                        board.value(),
-                        Schemas.scopes(whole.issues()),
-                        Schemas.board(whole.fields()),
-                        null,
-                        progress)
-                .content();
+        return loaded(access, key(access)).unlisted();
     }
 
     private org.fuin.porelo.issues.api.view.IssueSet named(
             final ForgeAccess access, final View.Issues view, final Progress progress) {
+        final org.fuin.porelo.issues.api.view.@Nullable IssueSet cached =
+                loaded(access, key(access)).named(view.refs(), view.with());
+        if (cached != null) {
+            return cached;
+        }
+        // An issue the cache does not hold, or one an unclear write left, is read from GitHub.
         final IssueCall call = calls.start(access);
         final ProjectFieldsRead look =
                 ProjectFieldsRead.read(call, References.project(board.value()), pace);

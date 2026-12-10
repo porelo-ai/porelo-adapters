@@ -354,7 +354,8 @@ final class BoardReconciliation {
                                                     project.number(),
                                                     from,
                                                     first,
-                                                    walk.query));
+                                                    walk.query,
+                                                    true));
         } catch (final GitHubException e) {
             if (first > 1 && IssueLists.tooCostly(e)) {
                 walk.size = first / 2;

@@ -1,0 +1,164 @@
+package org.fuin.porelo.build.github.tracker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import org.fuin.porelo.build.github.Models;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.model.AuthorAssociation;
+import org.fuin.porelo.forge.github.model.Issue;
+import org.fuin.porelo.forge.github.model.IssueDependenciesSummary;
+import org.fuin.porelo.forge.github.model.SimpleUser;
+import org.fuin.porelo.issues.api.Progress;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.View;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The hard refresh behind WholeBoard: the project read anew into its cache, which every other view
+ * then answers from without asking GitHub, and which a failed read leaves as it was.
+ */
+class HardRefreshTest {
+
+    @TempDir Path copies;
+
+    private static Issue rest(final TrackerScene.Built built, final int blockers) {
+        return Models.of(
+                Issue.class,
+                "nodeId",
+                built.id,
+                "id",
+                (long) built.number,
+                "number",
+                built.number,
+                "htmlUrl",
+                URI.create(TrackerScene.WEB + built.repository + "/issues/" + built.number),
+                "state",
+                "open",
+                "title",
+                built.title,
+                "labels",
+                List.of(),
+                "comments",
+                0,
+                "updatedAt",
+                OffsetDateTime.ofInstant(TrackerScene.UPDATED, ZoneOffset.UTC),
+                "user",
+                Models.of(SimpleUser.class, "login", "alice"),
+                "authorAssociation",
+                AuthorAssociation.OWNER,
+                "issueDependenciesSummary",
+                Models.of(
+                        IssueDependenciesSummary.class,
+                        "blockedBy",
+                        blockers,
+                        "blocking",
+                        0,
+                        "totalBlockedBy",
+                        blockers));
+    }
+
+    /** An item and an open issue that is none, in the project's one repository. */
+    private TrackerScene scene() {
+        final TrackerScene scene = new TrackerScene(copies);
+        final TrackerScene.Built item = new TrackerScene.Built(1);
+        scene.onBoard(item, TrackerScene.option("F_status", "Todo"));
+        final TrackerScene.Built open = new TrackerScene.Built(2);
+        scene.offBoard(open);
+        final List<Issue> listed = new ArrayList<>();
+        listed.add(rest(item, 0));
+        listed.add(rest(open, 0));
+        scene.rest.openIssues.put(TrackerScene.REPOSITORY, listed);
+        return scene;
+    }
+
+    private static List<String> refs(final List<org.fuin.porelo.issues.api.model.Issue> issues) {
+        return issues.stream().map(i -> i.ref().value()).toList();
+    }
+
+    @Test
+    void aWholeBoardReadsTheProjectIntoTheCacheAndTheOtherViewsAskGitHubNothing() {
+        final TrackerScene scene = scene();
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final int asked = scene.requests();
+
+        assertThat(refs(board.issues()))
+                .as("the item, then the open issue that is no item")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+        assertThat(board.issues().get(0).column()).isEqualTo("Todo");
+        scene.tracker.read(new View.Unlisted(), Progress.NONE);
+        scene.tracker.read(new View.BoardSchema(), Progress.NONE);
+        scene.tracker.read(
+                new View.Issues(List.of(new IssueRef("porelo-ai/app#1")), Set.of()), Progress.NONE);
+        assertThat(scene.requests())
+                .as("Unlisted, BoardSchema and Issues answer from the cache")
+                .isEqualTo(asked);
+    }
+
+    @Test
+    void aSecondWholeBoardReadsGitHubAgain() {
+        final TrackerScene scene = scene();
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final int first = scene.requests();
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(scene.requests()).as("a person's reload reads anew").isEqualTo(2 * first);
+    }
+
+    @Test
+    void aFailedListLeavesTheCacheAsItWasAndNamesNoToken() {
+        final TrackerScene scene = scene();
+        final BoardContent before = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        scene.hidden.add(TrackerScene.REPOSITORY);
+
+        assertThatThrownBy(() -> scene.tracker.read(new View.WholeBoard(), Progress.NONE))
+                .as("the failure is answered")
+                .satisfies(
+                        e ->
+                                assertThat(String.valueOf(e.getMessage()))
+                                        .doesNotContain(TrackerScene.TOKEN));
+        assertThat(refs(scene.tracker.read(new View.Unlisted(), Progress.NONE).issues()))
+                .as("the cache holds what the read before it took")
+                .containsExactly("porelo-ai/app#2");
+        assertThat(before.issues()).hasSize(2);
+    }
+
+    @Test
+    void aBlockerInARepositoryOutsideIsReadByItsIdAndAnswered() {
+        final TrackerScene scene = scene();
+        final TrackerScene.Built outside = new TrackerScene.Built(7);
+        outside.repository = "porelo-ai/other";
+        scene.offBoard(outside);
+        final TrackerScene.Built blocked = new TrackerScene.Built(3);
+        blocked.blockedBy =
+                List.of(new GitHubGraphQl.IssueRef(outside.id, 7, 7, "porelo-ai/other"));
+        scene.onBoard(blocked);
+        final List<Issue> listed = scene.rest.openIssues.get(TrackerScene.REPOSITORY);
+        listed.removeIf(issue -> issue.number() == 3);
+        listed.add(rest(blocked, 1));
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("the blocker outside the project's repositories is part of the board")
+                .contains("porelo-ai/other#7");
+        assertThat(
+                        board.issues().stream()
+                                .filter(i -> i.ref().value().equals("porelo-ai/app#3"))
+                                .findFirst()
+                                .orElseThrow()
+                                .blockedBy())
+                .containsExactly(new IssueRef("porelo-ai/other#7"));
+    }
+}

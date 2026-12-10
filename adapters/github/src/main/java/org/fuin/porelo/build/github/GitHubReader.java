@@ -25,6 +25,7 @@ import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.review.GitHubPullRequests;
 import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
+import org.fuin.porelo.build.github.tracker.Caches;
 import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
@@ -147,6 +148,9 @@ public final class GitHubReader
 
     private final IssueCall.Maker calls;
 
+    /** The process's caches of GitHub projects, one per project and credential. */
+    private final Caches caches = Caches.fromEnvironment(System.err::println);
+
     /**
      * Constructor.
      *
@@ -204,7 +208,8 @@ public final class GitHubReader
      */
     public IssuesService issues() {
         return new IssuesService(
-                (access, board) -> new GitHubIssueTracker(issues, calls, pace, access, board));
+                (access, board) ->
+                        new GitHubIssueTracker(issues, calls, pace, access, board, caches));
     }
 
     /**

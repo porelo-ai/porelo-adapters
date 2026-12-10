@@ -77,6 +77,8 @@ final class TrackerScene {
                             new GitHubGraphQl.Look(
                                     java.time.Instant.now(),
                                     0,
+                                    List.of(),
+                                    false,
                                     Map.of(),
                                     Map.of(),
                                     new org.fuin.porelo.forge.github.GraphQlCost(
@@ -122,7 +124,12 @@ final class TrackerScene {
         final GitHubIssues issues = IssuesForTests.make(calls, pace, line -> {}, copies);
         tracker =
                 new GitHubIssueTracker(
-                        issues, calls, pace, new Access(URI.create(WEB), TOKEN), BOARD);
+                        issues,
+                        calls,
+                        pace,
+                        new Access(URI.create(WEB), TOKEN),
+                        BOARD,
+                        Caches.inFolder(copies.resolve("cache"), line -> {}));
     }
 
     /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
@@ -248,6 +255,7 @@ final class TrackerScene {
                         new GitHubGraphQl.ProjectItem(
                                 "ITEM_" + issue.id(),
                                 false,
+                                java.time.Instant.parse("2026-12-09T10:00:00Z"),
                                 issue,
                                 List.of(values),
                                 END,
@@ -257,6 +265,10 @@ final class TrackerScene {
                         issue, "ITEM_" + issue.id(), List.of(values), END, values.length, false);
         projects.byNumber.put(built.repository + "#" + built.number, on);
         projects.onBoard.put(PROJECT_ID + " " + issue.id(), on);
+        // GitHub lists every issue of a repository, an item's among them.
+        rest.openIssues
+                .computeIfAbsent(built.repository, r -> new ArrayList<>())
+                .add(restIssue(built));
     }
 
     /** Keeps an issue off the board, open in its repository, where every read finds it. */
@@ -277,18 +289,62 @@ final class TrackerScene {
     }
 
     static org.fuin.porelo.forge.github.model.Issue restIssue(final Built built) {
+        final GitHubGraphQl.@Nullable IssueParent parent = built.parent;
+        final String type = built.type;
         return Models.of(
                 org.fuin.porelo.forge.github.model.Issue.class,
+                "type",
+                type == null
+                        ? null
+                        : Models.of(
+                                org.fuin.porelo.forge.github.model.IssueType.class,
+                                "id",
+                                1L,
+                                "nodeId",
+                                "IT_1",
+                                "name",
+                                type),
+                "parentIssueUrl",
+                parent == null
+                        ? null
+                        : URI.create(
+                                "https://api.github.com/repos/"
+                                        + parent.repository()
+                                        + "/issues/"
+                                        + parent.number()),
+                "issueDependenciesSummary",
+                Models.of(
+                        org.fuin.porelo.forge.github.model.IssueDependenciesSummary.class,
+                        "blockedBy",
+                        built.blockedBy.size(),
+                        "blocking",
+                        0,
+                        "totalBlockedBy",
+                        built.blockedBy.size()),
+                "state",
+                "OPEN".equals(built.state) ? "open" : "closed",
+                "labels",
+                built.labels.stream()
+                        .map(
+                                name ->
+                                        Models.of(
+                                                org.fuin.porelo.forge.github.model.IssueLabelsInner
+                                                        .class,
+                                                "name",
+                                                name))
+                        .toList(),
                 "nodeId",
                 built.id,
                 "number",
                 built.number,
                 "htmlUrl",
                 URI.create(WEB + built.repository + "/issues/" + built.number),
-                "state",
-                "open",
                 "title",
                 built.title,
+                "comments",
+                0,
+                "id",
+                (long) built.number,
                 "updatedAt",
                 OffsetDateTime.ofInstant(UPDATED, ZoneOffset.UTC),
                 "user",

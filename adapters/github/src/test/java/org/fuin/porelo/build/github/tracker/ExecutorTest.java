@@ -287,8 +287,14 @@ class ExecutorTest {
                                             items.add(
                                                     Batch.Outcome.of(
                                                             new GitHubGraphQl.ProjectItem(
-                                                                    named, false, null, List.of(),
-                                                                    END, 0)));
+                                                                    named,
+                                                                    false,
+                                                                    java.time.Instant.parse(
+                                                                            "2026-12-09T10:00:00Z"),
+                                                                    null,
+                                                                    List.of(),
+                                                                    END,
+                                                                    0)));
                                         } else {
                                             items.add(Batch.Outcome.savedWithout());
                                         }
@@ -333,7 +339,13 @@ class ExecutorTest {
             final @Nullable String item = on.itemId();
             if (item != null && (node.equals(item) || node.equals(on.issue().id()))) {
                 return new GitHubGraphQl.ProjectItem(
-                        item, false, on.issue(), on.values(), on.valuesPage(), on.valueCount());
+                        item,
+                        false,
+                        java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                        on.issue(),
+                        on.values(),
+                        on.valuesPage(),
+                        on.valueCount());
             }
         }
         return null;
@@ -458,7 +470,14 @@ class ExecutorTest {
         projects.lookAnswers.add(
                 () ->
                         new GitHubGraphQl.Look(
-                                UPDATED, 1, Map.of(), Map.of(), FakeGitHubProjects.COST, null));
+                                UPDATED,
+                                1,
+                                List.of(),
+                                false,
+                                Map.of(),
+                                Map.of(),
+                                FakeGitHubProjects.COST,
+                                null));
 
         Executor.execute(
                 call,
@@ -1574,7 +1593,14 @@ class ExecutorTest {
         projects.lookAnswers.add(
                 () ->
                         new GitHubGraphQl.Look(
-                                at, 1, Map.of(), Map.of(), FakeGitHubProjects.COST, null));
+                                at,
+                                1,
+                                List.of(),
+                                false,
+                                Map.of(),
+                                Map.of(),
+                                FakeGitHubProjects.COST,
+                                null));
     }
 
     /** A copy's laying that keeps the fields each lay gave it. */

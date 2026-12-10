@@ -143,7 +143,14 @@ class BoardMovesTest {
         scene.projects.lookAnswers.add(
                 () ->
                         new GitHubGraphQl.Look(
-                                at, 3, Map.of(), Map.of(), FakeGitHubProjects.COST, null));
+                                at,
+                                3,
+                                List.of(),
+                                false,
+                                Map.of(),
+                                Map.of(),
+                                FakeGitHubProjects.COST,
+                                null));
     }
 
     /**

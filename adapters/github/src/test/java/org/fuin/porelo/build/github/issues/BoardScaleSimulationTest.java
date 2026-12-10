@@ -572,6 +572,7 @@ class BoardScaleSimulationTest {
                 new GitHubGraphQl.ProjectItem(
                         set.id(),
                         set.archived(),
+                        java.time.Instant.parse("2026-12-09T10:00:00Z"),
                         set.issue(),
                         List.of(
                                 new GitHubGraphQl.ItemValue(

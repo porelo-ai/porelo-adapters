@@ -10,12 +10,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.fuin.porelo.issues.api.BoardField;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.IssueSet;
+import org.fuin.porelo.issues.api.view.Related;
 import org.fuin.porelo.issues.api.view.UnlistedContent;
 import org.jspecify.annotations.Nullable;
 
@@ -51,6 +55,9 @@ final class Cache {
     private long lastStamped;
     private long lastHandedOut;
     private String cacheId;
+
+    /** Whether the cache changed since it was last written. */
+    private boolean dirty;
 
     /**
      * Makes a cache from what its file held.
@@ -109,6 +116,7 @@ final class Cache {
      * @return The cache time.
      */
     private long stamp() {
+        dirty = true;
         lastStamped = Math.max(Math.max(clock.millis(), lastStamped), lastHandedOut + 1);
         return lastStamped;
     }
@@ -357,6 +365,9 @@ final class Cache {
      * @return The token.
      */
     private ChangeToken handOut() {
+        if (lastStamped > lastHandedOut) {
+            dirty = true;
+        }
         lastHandedOut = Math.max(lastStamped, lastHandedOut);
         return new ChangeToken("t1:" + cacheId + ":" + lastHandedOut);
     }
@@ -421,6 +432,116 @@ final class Cache {
             }
         }
         return new UnlistedContent(answer, Map.of());
+    }
+
+    /** {@return whether the cache changed since this was last asked, and so must be written} */
+    synchronized boolean takeDirty() {
+        final boolean was = dirty;
+        dirty = false;
+        return was;
+    }
+
+    /**
+     * Answers issues by name with the issues around them a rule needs, all from the cache.
+     *
+     * @param refs The issues named.
+     * @param with The issues around each that are answered as well.
+     * @return Them; null when one named is not in the cache or is to be read again, so the caller
+     *     reads GitHub.
+     */
+    synchronized @Nullable IssueSet named(final List<IssueRef> refs, final Set<Related> with) {
+        final Map<String, Cached.Issue> byReference = new LinkedHashMap<>();
+        issues.values().forEach(i -> byReference.put(i.reference(), i));
+        final IssueModel.Board board = board(fields);
+        final Map<IssueRef, Issue> answer = new LinkedHashMap<>();
+        for (final IssueRef ref : refs) {
+            final Cached.@Nullable Issue issue = byReference.get(ref.value());
+            if (issue == null || readAgain.contains(issue.id())) {
+                return null;
+            }
+            answer.put(ref, model(issue, board));
+            for (final Cached.Issue around : around(issue, with)) {
+                if (readAgain.contains(around.id())) {
+                    return null;
+                }
+                answer.putIfAbsent(new IssueRef(around.reference()), model(around, board));
+            }
+        }
+        return new IssueSet(answer, List.of());
+    }
+
+    /** {@return the issues around one a rule needs, as the cache holds them} */
+    private List<Cached.Issue> around(final Cached.Issue issue, final Set<Related> with) {
+        final Map<String, Cached.Issue> around = new LinkedHashMap<>();
+        final @Nullable String parentId = issue.parent();
+        final Cached.@Nullable Issue parent = parentId == null ? null : issues.get(parentId);
+        // Siblings are told through their parent, so it comes with them.
+        if ((with.contains(Related.PARENT) || with.contains(Related.SIBLINGS)) && parent != null) {
+            around.put(parent.id(), parent);
+        }
+        for (final Cached.Issue other : issues.values()) {
+            final boolean child = issue.id().equals(other.parent());
+            final boolean sibling =
+                    parentId != null && parentId.equals(other.parent()) && other != issue;
+            if (with.contains(Related.CHILDREN) && child
+                    || with.contains(Related.SIBLINGS) && sibling) {
+                around.put(other.id(), other);
+            }
+        }
+        if (with.contains(Related.BLOCKERS)) {
+            // The chain to its end: a rule judged on a chain cut short frees an issue still
+            // waiting.
+            final java.util.Deque<String> next = new java.util.ArrayDeque<>(issue.blockedBy());
+            while (!next.isEmpty()) {
+                final String id = next.poll();
+                final Cached.@Nullable Issue blocker = issues.get(id);
+                if (blocker != null
+                        && !blocker.id().equals(issue.id())
+                        && around.putIfAbsent(id, blocker) == null) {
+                    next.addAll(blocker.blockedBy());
+                }
+            }
+        }
+        return List.copyOf(around.values());
+    }
+
+    /**
+     * Answers the board's schema from the cache's fields and the issues the board shows.
+     *
+     * @return The schema.
+     */
+    synchronized Schema schema() {
+        final List<BoardField> board = new ArrayList<>();
+        for (final Cached.Field field : fields) {
+            final BoardField.@Nullable Kind kind = kind(field.dataType());
+            if (kind != null) {
+                board.add(
+                        new BoardField(
+                                field.name(),
+                                kind,
+                                kind == BoardField.Kind.SELECT ? field.optionNames() : List.of()));
+            }
+        }
+        final IssueModel.Board model = board(fields);
+        final List<TrackerIssue> shown = new ArrayList<>();
+        for (final String id : shown()) {
+            final Cached.@Nullable Issue issue = issues.get(id);
+            if (issue != null) {
+                shown.add(tracked(issue, items.get(id)));
+            }
+        }
+        return Schemas.schema(board, shown);
+    }
+
+    private static BoardField.@Nullable Kind kind(final String dataType) {
+        return switch (dataType) {
+            case "TEXT" -> BoardField.Kind.TEXT;
+            case "NUMBER" -> BoardField.Kind.NUMBER;
+            case "SINGLE_SELECT" -> BoardField.Kind.SELECT;
+            case "DATE" -> BoardField.Kind.DATE;
+            case "ITERATION" -> BoardField.Kind.ITERATION;
+            default -> null;
+        };
     }
 
     /** {@return the cache time a token names; -1 for one of another form or another cache} */

@@ -442,6 +442,8 @@ class ChangedSinceReadsTest {
                 return new GitHubGraphQl.Look(
                         then,
                         3,
+                        List.of(),
+                        false,
                         Map.of(REPOSITORY, new GitHubGraphQl.RepositoryMark(then, 0)),
                         Map.of(),
                         new org.fuin.porelo.forge.github.GraphQlCost(
@@ -596,6 +598,8 @@ class ChangedSinceReadsTest {
             return new GitHubGraphQl.Look(
                     boardAt,
                     items,
+                    List.of(),
+                    false,
                     marks,
                     Map.of(),
                     new org.fuin.porelo.forge.github.GraphQlCost(1, 5000, resetAt),

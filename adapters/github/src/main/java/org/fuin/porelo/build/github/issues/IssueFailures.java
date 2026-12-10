@@ -6,7 +6,7 @@ import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.jspecify.annotations.Nullable;
 
 /** Names a failed GitHub call by the issues service's error, judged by its kind. */
-final class IssueFailures {
+public final class IssueFailures {
 
     private IssueFailures() {}
 
@@ -19,7 +19,7 @@ final class IssueFailures {
      * @param write Whether the call wrote, so GitHub's silence leaves its outcome unknown.
      * @return The error.
      */
-    static ForgeIssuesRefused of(
+    public static ForgeIssuesRefused of(
             final GitHubException failure,
             final ForgeIssuesRefused.Reason missing,
             final boolean write) {

@@ -239,7 +239,8 @@ public final class FakeGitHubProjects implements GitHubProjects {
             final int number,
             final @Nullable String after,
             final int first,
-            final @Nullable String query) {
+            final @Nullable String query,
+            final boolean relations) {
         asked("projectItemStamps", token, org, number, after, first, query);
         if (first > mostItemsPerPage) {
             throw GitHubException.of(
@@ -645,6 +646,24 @@ public final class FakeGitHubProjects implements GitHubProjects {
             outcomes.add(Batch.Outcome.of(""));
         }
         return new Batch<>(outcomes, null, Duration.ofSeconds(1));
+    }
+
+    /** The node ids of each repository's open issues, keyed {@code owner/name}. */
+    public final Map<String, List<String>> openIds = new HashMap<>();
+
+    @Override
+    public GitHubGraphQl.OpenIssueIds openIssueIds(
+            final String token,
+            final String repository,
+            final @Nullable String after,
+            final int first) {
+        asked("openIssueIds", token, repository, after, first);
+        final List<String> ids = openIds.get(repository);
+        if (ids == null) {
+            throw missing();
+        }
+        return new GitHubGraphQl.OpenIssueIds(
+                ids, ids.size(), new GitHubGraphQl.PageInfo(false, null), COST);
     }
 
     /** How the next {@code look} calls answer, one function per call, in order. */

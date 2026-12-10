@@ -195,7 +195,13 @@ final class IssueFixtures {
     static GitHubGraphQl.ProjectItem item(
             final GitHubGraphQl.BoardIssue issue, final List<GitHubGraphQl.ItemValue> values) {
         return new GitHubGraphQl.ProjectItem(
-                "ITEM_" + issue.id(), false, issue, values, END, values.size());
+                "ITEM_" + issue.id(),
+                false,
+                java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                issue,
+                values,
+                END,
+                values.size());
     }
 
     static GitHubGraphQl.IssueOnBoard onBoard(

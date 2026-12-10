@@ -78,7 +78,13 @@ class BoardCopyReadsTest {
         listed.add(
                 3,
                 new GitHubGraphQl.ProjectItem(
-                        "ITEM_draft", false, null, List.of(), IssueFixtures.END, 0));
+                        "ITEM_draft",
+                        false,
+                        java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                        null,
+                        List.of(),
+                        IssueFixtures.END,
+                        0));
         scene.projects.items.put(ORG + "/1", listed);
 
         final List<IssuePage> pages = readWhole(scene.call);

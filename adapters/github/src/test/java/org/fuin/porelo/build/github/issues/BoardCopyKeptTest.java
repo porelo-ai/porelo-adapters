@@ -629,6 +629,7 @@ class BoardCopyKeptTest {
                 new GitHubGraphQl.ProjectItem(
                         "ITEM_I_120",
                         false,
+                        java.time.Instant.parse("2026-12-09T10:00:00Z"),
                         cut.issue(),
                         List.of(),
                         new GitHubGraphQl.PageInfo(true, "v1"),

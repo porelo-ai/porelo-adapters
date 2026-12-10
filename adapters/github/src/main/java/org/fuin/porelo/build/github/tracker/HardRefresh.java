@@ -1,0 +1,427 @@
+package org.fuin.porelo.build.github.tracker;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.IntConsumer;
+import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.IssueFailures;
+import org.fuin.porelo.build.github.issues.Pace;
+import org.fuin.porelo.build.github.issues.ParallelReads;
+import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
+import org.fuin.porelo.build.github.issues.References;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.Page;
+import org.fuin.porelo.forge.github.model.Issue;
+import org.fuin.porelo.forge.github.model.IssueField;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * The hard refresh: the GitHub project read anew into its cache, which it replaces whole only when
+ * every read succeeded. It reads the project's fields, every item with its values, one look at the
+ * project's repositories, every issue of those repositories by REST with every state, the
+ * organization's issue field definitions, the blockers of the issues that have any, and the parents
+ * and blockers that lie outside those repositories; at most four reads at once.
+ */
+final class HardRefresh {
+
+    /** The most items, issues or ids one request asks for. */
+    private static final int PAGE = 100;
+
+    /** The most pages of one list read, far above any project or repository GitHub lets hold. */
+    private static final int MOST_PAGES = 1_000;
+
+    /** An item's nested lists: its issue's own parts come from REST, so only its values count. */
+    private static final GitHubGraphQl.ItemLimits ITEM_LIMITS =
+            new GitHubGraphQl.ItemLimits(1, 1, 1, 50);
+
+    private HardRefresh() {}
+
+    /**
+     * Reads the project anew into its cache.
+     *
+     * @param call The call.
+     * @param pace The pace every request goes through.
+     * @param project The project.
+     * @param cache Its cache, replaced whole when every read succeeded and left as it was else.
+     * @param progress Told how many issues were read so far.
+     * @return The cache time every issue carries.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names, with GitHub's own failure
+     *     as its cause.
+     */
+    static long run(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final Cache cache,
+            final IntConsumer progress) {
+        final ProjectFieldsRead fields = ProjectFieldsRead.read(call, project, pace);
+        final List<Cached.Item> items = new ArrayList<>();
+        final Set<String> repositories = new LinkedHashSet<>();
+        readItems(call, pace, project, items, repositories);
+        final GitHubGraphQl.Look look =
+                read(
+                        call,
+                        pace,
+                        () ->
+                                call.projects()
+                                        .look(
+                                                call.token(),
+                                                fields.projectId(),
+                                                List.copyOf(repositories),
+                                                List.of()));
+        final Map<String, List<Issue>> listed = Collections.synchronizedMap(new HashMap<>());
+        final List<IssueField> definitions = Collections.synchronizedList(new ArrayList<>());
+        final List<Runnable> reads = new ArrayList<>();
+        reads.add(() -> definitions.addAll(issueFields(call, pace, project.owner())));
+        for (final String repository : repositories) {
+            reads.add(() -> listed.put(repository, list(call, pace, repository, progress)));
+        }
+        if (!new ParallelReads(pace).run(call, reads, call.deadline())) {
+            throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+        }
+        final List<Cached.Field> issueFields = CacheParts.issueFields(definitions);
+        final Map<String, Cached.Issue> issues = new LinkedHashMap<>();
+        final Map<String, String> parentOf = new HashMap<>();
+        for (final String repository : repositories) {
+            for (final Issue issue : listed.getOrDefault(repository, List.of())) {
+                issues.put(issue.nodeId(), CacheParts.of(issue, repository, issueFields));
+                final @Nullable String parent = CacheParts.reference(issue.parentIssueUrl());
+                if (parent != null) {
+                    parentOf.put(issue.nodeId(), parent);
+                }
+            }
+        }
+        blockers(call, pace, fields.projectId(), issues);
+        parents(call, pace, fields.projectId(), issues, parentOf);
+        outsideBlockers(call, pace, fields.projectId(), issues);
+        final List<Cached.Repository> marks = new ArrayList<>();
+        for (final String repository : repositories) {
+            final GitHubGraphQl.@Nullable RepositoryMark mark = look.repositories().get(repository);
+            if (mark != null) {
+                final var newest = mark.newestUpdated();
+                marks.add(
+                        new Cached.Repository(
+                                repository,
+                                mark.openCount(),
+                                newest == null ? null : CacheParts.time(newest)));
+            }
+        }
+        return cache.hardRefresh(
+                fields.projectId(),
+                CacheParts.time(look.projectUpdatedAt()),
+                CacheParts.fields(fields),
+                issueFields,
+                marks,
+                List.copyOf(issues.values()),
+                items);
+    }
+
+    /** Reads every item of the project with all its values, in the project's order. */
+    private static void readItems(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final List<Cached.Item> items,
+            final Set<String> repositories) {
+        @Nullable String after = null;
+        for (int page = 0; page < MOST_PAGES; page++) {
+            final @Nullable String cursor = after;
+            final GitHubGraphQl.ProjectItems answer =
+                    read(
+                            call,
+                            pace,
+                            () ->
+                                    call.projects()
+                                            .projectItems(
+                                                    call.token(),
+                                                    project.owner(),
+                                                    project.number(),
+                                                    cursor,
+                                                    PAGE,
+                                                    ITEM_LIMITS));
+            for (final GitHubGraphQl.ProjectItem item : answer.items()) {
+                final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+                if (issue == null) {
+                    continue;
+                }
+                repositories.add(issue.repository());
+                final List<GitHubGraphQl.ItemValue> values = new ArrayList<>(item.values());
+                @Nullable String more =
+                        Boolean.TRUE.equals(item.valuesPage().hasNextPage())
+                                ? item.valuesPage().endCursor()
+                                : null;
+                while (more != null) {
+                    final String from = more;
+                    final GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue> next =
+                            read(
+                                    call,
+                                    pace,
+                                    () ->
+                                            call.projects()
+                                                    .itemValues(call.token(), item.id(), from));
+                    values.addAll(next.nodes());
+                    more =
+                            Boolean.TRUE.equals(next.pageInfo().hasNextPage())
+                                    ? next.pageInfo().endCursor()
+                                    : null;
+                }
+                final Cached.@Nullable Item kept = CacheParts.item(item, values);
+                if (kept != null) {
+                    items.add(kept);
+                }
+            }
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
+                return;
+            }
+            after = answer.pageInfo().endCursor();
+            if (after == null || after.isBlank()) {
+                // A further page without a cursor cannot be read; the items so far are not all.
+                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+            }
+        }
+        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /** Reads every issue of a repository, of every state, pull requests left out. */
+    private static List<Issue> list(
+            final IssueCall call,
+            final Pace pace,
+            final String repository,
+            final IntConsumer progress) {
+        final int slash = repository.indexOf('/');
+        final References.Repository named =
+                new References.Repository(
+                        repository.substring(0, slash), repository.substring(slash + 1));
+        final List<Issue> issues = new ArrayList<>();
+        for (int page = 1; page <= MOST_PAGES; page++) {
+            final int number = page;
+            final Page<Issue> answer =
+                    read(
+                            call,
+                            pace,
+                            () ->
+                                    call.rest()
+                                            .issues(
+                                                    call.token(),
+                                                    named.owner(),
+                                                    named.name(),
+                                                    "all",
+                                                    null,
+                                                    null,
+                                                    number,
+                                                    PAGE));
+            for (final Issue issue : answer.items()) {
+                if (issue.pullRequest() == null) {
+                    issues.add(issue);
+                }
+            }
+            progress.accept(issues.size());
+            if (!answer.more()) {
+                return issues;
+            }
+        }
+        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /** Reads the organization's issue field definitions; an owner without them has none. */
+    private static List<IssueField> issueFields(
+            final IssueCall call, final Pace pace, final String owner) {
+        try {
+            return pace.read(call, () -> call.rest().issueFields(call.token(), owner));
+        } catch (final GitHubException e) {
+            if (e.kind() == FailureKind.NOT_FOUND) {
+                return List.of();
+            }
+            throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+        }
+    }
+
+    /** Names the blockers of every issue that has any, by GraphQL, a hundred issues a request. */
+    private static void blockers(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final Map<String, Cached.Issue> issues) {
+        final List<String> blocked =
+                issues.values().stream()
+                        .filter(i -> i.blockers() > 0)
+                        .map(Cached.Issue::id)
+                        .toList();
+        for (int from = 0; from < blocked.size(); from += PAGE) {
+            final List<String> ids = blocked.subList(from, Math.min(blocked.size(), from + PAGE));
+            final GitHubGraphQl.IssueBoard answer =
+                    read(
+                            call,
+                            pace,
+                            () -> call.projects().issueBoard(call.token(), ids, projectId));
+            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
+                if (one != null) {
+                    final List<String> ofIt =
+                            blockedBy(call, pace, one.issue().id(), one.issue().blockedBy());
+                    final Cached.@Nullable Issue held = issues.get(one.issue().id());
+                    if (held != null) {
+                        issues.put(held.id(), withLinks(held, held.parent(), ofIt));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Every blocker of an issue, the first page as read and the rest page by page. */
+    private static List<String> blockedBy(
+            final IssueCall call,
+            final Pace pace,
+            final String issueId,
+            final GitHubGraphQl.IssueRefs first) {
+        final List<String> ids = new ArrayList<>();
+        first.nodes().forEach(ref -> ids.add(ref.id()));
+        @Nullable String more =
+                Boolean.TRUE.equals(first.pageInfo().hasNextPage())
+                        ? first.pageInfo().endCursor()
+                        : null;
+        while (more != null) {
+            final String from = more;
+            final GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> next =
+                    read(
+                            call,
+                            pace,
+                            () -> call.projects().issueBlockedBy(call.token(), issueId, from));
+            next.nodes().forEach(ref -> ids.add(ref.id()));
+            more =
+                    Boolean.TRUE.equals(next.pageInfo().hasNextPage())
+                            ? next.pageInfo().endCursor()
+                            : null;
+        }
+        return ids;
+    }
+
+    /**
+     * Names each issue's parent by its node id; a parent outside the project's repositories is read
+     * by its number and kept as an issue outside.
+     */
+    private static void parents(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final Map<String, Cached.Issue> issues,
+            final Map<String, String> parentOf) {
+        final Map<String, String> byReference = new HashMap<>();
+        issues.values().forEach(i -> byReference.put(i.reference(), i.id()));
+        final List<String> missing = new ArrayList<>();
+        for (final String reference : new LinkedHashSet<>(parentOf.values())) {
+            if (!byReference.containsKey(reference)) {
+                missing.add(reference);
+            }
+        }
+        for (int from = 0; from < missing.size(); from += PAGE) {
+            final List<GitHubGraphQl.IssueNumber> numbers = new ArrayList<>();
+            for (final String reference :
+                    missing.subList(from, Math.min(missing.size(), from + PAGE))) {
+                final References.Issue named = References.issue(reference);
+                numbers.add(
+                        new GitHubGraphQl.IssueNumber(
+                                named.owner(), named.repository(), (int) named.number()));
+            }
+            final GitHubGraphQl.IssueBoard answer =
+                    read(
+                            call,
+                            pace,
+                            () ->
+                                    call.projects()
+                                            .issueBoardByNumber(call.token(), numbers, projectId));
+            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
+                if (one != null) {
+                    final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
+                    issues.putIfAbsent(outside.id(), outside);
+                    byReference.put(outside.reference(), outside.id());
+                }
+            }
+        }
+        for (final Map.Entry<String, String> link : parentOf.entrySet()) {
+            final Cached.@Nullable Issue held = issues.get(link.getKey());
+            final @Nullable String parent = byReference.get(link.getValue());
+            if (held != null && parent != null) {
+                issues.put(held.id(), withLinks(held, parent, held.blockedBy()));
+            }
+        }
+    }
+
+    /** Reads the blockers outside the project's repositories by their node ids. */
+    private static void outsideBlockers(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final Map<String, Cached.Issue> issues) {
+        final Set<String> missing = new LinkedHashSet<>();
+        for (final Cached.Issue issue : issues.values()) {
+            for (final String blocker : issue.blockedBy()) {
+                if (!issues.containsKey(blocker)) {
+                    missing.add(blocker);
+                }
+            }
+        }
+        final List<String> ids = List.copyOf(missing);
+        for (int from = 0; from < ids.size(); from += PAGE) {
+            final List<String> some = ids.subList(from, Math.min(ids.size(), from + PAGE));
+            final GitHubGraphQl.IssueBoard answer =
+                    read(
+                            call,
+                            pace,
+                            () -> call.projects().issueBoard(call.token(), some, projectId));
+            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
+                if (one != null) {
+                    final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
+                    issues.putIfAbsent(outside.id(), outside);
+                }
+            }
+        }
+    }
+
+    private static Cached.Issue withLinks(
+            final Cached.Issue issue, final @Nullable String parent, final List<String> blockedBy) {
+        return new Cached.Issue(
+                issue.id(),
+                issue.repository(),
+                issue.number(),
+                issue.databaseId(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                issue.state(),
+                issue.stateReason(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                issue.author(),
+                issue.authorStanding(),
+                issue.updatedAt(),
+                issue.closedAt(),
+                issue.comments(),
+                issue.own(),
+                parent,
+                blockedBy,
+                issue.subIssues(),
+                issue.blockers(),
+                issue.outside(),
+                issue.at());
+    }
+
+    /** One read through the pace, a failure of GitHub's answered with its words. */
+    private static <T> T read(
+            final IssueCall call, final Pace pace, final java.util.function.Supplier<T> read) {
+        try {
+            return pace.read(call, read);
+        } catch (final GitHubException e) {
+            throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+        }
+    }
+}

@@ -18,7 +18,7 @@ import org.jspecify.annotations.Nullable;
  * task is run again and nothing is waited for here: the pace is the one gate for GitHub's limits,
  * and a refusal for the rate reaches the caller with GitHub's wait.
  */
-final class ParallelReads {
+public final class ParallelReads {
 
     /** The most tasks running at once, GitHub's advice for requests made concurrently. */
     static final int AT_ONCE = 4;
@@ -32,7 +32,7 @@ final class ParallelReads {
      *
      * @param pace The pace whose clock the run uses.
      */
-    ParallelReads(final Pace pace) {
+    public ParallelReads(final Pace pace) {
         this(pace, AT_ONCE);
     }
 
@@ -55,7 +55,7 @@ final class ParallelReads {
      * @param until When no task is begun any more.
      * @return Whether every task has run to its end, not left unbegun for the time.
      */
-    boolean run(final IssueCall call, final List<Runnable> tasks, final Instant until) {
+    public boolean run(final IssueCall call, final List<Runnable> tasks, final Instant until) {
         final ConcurrentLinkedQueue<Integer> waiting = new ConcurrentLinkedQueue<>();
         for (int task = 0; task < tasks.size(); task++) {
             waiting.add(task);

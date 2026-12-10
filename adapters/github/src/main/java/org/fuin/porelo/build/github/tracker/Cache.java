@@ -1,0 +1,605 @@
+package org.fuin.porelo.build.github.tracker;
+
+import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.fuin.porelo.issues.api.TrackerIssue;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.UnlistedContent;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * One GitHub project's cache for one credential: a plain list of its issues, each with the time its
+ * last change entered the cache, with the project's items, fields and marks around them. After
+ * loading it is the source every view answers from, with no GitHub request.
+ *
+ * <p>A cache time is the adapter's own clock, never GitHub's, and is never at or before a time
+ * already handed out in a change token, even when the clock stands still or goes back, also after a
+ * restart, since the last time handed out is kept with the rest. So a change that enters the cache
+ * after an answer always lies after that answer's token.
+ */
+final class Cache {
+
+    /** The form of a token this cache hands out: its cache time in milliseconds. */
+    private static final Pattern TOKEN = Pattern.compile("t1:([0-9a-f-]{36}):(\\d{1,18})");
+
+    private final InstantSource clock;
+
+    private String projectId;
+    private String projectUpdatedAt;
+    private int itemCount;
+    private long itemsComparedAt;
+    private List<Cached.Field> fields;
+    private List<Cached.Field> issueFields;
+    private final Map<String, Cached.Repository> repositories = new LinkedHashMap<>();
+    private final Map<String, Cached.Issue> issues = new LinkedHashMap<>();
+    private final Map<String, Cached.Item> items = new LinkedHashMap<>();
+    private final Map<String, Cached.Left> left = new LinkedHashMap<>();
+    private final Set<String> readAgain = new LinkedHashSet<>();
+    private long hardRefreshAt;
+    private long lastStamped;
+    private long lastHandedOut;
+    private String cacheId;
+
+    /**
+     * Makes a cache from what its file held.
+     *
+     * @param state What it holds.
+     * @param clock The adapter's clock.
+     */
+    Cache(final Cached.State state, final InstantSource clock) {
+        this.clock = clock;
+        projectId = state.projectId();
+        projectUpdatedAt = state.projectUpdatedAt();
+        itemCount = state.itemCount();
+        itemsComparedAt = state.itemsComparedAt();
+        fields = state.fields();
+        issueFields = state.issueFields();
+        state.repositories().forEach(r -> repositories.put(r.repository(), r));
+        state.issues().forEach(i -> issues.put(i.id(), i));
+        state.items().forEach(i -> items.put(i.issue(), i));
+        state.left().forEach(l -> left.put(l.id(), l));
+        readAgain.addAll(state.readAgain());
+        hardRefreshAt = state.hardRefreshAt();
+        lastStamped = state.lastStamped();
+        lastHandedOut = state.lastHandedOut();
+        cacheId = state.cacheId();
+    }
+
+    /** {@return what the cache holds, as its file keeps it} */
+    synchronized Cached.State state() {
+        return new Cached.State(
+                projectId,
+                projectUpdatedAt,
+                itemCount,
+                itemsComparedAt,
+                fields,
+                issueFields,
+                new ArrayList<>(repositories.values()),
+                new ArrayList<>(issues.values()),
+                new ArrayList<>(items.values()),
+                new ArrayList<>(left.values()),
+                new ArrayList<>(readAgain),
+                hardRefreshAt,
+                lastStamped,
+                lastHandedOut,
+                cacheId);
+    }
+
+    /** {@return whether a hard refresh ever filled the cache} */
+    synchronized boolean loaded() {
+        return hardRefreshAt > 0;
+    }
+
+    /**
+     * Takes the time a change enters the cache by: the clock, but never before a time given to an
+     * earlier change nor at or before a time handed out.
+     *
+     * @return The cache time.
+     */
+    private long stamp() {
+        lastStamped = Math.max(Math.max(clock.millis(), lastStamped), lastHandedOut + 1);
+        return lastStamped;
+    }
+
+    /**
+     * What a hard refresh read, taken in whole in place of everything the cache held.
+     *
+     * @param projectId The project's node id.
+     * @param projectUpdatedAt The project's {@code updatedAt}.
+     * @param fields The project's fields.
+     * @param issueFields The organization's issue field definitions.
+     * @param repositories What was seen of each repository.
+     * @param read The issues, the outside ones among them; their cache times are replaced.
+     * @param items The project's items, in its order.
+     * @return The cache time every issue carries.
+     */
+    synchronized long hardRefresh(
+            final String projectId,
+            final String projectUpdatedAt,
+            final List<Cached.Field> fields,
+            final List<Cached.Field> issueFields,
+            final List<Cached.Repository> repositories,
+            final List<Cached.Issue> read,
+            final List<Cached.Item> items) {
+        final long at = stamp();
+        this.projectId = projectId;
+        this.projectUpdatedAt = projectUpdatedAt;
+        this.fields = List.copyOf(fields);
+        this.issueFields = List.copyOf(issueFields);
+        this.repositories.clear();
+        repositories.forEach(r -> this.repositories.put(r.repository(), r));
+        issues.clear();
+        read.forEach(i -> issues.put(i.id(), i.at(at)));
+        this.items.clear();
+        items.forEach(i -> this.items.put(i.issue(), i));
+        itemCount = (int) items.stream().filter(i -> !i.archived()).count();
+        itemsComparedAt = at;
+        left.clear();
+        readAgain.clear();
+        hardRefreshAt = at;
+        cacheId = java.util.UUID.randomUUID().toString();
+        return at;
+    }
+
+    /**
+     * Takes one issue's change, and its item's when it is one, under a fresh cache time; an item of
+     * null leaves the issue's item as it is.
+     *
+     * @param issue The issue as GitHub now holds it.
+     * @param item Its item as GitHub now holds it; null to keep the one held.
+     * @return The cache time it carries.
+     */
+    synchronized long put(final Cached.Issue issue, final Cached.@Nullable Item item) {
+        final long at = stamp();
+        final Cached.@Nullable Issue before = issues.get(issue.id());
+        if (before != null) {
+            touchAround(before, issue, at);
+        } else if (issue.parent() != null) {
+            touch(issue.parent(), at);
+        }
+        issues.put(issue.id(), issue.at(at));
+        if (item != null) {
+            items.put(item.issue(), item);
+        }
+        left.remove(issue.id());
+        readAgain.remove(issue.id());
+        return at;
+    }
+
+    /**
+     * Takes an item's change, moving its issue's cache time.
+     *
+     * @param item The item as GitHub now holds it.
+     * @return The cache time its issue carries; 0 when the cache holds no such issue.
+     */
+    synchronized long putItem(final Cached.Item item) {
+        final Cached.@Nullable Issue issue = issues.get(item.issue());
+        if (issue == null) {
+            return 0;
+        }
+        items.put(item.issue(), item);
+        final long at = stamp();
+        issues.put(issue.id(), issue.at(at));
+        return at;
+    }
+
+    /**
+     * Drops an issue's item, as GitHub removed it from the project, moving the issue's cache time.
+     *
+     * @param issueId The issue's node id.
+     */
+    synchronized void dropItem(final String issueId) {
+        if (items.remove(issueId) != null) {
+            final Cached.@Nullable Issue issue = issues.get(issueId);
+            if (issue != null) {
+                issues.put(issueId, issue.at(stamp()));
+            }
+        }
+    }
+
+    /**
+     * Drops an issue that left: deleted, transferred or no longer covered.
+     *
+     * @param issueId The issue's node id.
+     */
+    synchronized void leave(final String issueId) {
+        final Cached.@Nullable Issue issue = issues.remove(issueId);
+        items.remove(issueId);
+        readAgain.remove(issueId);
+        if (issue != null) {
+            final long at = stamp();
+            left.put(issueId, new Cached.Left(issueId, issue.reference(), at));
+            // Its parent no longer has it among its sub-issues.
+            touch(issue.parent(), at);
+        }
+    }
+
+    /**
+     * Marks an issue to be read again, as a write to it ended unclear.
+     *
+     * @param issueId The issue's node id.
+     */
+    synchronized void markReadAgain(final String issueId) {
+        readAgain.add(issueId);
+    }
+
+    /** {@return the node ids of the issues to read again} */
+    synchronized Set<String> readAgain() {
+        return Set.copyOf(readAgain);
+    }
+
+    /** {@return one issue by its node id; null when the cache holds none} */
+    synchronized Cached.@Nullable Issue issue(final String issueId) {
+        return issues.get(issueId);
+    }
+
+    /** {@return the item of an issue; null when it is none} */
+    synchronized Cached.@Nullable Item item(final String issueId) {
+        return items.get(issueId);
+    }
+
+    /** {@return the project's node id} */
+    synchronized String projectId() {
+        return projectId;
+    }
+
+    /** {@return the project's fields} */
+    synchronized List<Cached.Field> fields() {
+        return fields;
+    }
+
+    /** {@return the organization's issue field definitions} */
+    synchronized List<Cached.Field> issueFields() {
+        return issueFields;
+    }
+
+    /** {@return the project's {@code updatedAt} as last seen} */
+    synchronized String projectUpdatedAt() {
+        return projectUpdatedAt;
+    }
+
+    /** {@return the project's count of items as last seen} */
+    synchronized int itemCount() {
+        return itemCount;
+    }
+
+    /** {@return when the items were last compared with GitHub's, on the adapter's clock} */
+    synchronized long itemsComparedAt() {
+        return itemsComparedAt;
+    }
+
+    /** {@return what the last quick check saw of each repository, by {@code owner/name}} */
+    synchronized Map<String, Cached.Repository> repositories() {
+        return Map.copyOf(repositories);
+    }
+
+    /**
+     * Keeps what a quick check saw of the project.
+     *
+     * @param updatedAt The project's {@code updatedAt}.
+     * @param count Its count of items.
+     * @param fields Its fields; null to keep those held.
+     */
+    synchronized void project(
+            final String updatedAt, final int count, final @Nullable List<Cached.Field> fields) {
+        projectUpdatedAt = updatedAt;
+        itemCount = count;
+        if (fields != null && !fields.equals(this.fields)) {
+            this.fields = List.copyOf(fields);
+            // Every item's values are typed and named by the fields, so each item's answer moved.
+            final long at = stamp();
+            for (final String id : items.keySet()) {
+                touch(id, at);
+            }
+        }
+    }
+
+    /**
+     * Moves the cache time of the issues whose answer an issue's change alters beside its own: its
+     * old and new parent, whose sub-issues it is, and a blocker outside it no longer waits on,
+     * which leaves the board's view.
+     */
+    private void touchAround(final Cached.Issue before, final Cached.Issue after, final long at) {
+        if (!java.util.Objects.equals(before.parent(), after.parent())) {
+            touch(before.parent(), at);
+            touch(after.parent(), at);
+        }
+        for (final String blocker : before.blockedBy()) {
+            final Cached.@Nullable Issue was = issues.get(blocker);
+            if (!after.blockedBy().contains(blocker) && was != null && was.outside()) {
+                touch(blocker, at);
+            }
+        }
+        for (final String blocker : after.blockedBy()) {
+            if (!before.blockedBy().contains(blocker)) {
+                touch(blocker, at);
+            }
+        }
+    }
+
+    private void touch(final @Nullable String issueId, final long at) {
+        final Cached.@Nullable Issue issue = issueId == null ? null : issues.get(issueId);
+        if (issue != null && issue.at() < at) {
+            issues.put(issue.id(), issue.at(at));
+        }
+    }
+
+    /** Keeps that the items were compared with GitHub's just now. */
+    synchronized void itemsCompared() {
+        itemsComparedAt = clock.millis();
+    }
+
+    /**
+     * Keeps what a quick check saw of a repository.
+     *
+     * @param repository What it saw.
+     */
+    synchronized void repository(final Cached.Repository repository) {
+        repositories.put(repository.repository(), repository);
+    }
+
+    /**
+     * Hands out the cache's time in a token: every change in the cache lies at or before it, and
+     * every later one after it.
+     *
+     * @return The token.
+     */
+    private ChangeToken handOut() {
+        lastHandedOut = Math.max(lastStamped, lastHandedOut);
+        return new ChangeToken("t1:" + cacheId + ":" + lastHandedOut);
+    }
+
+    /**
+     * Answers the whole board: the items in the project's order, then the open issues of its
+     * repositories that are no items, then the issues outside that an item waits on.
+     *
+     * @return The board, with a token of the cache's time.
+     */
+    synchronized BoardContent board() {
+        return new BoardContent(boardIssues(), handOut());
+    }
+
+    /**
+     * Answers what changed since a token.
+     *
+     * @param since The token.
+     * @return The issues whose cache time lies after the token's and the issues that left since;
+     *     the whole board when the token lies before the last hard refresh or is none this cache
+     *     handed out.
+     */
+    synchronized Changes changedSince(final ChangeToken since) {
+        final long time = time(since);
+        if (time < hardRefreshAt || time > lastHandedOut) {
+            return new Changes(handOut(), boardIssues(), List.of(), true, Map.of());
+        }
+        final Set<String> shown = shown();
+        final IssueModel.Board board = board(fields);
+        final List<Issue> changed = new ArrayList<>();
+        for (final Cached.Issue issue : issues.values()) {
+            if (issue.at() > time && shown.contains(issue.id())) {
+                changed.add(model(issue, board));
+            }
+        }
+        final List<IssueRef> gone = new ArrayList<>();
+        for (final Cached.Left one : left.values()) {
+            if (one.at() > time) {
+                gone.add(new IssueRef(one.reference()));
+            }
+        }
+        for (final Cached.Issue issue : issues.values()) {
+            // A closed issue that is no item and was answered before leaves the board's view.
+            if (issue.at() > time && !shown.contains(issue.id())) {
+                gone.add(new IssueRef(issue.reference()));
+            }
+        }
+        return new Changes(handOut(), changed, gone, false, Map.of());
+    }
+
+    /**
+     * Answers the open issues of the project's repositories that are no items.
+     *
+     * @return Them, all.
+     */
+    synchronized UnlistedContent unlisted() {
+        final IssueModel.Board board = board(fields);
+        final List<Issue> answer = new ArrayList<>();
+        for (final Cached.Issue issue : issues.values()) {
+            if (unlisted(issue)) {
+                answer.add(model(issue, board));
+            }
+        }
+        return new UnlistedContent(answer, Map.of());
+    }
+
+    /** {@return the cache time a token names; -1 for one of another form or another cache} */
+    private long time(final ChangeToken token) {
+        final Matcher matcher = TOKEN.matcher(token.value());
+        return matcher.matches() && matcher.group(1).equals(cacheId)
+                ? Long.parseLong(matcher.group(2))
+                : -1;
+    }
+
+    private boolean unlisted(final Cached.Issue issue) {
+        return !issue.outside() && !items.containsKey(issue.id()) && "open".equals(issue.state());
+    }
+
+    /** {@return the node ids of the issues the board shows, in its order} */
+    private Set<String> shown() {
+        final Set<String> shown = new LinkedHashSet<>();
+        for (final Cached.Item item : items.values()) {
+            if (!item.archived() && issues.containsKey(item.issue())) {
+                shown.add(item.issue());
+            }
+        }
+        for (final Cached.Issue issue : issues.values()) {
+            if (unlisted(issue)) {
+                shown.add(issue.id());
+            }
+        }
+        final Set<String> waitedOn = new HashSet<>();
+        for (final String id : List.copyOf(shown)) {
+            final Cached.@Nullable Issue issue = issues.get(id);
+            if (issue != null && items.containsKey(id)) {
+                waitedOn.addAll(issue.blockedBy());
+            }
+        }
+        for (final String id : waitedOn) {
+            final Cached.@Nullable Issue issue = issues.get(id);
+            if (issue != null && issue.outside()) {
+                shown.add(id);
+            }
+        }
+        return shown;
+    }
+
+    private List<Issue> boardIssues() {
+        final IssueModel.Board board = board(fields);
+        final List<Issue> answer = new ArrayList<>();
+        for (final String id : shown()) {
+            final Cached.@Nullable Issue issue = issues.get(id);
+            if (issue != null) {
+                answer.add(model(issue, board));
+            }
+        }
+        return answer;
+    }
+
+    private Issue model(final Cached.Issue issue, final IssueModel.Board board) {
+        final Cached.@Nullable Item item = items.get(issue.id());
+        return IssueModel.of(tracked(issue, item), item != null, board);
+    }
+
+    /** {@return an issue as the interface's model takes it} */
+    private TrackerIssue tracked(final Cached.Issue issue, final Cached.@Nullable Item item) {
+        final Map<String, String> values = new LinkedHashMap<>();
+        final Map<String, String> set = new LinkedHashMap<>();
+        if (item != null) {
+            final Map<String, Cached.Field> byId = new LinkedHashMap<>();
+            fields.forEach(f -> byId.put(f.id(), f));
+            for (final Cached.Value value : item.values()) {
+                final Cached.@Nullable Field field = byId.get(value.fieldId());
+                final @Nullable String text = text(value);
+                if (field != null && known(field.dataType()) && text != null) {
+                    values.put(field.name(), text);
+                    final @Nullable String at = value.updatedAt();
+                    if (at != null) {
+                        set.put(field.name(), at);
+                    }
+                }
+            }
+        }
+        for (final Cached.Own own : issue.own()) {
+            final @Nullable String text = own.text();
+            if (text != null && !"MULTI_SELECT".equals(own.dataType())) {
+                values.put(own.name(), text);
+                // The issue's own value stands for the board's, so the board's time is not its.
+                set.remove(own.name());
+            }
+        }
+        final List<String> children = new ArrayList<>();
+        for (final Cached.Issue other : issues.values()) {
+            if (issue.id().equals(other.parent())) {
+                children.add(other.reference());
+            }
+        }
+        final List<String> blockedBy = new ArrayList<>();
+        for (final String id : issue.blockedBy()) {
+            final Cached.@Nullable Issue blocker = issues.get(id);
+            if (blocker != null) {
+                blockedBy.add(blocker.reference());
+            }
+        }
+        final @Nullable String parentId = issue.parent();
+        final Cached.@Nullable Issue parent = parentId == null ? null : issues.get(parentId);
+        final boolean open = "open".equals(issue.state());
+        final String state =
+                open
+                        ? "open"
+                        : "not_planned".equals(issue.stateReason())
+                                        || "duplicate".equals(issue.stateReason())
+                                ? "not planned"
+                                : "completed";
+        return new TrackerIssue(
+                issue.reference(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                state,
+                open ? List.of("completed", "not planned") : List.of("open"),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                values,
+                parent == null ? null : parent.reference(),
+                children,
+                blockedBy,
+                "c" + issue.at(),
+                issue.updatedAt(),
+                issue.author(),
+                standing(issue.authorStanding()),
+                item == null ? null : item.archived(),
+                open ? null : issue.closedAt(),
+                set,
+                "https://github.com/" + issue.repository(),
+                (long) issue.number());
+    }
+
+    private static TrackerIssue.@Nullable Standing standing(final @Nullable String name) {
+        if (name == null) {
+            return null;
+        }
+        try {
+            return TrackerIssue.Standing.valueOf(name);
+        } catch (final IllegalArgumentException e) {
+            return TrackerIssue.Standing.NONE;
+        }
+    }
+
+    private static @Nullable String text(final Cached.Value value) {
+        final @Nullable Double number = value.number();
+        if (number != null) {
+            return number == Math.rint(number) && Math.abs(number) < 1e15
+                    ? Long.toString(number.longValue())
+                    : number.toString();
+        }
+        return value.text();
+    }
+
+    private static boolean known(final String dataType) {
+        return switch (dataType) {
+            case "TEXT", "NUMBER", "SINGLE_SELECT", "DATE", "ITERATION" -> true;
+            default -> false;
+        };
+    }
+
+    /** {@return the board's facts an issue's values are typed by} */
+    static IssueModel.Board board(final List<Cached.Field> fields) {
+        final Map<String, org.fuin.porelo.build.github.issues.ProjectFieldsRead.Field> read =
+                new LinkedHashMap<>();
+        for (final Cached.Field field : fields) {
+            final Map<String, String> options = new LinkedHashMap<>();
+            for (int i = 0; i < field.optionNames().size(); i++) {
+                options.put(field.optionNames().get(i), field.optionIds().get(i));
+            }
+            read.put(
+                    field.name(),
+                    new org.fuin.porelo.build.github.issues.ProjectFieldsRead.Field(
+                            field.id(), field.databaseId(), field.dataType(), options));
+        }
+        return Schemas.board(
+                new org.fuin.porelo.build.github.issues.ProjectFieldsRead(
+                        "", java.time.Instant.EPOCH, read));
+    }
+}

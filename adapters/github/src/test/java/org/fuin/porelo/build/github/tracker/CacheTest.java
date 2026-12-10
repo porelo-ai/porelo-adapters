@@ -1,0 +1,312 @@
+package org.fuin.porelo.build.github.tracker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The cache's times and answers: a change that enters the cache after an answer is never lost to
+ * the next ChangedSince, whatever the clock does.
+ */
+class CacheTest {
+
+    /** A clock the test sets. */
+    static final class Clock implements InstantSource {
+
+        final AtomicLong millis = new AtomicLong(1_000_000);
+
+        @Override
+        public Instant instant() {
+            return Instant.ofEpochMilli(millis.get());
+        }
+    }
+
+    static final List<Cached.Field> FIELDS =
+            List.of(
+                    new Cached.Field(
+                            "F1",
+                            1,
+                            "Status",
+                            "SINGLE_SELECT",
+                            List.of("Todo", "Done"),
+                            List.of("o1", "o2")));
+
+    static Cached.Issue issue(final String id, final int number, final String state) {
+        return new Cached.Issue(
+                id,
+                "acme/app",
+                number,
+                100 + number,
+                "https://github.com/acme/app/issues/" + number,
+                "Issue " + number,
+                "",
+                state,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                "ann",
+                "MEMBER",
+                "2026-12-09T10:00:00Z",
+                "open".equals(state) ? null : "2026-12-09T11:00:00Z",
+                0,
+                List.of(),
+                null,
+                List.of(),
+                0,
+                0,
+                false,
+                0);
+    }
+
+    static Cached.Item item(final String issue, final String option) {
+        return new Cached.Item(
+                "I-" + issue,
+                issue,
+                false,
+                "2026-12-09T10:00:00Z",
+                List.of(new Cached.Value("F1", option, option, null, "2026-12-09T10:00:00Z")));
+    }
+
+    static Cache filled(final Clock clock) {
+        final Cache cache = new Cache(Cached.State.empty(), clock);
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(issue("A", 1, "open"), issue("B", 2, "open")),
+                List.of(item("A", "Todo")));
+        return cache;
+    }
+
+    private static List<String> refs(final List<Issue> issues) {
+        return issues.stream().map(i -> i.ref().value()).toList();
+    }
+
+    @Test
+    void aHardRefreshGivesEveryIssueOneTime() {
+        final Cache cache = filled(new Clock());
+
+        assertThat(cache.issue("A").at())
+                .as("every issue of one hard refresh carries the same cache time")
+                .isEqualTo(cache.issue("B").at())
+                .isPositive();
+    }
+
+    @Test
+    void theBoardAnswersItemsThenOpenIssuesThatAreNoItemsWithNoRead() {
+        final BoardContent board = filled(new Clock()).board();
+
+        assertThat(refs(board.issues()))
+                .as("the item first, then the open issue that is no item")
+                .containsExactly("acme/app#1", "acme/app#2");
+        assertThat(board.issues().get(0).column())
+                .as("the item's Status value is its column")
+                .isEqualTo("Todo");
+    }
+
+    @Test
+    void aChangeAfterAnAnswerIsAnsweredByTheNextChangedSince() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken token = cache.board().token();
+
+        clock.millis.addAndGet(10);
+        cache.putItem(item("A", "Done"));
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(changes.whole()).as("a token of this cache is placed").isFalse();
+        assertThat(refs(changes.changed()))
+                .as("only the issue that changed after the token")
+                .containsExactly("acme/app#1");
+        assertThat(changes.changed().get(0).column()).isEqualTo("Done");
+        assertThat(cache.changedSince(changes.token()).none())
+                .as("nothing changed after the second token")
+                .isTrue();
+    }
+
+    @Test
+    void aClockThatStandsStillOrGoesBackNeverGivesAChangeATimeAlreadyHandedOut() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken token = cache.board().token();
+
+        clock.millis.addAndGet(-60_000);
+        cache.put(issue("B", 2, "open"), null);
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(refs(changes.changed()))
+                .as("a change taken with the clock set back still lies after the token")
+                .containsExactly("acme/app#2");
+    }
+
+    @Test
+    void aTokenFromBeforeTheLastHardRefreshOrOfAnotherFormIsAnsweredWhole() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken old = cache.board().token();
+        clock.millis.addAndGet(10);
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(),
+                List.of(issue("A", 1, "open")),
+                List.of(item("A", "Todo")));
+
+        assertThat(cache.changedSince(old).whole())
+                .as("a token from before the hard refresh")
+                .isTrue();
+        assertThat(cache.changedSince(new ChangeToken("x")).whole())
+                .as("a token this cache never gave")
+                .isTrue();
+        assertThat(cache.changedSince(new ChangeToken("t1:999999999999")).whole())
+                .as("a token later than any this cache handed out")
+                .isTrue();
+    }
+
+    @Test
+    void anIssueThatLeftIsAnsweredGoneAfterItsTimeAndDroppedByTheNextHardRefresh() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken token = cache.board().token();
+
+        cache.leave("B");
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(changes.gone())
+                .as("the issue that left after the token")
+                .containsExactly(new IssueRef("acme/app#2"));
+        assertThat(cache.changedSince(changes.token()).gone())
+                .as("not again after the next token")
+                .isEmpty();
+        cache.hardRefresh(
+                "P1", "2026-12-09T10:00:00Z", FIELDS, List.of(), List.of(), List.of(), List.of());
+        assertThat(cache.state().left()).as("a hard refresh forgets what left").isEmpty();
+    }
+
+    @Test
+    void anIssueClosedThatIsNoItemLeavesTheView() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken token = cache.board().token();
+
+        cache.put(issue("B", 2, "closed"), null);
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(changes.gone())
+                .as("a closed issue that is no item is no part of the board's view")
+                .containsExactly(new IssueRef("acme/app#2"));
+        assertThat(cache.unlisted().issues()).as("nor of the unlisted ones").isEmpty();
+    }
+
+    private static Cached.Issue withParent(final Cached.Issue issue, final String parent) {
+        return new Cached.Issue(
+                issue.id(),
+                issue.repository(),
+                issue.number(),
+                issue.databaseId(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                issue.state(),
+                issue.stateReason(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                issue.author(),
+                issue.authorStanding(),
+                issue.updatedAt(),
+                issue.closedAt(),
+                issue.comments(),
+                issue.own(),
+                parent,
+                issue.blockedBy(),
+                issue.subIssues(),
+                issue.blockers(),
+                issue.outside(),
+                issue.at());
+    }
+
+    @Test
+    void aSubIssueThatMovesToAnotherParentChangesBothParentsAnswers() {
+        final Clock clock = new Clock();
+        final Cache cache = new Cache(Cached.State.empty(), clock);
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(),
+                List.of(
+                        issue("A", 1, "open"),
+                        issue("B", 2, "open"),
+                        withParent(issue("C", 3, "open"), "A")),
+                List.of());
+        final ChangeToken token = cache.board().token();
+
+        cache.put(withParent(issue("C", 3, "open"), "B"), null);
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(refs(changes.changed()))
+                .as("the old parent loses the sub-issue and the new one gains it")
+                .containsExactlyInAnyOrder("acme/app#1", "acme/app#2", "acme/app#3");
+        assertThat(
+                        changes.changed().stream()
+                                .filter(i -> i.ref().value().equals("acme/app#2"))
+                                .findFirst()
+                                .orElseThrow()
+                                .children())
+                .as("the new parent names its sub-issue")
+                .containsExactly(new IssueRef("acme/app#3"));
+    }
+
+    @Test
+    void aChangeOfTheProjectsFieldsChangesEveryItemsAnswer() {
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final ChangeToken token = cache.board().token();
+
+        cache.project(
+                "2026-12-09T11:00:00Z",
+                1,
+                List.of(
+                        new Cached.Field(
+                                "F1",
+                                1,
+                                "Status",
+                                "SINGLE_SELECT",
+                                List.of("Todo", "Doing", "Done"),
+                                List.of("o1", "o3", "o2"))));
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(refs(changes.changed()))
+                .as("the item, whose column choices moved")
+                .containsExactly("acme/app#1");
+        assertThat(changes.changed().get(0).movesTo()).contains("Doing");
+    }
+
+    @Test
+    void aTokenOfAnotherCacheIsAnsweredWhole() {
+        final Clock clock = new Clock();
+        final ChangeToken other = filled(clock).board().token();
+        final Cache cache = filled(clock);
+        cache.board();
+
+        assertThat(cache.changedSince(other).whole())
+                .as("a token of a cache read anew is never placed in this one")
+                .isTrue();
+    }
+}

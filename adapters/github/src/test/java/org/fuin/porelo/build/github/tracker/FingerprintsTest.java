@@ -285,7 +285,7 @@ class FingerprintsTest {
                         i.assignees(),
                         i.labels(),
                         i.parent(),
-                        List.of(kids.get(1), kids.get(0)),
+                        List.of(kids.get(0)),
                         i.blockedBy(),
                         true,
                         "Todo",
@@ -381,6 +381,38 @@ class FingerprintsTest {
                         assertThat(Fingerprints.changed(seen, now, BOARD))
                                 .as("%s changed", part)
                                 .containsExactly(part));
+    }
+
+    @Test
+    void theSameChildrenInAnotherOrderGiveTheSameVersion() {
+        // Harm: the cache lists an issue's children in its own order and GitHub in another, so a
+        // version from the cache never matches a fresh read and every write under a story is
+        // refused as a conflict.
+        final Issue i = base();
+        assertThat(i.children()).as("the base issue has children to reorder").hasSizeGreaterThan(1);
+        final Issue reordered =
+                copy(
+                        i,
+                        i.title(),
+                        i.body(),
+                        i.type(),
+                        i.open(),
+                        i.closeReason(),
+                        i.assignees(),
+                        i.labels(),
+                        i.parent(),
+                        i.children().reversed(),
+                        i.blockedBy(),
+                        i.onBoard(),
+                        i.column(),
+                        i.fields(),
+                        i.updated());
+        assertThat(Fingerprints.of(reordered))
+                .as("the same version for the same children")
+                .isEqualTo(Fingerprints.of(i));
+        assertThat(Fingerprints.changed(Fingerprints.of(i), reordered, BOARD))
+                .as("nothing changed")
+                .isEmpty();
     }
 
     @Test

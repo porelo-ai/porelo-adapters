@@ -251,8 +251,10 @@ interface's plain issues, and a field's options in GitHub's own words.
   `https://github.com/orgs/<org>/projects/<number>`; a scope is a repository's address. Every issue is made the same
   way whichever view read it, so its version is the same in every view. A version covers the issue's content alone,
   its own parts and its board fields, never GitHub's update time: a comment moves that time but no time of the board,
-  so a version holding it would change unseen by `ChangedSince`. A version of an earlier form names no part as
-  unchanged.
+  so a version holding it would change unseen by `ChangedSince`. An issue's children are answered, and counted in
+  its version, in sorted order, as its assignees, labels and blockers are: the cache cannot know GitHub's order of
+  sub-issues, and a version that counted it would not match a fresh read of the same issue. A version of an earlier
+  form names no part as unchanged.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
   them apart. `ChangedSince` answers what changed since a token across the same three, and the issues that left

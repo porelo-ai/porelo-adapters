@@ -1196,6 +1196,8 @@ final class Cache {
                 children.add(other.reference());
             }
         }
+        // The cache cannot know GitHub's order of sub-issues; one fixed order keeps answers alike.
+        children.sort(null);
         final List<String> blockedBy = new ArrayList<>();
         for (final String id : issue.blockedBy()) {
             final Cached.@Nullable Issue blocker = issues.get(id);

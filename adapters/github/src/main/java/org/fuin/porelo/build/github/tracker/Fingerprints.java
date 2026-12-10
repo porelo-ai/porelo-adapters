@@ -28,8 +28,8 @@ import org.jspecify.annotations.Nullable;
  * time of the board, so a version holding it would change unseen by a poll. It is computed from the
  * issue alone, so every view that read the same issue gives the same version, and a later check
  * tells which parts changed since without anything kept between calls. The rank is never a part of
- * it; lists whose order GitHub does not keep (assignees, labels, blockers) are hashed in a sorted
- * order, children in theirs.
+ * it; lists whose order GitHub does not keep or the cache cannot know (assignees, labels, children,
+ * blockers) are hashed in a sorted order.
  */
 final class Fingerprints {
 
@@ -175,7 +175,7 @@ final class Fingerprints {
             case ASSIGNEES -> sorted(issue.assignees());
             case LABELS -> sorted(issue.labels());
             case PARENT -> issue.parent() == null ? "" : issue.parent().value();
-            case CHILDREN -> String.join("\n", refs(issue.children()));
+            case CHILDREN -> sorted(refs(issue.children()));
             case BLOCKED_BY -> sorted(refs(issue.blockedBy()));
             case ON_BOARD -> String.valueOf(issue.onBoard());
             case COLUMN -> String.valueOf(issue.column());

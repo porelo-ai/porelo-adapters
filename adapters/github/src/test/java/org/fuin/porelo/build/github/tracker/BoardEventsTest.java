@@ -373,6 +373,47 @@ class BoardEventsTest {
     }
 
     @Test
+    void anIssueCreatedUnderAStoryAsTheCacheShowsItIsWrittenNotRefused() {
+        // Harm: every new issue placed in an existing story is refused as a conflict, because
+        // the cache and GitHub list the story's children in different orders.
+        final BoardContent whole = whole();
+        final Issue story =
+                whole.issues().stream()
+                        .filter(one -> one.onBoard() && one.children().size() > 1)
+                        .findFirst()
+                        .orElseThrow();
+        settle();
+        final LocalId made = new LocalId("new");
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("under"),
+                                        List.of(
+                                                new org.fuin.porelo.issues.api.command.Expectation(
+                                                        story.ref(), story.version(), Set.of())),
+                                        List.of(
+                                                new Command.CreateIssue(
+                                                        new CommandId("create"),
+                                                        made,
+                                                        story.scope(),
+                                                        "New",
+                                                        "Body",
+                                                        null),
+                                                new Command.SetChildren(
+                                                        new CommandId("children"),
+                                                        story.ref(),
+                                                        new Members.Changed<IssueId>(
+                                                                List.of(made), List.of()))))));
+        assertThat(written.getFirst())
+                .as("the batch under a story whose version came from the cache")
+                .isInstanceOf(BatchResult.Written.class);
+        assertThat(commands(written))
+                .as("the create and the link written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+    }
+
+    @Test
     void aWholeReadAskedWithItsSchemaOnAnEmptyCacheReadsTheProjectOnce() {
         // Harm: the planner's whole read, its schema first, reads a project of thousands of issues
         // from GitHub twice, minutes each, and meets GitHub's limits.

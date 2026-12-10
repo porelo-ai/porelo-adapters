@@ -5,6 +5,10 @@ Version: [[reader.package.version]]
 Section: utils
 Priority: optional
 Architecture: all
+# porelo before 0.5.1~snapshot.651 ships the same files under /usr/share/porelo/providers; these two lines let this
+# package take them over in one upgrade instead of dpkg stopping on a file another package owns.
+Replaces: porelo (<< 0.5.1~snapshot.651)
+Breaks: porelo (<< 0.5.1~snapshot.651)
 Maintainer: Michael Schnell <michael@fuin.org>
 Homepage: https://github.com/porelo-ai/porelo-adapters
 Description: The model providers Porelo reaches

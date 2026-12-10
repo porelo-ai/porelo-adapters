@@ -1,0 +1,2 @@
+title: The porelo-providers package takes the provider definitions over from older porelo packages, so one upgrade installs both.
+type: changed

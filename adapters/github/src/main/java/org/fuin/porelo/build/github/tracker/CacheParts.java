@@ -306,16 +306,20 @@ final class CacheParts {
         return own;
     }
 
+    /** {@return a number as an issue field value's text holds it: whole numbers without a point} */
+    static String number(final double n) {
+        return Double.isFinite(n) && n == Math.rint(n) && Math.abs(n) < 1e15
+                ? Long.toString((long) n)
+                : Double.toString(n);
+    }
+
     private static @Nullable String text(final IssueFieldValue value) {
         final @Nullable Object raw = value.value();
         if (raw == null) {
             return null;
         }
         if (raw instanceof Number number) {
-            final double n = number.doubleValue();
-            return Double.isFinite(n) && n == Math.rint(n) && Math.abs(n) < 1e15
-                    ? Long.toString((long) n)
-                    : Double.toString(n);
+            return number(number.doubleValue());
         }
         final String text = raw.toString();
         // A date's value may carry a time; the contract's date is the day alone.

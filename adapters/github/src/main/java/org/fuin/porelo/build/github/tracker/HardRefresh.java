@@ -259,8 +259,7 @@ final class HardRefresh {
     }
 
     /** Reads the organization's issue field definitions; an owner without them has none. */
-    private static List<IssueField> issueFields(
-            final IssueCall call, final Pace pace, final String owner) {
+    static List<IssueField> issueFields(final IssueCall call, final Pace pace, final String owner) {
         try {
             return pace.read(call, () -> call.rest().issueFields(call.token(), owner));
         } catch (final GitHubException e) {

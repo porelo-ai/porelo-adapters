@@ -205,6 +205,9 @@ final class TrackerScene {
 
         java.time.Instant updated = UPDATED;
 
+        /** The organization's issue field values the issue holds, as GitHub's REST lists them. */
+        List<org.fuin.porelo.forge.github.model.IssueFieldValue> own = List.of();
+
         Built(final int number) {
             this.id = "I_" + number;
             this.number = number;
@@ -352,6 +355,8 @@ final class TrackerScene {
                 "user",
                 Models.of(SimpleUser.class, "login", "alice"),
                 "authorAssociation",
-                AuthorAssociation.OWNER);
+                AuthorAssociation.OWNER,
+                "issueFieldValues",
+                built.own);
     }
 }

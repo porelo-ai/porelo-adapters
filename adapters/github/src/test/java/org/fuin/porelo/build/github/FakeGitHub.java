@@ -1040,10 +1040,13 @@ public final class FakeGitHub implements GitHub {
     /** The organization's issue fields; an owner without them is scripted by failing. */
     public final List<IssueField> issueFieldsHeld = new ArrayList<>();
 
+    /** The issue fields of an organization other than the one {@link #issueFieldsHeld} serves. */
+    public final Map<String, List<IssueField>> issueFieldsOf = new HashMap<>();
+
     @Override
     public List<IssueField> issueFields(final String token, final String org) {
         asked("issueFields", token, "", "", org);
-        return List.copyOf(issueFieldsHeld);
+        return List.copyOf(issueFieldsOf.getOrDefault(org, issueFieldsHeld));
     }
 
     /** A repository's open issues, pull requests among them, by {@code owner/repo}. */

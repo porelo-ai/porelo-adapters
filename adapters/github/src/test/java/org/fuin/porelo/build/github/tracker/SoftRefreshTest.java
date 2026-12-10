@@ -327,4 +327,44 @@ class SoftRefreshTest {
                 .singleElement()
                 .matches(i -> i.onBoard());
     }
+
+    @Test
+    void anIssueTransferredOutOfTheRepositoriesKeepsItsItemWithoutReadingEveryItemsTime() {
+        // Harm: every poll after a transfer reads the times of the whole board, tens of requests
+        // on a large one.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        final Instant at = Instant.parse("2026-12-10T09:00:00Z");
+        scene.rest.openIssues.get(TrackerScene.REPOSITORY).removeIf(i -> i.number() == 2);
+        scene.projects.openIds.get(TrackerScene.REPOSITORY).remove("I_2");
+        final TrackerScene.Built moved = new TrackerScene.Built(9);
+        moved.repository = TrackerScene.ORG + "/lib";
+        moved.updated = at;
+        final List<GitHubGraphQl.ProjectItem> items =
+                scene.projects.items.get(TrackerScene.ORG + "/1");
+        items.removeIf(i -> i.id().equals("ITEM_I_2"));
+        items.add(
+                new GitHubGraphQl.ProjectItem(
+                        "ITEM_I_2", false, at, moved.issue(), List.of(), TrackerScene.END, 0));
+        scene.projects.itemTimes.put("ITEM_I_2", at);
+        scene.projects.itemUpdatedAt.put("ITEM_I_2", at);
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + moved.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        moved.issue(), "ITEM_I_2", List.of(), TrackerScene.END, 0, false));
+        projectTime = at;
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(scene.projects.reads("projectItemStamps"))
+                .as("the count adds up, so no item's time is compared")
+                .isEmpty();
+        assertThat(changes.gone())
+                .as("the old reference gone")
+                .extracting(org.fuin.porelo.issues.api.model.IssueRef::value)
+                .containsExactly("porelo-ai/app#2");
+        assertThat(refs(changes))
+                .as("the item under its new reference")
+                .contains("porelo-ai/lib#9");
+    }
 }

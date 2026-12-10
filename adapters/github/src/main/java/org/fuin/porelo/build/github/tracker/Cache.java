@@ -269,7 +269,10 @@ final class Cache {
      */
     synchronized void leave(final String issueId) {
         final Cached.@Nullable Issue issue = issues.remove(issueId);
-        items.remove(issueId);
+        if (items.remove(issueId) != null) {
+            // GitHub counts its item no more, or counts it again under the issue's new id.
+            itemCount--;
+        }
         readAgain.remove(issueId);
         if (issue != null) {
             final long at = stamp();
@@ -392,10 +395,7 @@ final class Cache {
             }
             final Cached.@Nullable Item item = items.get(issue.id());
             return new Known(
-                    model(issue, board(fields)),
-                    issue.id(),
-                    item == null ? null : item.id(),
-                    links);
+                    model(issue, modelBoard()), issue.id(), item == null ? null : item.id(), links);
         }
         return null;
     }
@@ -408,7 +408,7 @@ final class Cache {
      */
     synchronized @Nullable Issue answer(final String id) {
         final Cached.@Nullable Issue issue = issues.get(id);
-        return issue == null ? null : model(issue, board(fields));
+        return issue == null ? null : model(issue, modelBoard());
     }
 
     /**
@@ -715,6 +715,97 @@ final class Cache {
         return issueFields;
     }
 
+    /**
+     * Takes the organization's issue field definitions as read anew.
+     *
+     * @param read The definitions.
+     */
+    synchronized void issueFields(final List<Cached.Field> read) {
+        issueFields = List.copyOf(read);
+        dirty = true;
+    }
+
+    /**
+     * Takes the organization issue field values an update gave an issue, under a fresh cache time.
+     *
+     * @param id The issue's node id.
+     * @param own Every value the issue now holds.
+     */
+    synchronized void layOwn(final String id, final List<Cached.Own> own) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held == null) {
+            return;
+        }
+        put(
+                new Cached.Issue(
+                        held.id(),
+                        held.repository(),
+                        held.number(),
+                        held.databaseId(),
+                        held.url(),
+                        held.title(),
+                        held.body(),
+                        held.state(),
+                        held.stateReason(),
+                        held.type(),
+                        held.labels(),
+                        held.assignees(),
+                        held.author(),
+                        held.authorStanding(),
+                        held.updatedAt(),
+                        held.closedAt(),
+                        held.comments(),
+                        own,
+                        held.parent(),
+                        held.blockedBy(),
+                        held.subIssues(),
+                        held.blockers(),
+                        held.outside(),
+                        0),
+                null);
+    }
+
+    /**
+     * {@return the board a write's issues are typed by: the fields it writes with, and the
+     * organization's issue fields the project has none of}
+     *
+     * @param read The project's fields the write is sent on.
+     */
+    synchronized IssueModel.Board modelBoard(
+            final org.fuin.porelo.build.github.issues.ProjectFieldsRead read) {
+        final Map<String, org.fuin.porelo.build.github.issues.ProjectFieldsRead.Field> all =
+                new LinkedHashMap<>(read.fields());
+        for (final Cached.Field own : issueFields) {
+            if (!all.containsKey(own.name())) {
+                final Map<String, String> options = new LinkedHashMap<>();
+                for (int i = 0; i < own.optionNames().size(); i++) {
+                    options.put(own.optionNames().get(i), own.optionIds().get(i));
+                }
+                all.put(
+                        own.name(),
+                        new org.fuin.porelo.build.github.issues.ProjectFieldsRead.Field(
+                                own.id(), own.databaseId(), own.dataType(), options));
+            }
+        }
+        return Schemas.board(
+                new org.fuin.porelo.build.github.issues.ProjectFieldsRead(
+                        read.projectId(), read.updatedAt(), all));
+    }
+
+    /**
+     * {@return the board the cache's issues are typed by: its project fields, and the
+     * organization's issue fields the project has none of}
+     */
+    synchronized IssueModel.Board modelBoard() {
+        final List<Cached.Field> all = new ArrayList<>(fields);
+        for (final Cached.Field own : issueFields) {
+            if (all.stream().noneMatch(field -> field.name().equals(own.name()))) {
+                all.add(own);
+            }
+        }
+        return board(all);
+    }
+
     /** {@return the project's {@code updatedAt} as last seen} */
     synchronized String projectUpdatedAt() {
         return projectUpdatedAt;
@@ -838,7 +929,7 @@ final class Cache {
             return new Changes(handOut(), boardIssues(), List.of(), true, Map.of());
         }
         final Set<String> shown = shown();
-        final IssueModel.Board board = board(fields);
+        final IssueModel.Board board = modelBoard();
         final List<Issue> changed = new ArrayList<>();
         for (final Cached.Issue issue : issues.values()) {
             if (issue.at() > time && shown.contains(issue.id())) {
@@ -866,7 +957,7 @@ final class Cache {
      * @return Them, all.
      */
     synchronized UnlistedContent unlisted() {
-        final IssueModel.Board board = board(fields);
+        final IssueModel.Board board = modelBoard();
         final List<Issue> answer = new ArrayList<>();
         for (final Cached.Issue issue : issues.values()) {
             if (unlisted(issue)) {
@@ -899,7 +990,7 @@ final class Cache {
     synchronized @Nullable IssueSet named(final List<IssueRef> refs, final Set<Related> with) {
         final Map<String, Cached.Issue> byReference = new LinkedHashMap<>();
         issues.values().forEach(i -> byReference.put(i.reference(), i));
-        final IssueModel.Board board = board(fields);
+        final IssueModel.Board board = modelBoard();
         final Map<IssueRef, Issue> answer = new LinkedHashMap<>();
         for (final IssueRef ref : refs) {
             final Cached.@Nullable Issue issue = byReference.get(ref.value());
@@ -969,7 +1060,7 @@ final class Cache {
                                 kind == BoardField.Kind.SELECT ? field.optionNames() : List.of()));
             }
         }
-        final IssueModel.Board model = board(fields);
+        final IssueModel.Board model = modelBoard();
         final List<TrackerIssue> shown = new ArrayList<>();
         for (final String id : shown()) {
             final Cached.@Nullable Issue issue = issues.get(id);
@@ -1033,7 +1124,7 @@ final class Cache {
     }
 
     private List<Issue> boardIssues() {
-        final IssueModel.Board board = board(fields);
+        final IssueModel.Board board = modelBoard();
         final List<Issue> answer = new ArrayList<>();
         for (final String id : shown()) {
             final Cached.@Nullable Issue issue = issues.get(id);

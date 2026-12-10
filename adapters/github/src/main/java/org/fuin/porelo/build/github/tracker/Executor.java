@@ -158,6 +158,7 @@ final class Executor {
      * @param call The call, with its clients and token.
      * @param pace The pace every request goes through.
      * @param cache The project's cache, just brought up to date.
+     * @param owner The project's owner, whose issue field definitions the cache holds.
      * @param fields The board's fields the batches are sent on.
      * @param batches The batches, independent of each other.
      * @return One result per batch, in the order given.
@@ -166,18 +167,21 @@ final class Executor {
             final IssueCall call,
             final Pace pace,
             final Cache cache,
+            final String owner,
             final ProjectFieldsRead fields,
             final List<Batch> batches) {
-        return new Run(
+        final Run run =
+                new Run(
                         call,
                         pace,
                         fields,
-                        Schemas.board(fields),
+                        cache.modelBoard(fields),
                         batches,
                         WriteLaying.NONE,
                         null,
-                        cache)
-                .run();
+                        cache);
+        run.owner = owner;
+        return run.run();
     }
 
     /**
@@ -189,6 +193,21 @@ final class Executor {
      * @return Whether the fields name all the batches set.
      */
     static boolean holds(final ProjectFieldsRead fields, final List<Batch> batches) {
+        return holds(fields, List.of(), batches);
+    }
+
+    /**
+     * {@return whether the board's fields and the organization's issue field definitions name every
+     * column, field and option the batches set}
+     *
+     * @param fields The board's fields.
+     * @param definitions The organization's issue field definitions.
+     * @param batches The batches.
+     */
+    static boolean holds(
+            final ProjectFieldsRead fields,
+            final List<Cached.Field> definitions,
+            final List<Batch> batches) {
         final IssueModel.Board board = Schemas.board(fields);
         for (final Batch batch : batches) {
             for (final Command command : batch.commands()) {
@@ -198,9 +217,14 @@ final class Executor {
                             case Command.SetField set -> {
                                 final ProjectFieldsRead.@Nullable Field field =
                                         fields.field(set.field().value());
-                                yield field != null
-                                        && (!(set.value() instanceof FieldValue.Option option)
-                                                || field.options().containsKey(option.name()));
+                                if (field == null) {
+                                    // An organization's issue field, set by the issue's update,
+                                    // whose options the write checks against the organization.
+                                    yield IssueFieldValues.named(definitions, set.field().value())
+                                            != null;
+                                }
+                                yield !(set.value() instanceof FieldValue.Option option)
+                                        || field.options().containsKey(option.name());
                             }
                             default -> true;
                         };
@@ -414,12 +438,21 @@ final class Executor {
         /** The project's cache the run reads from and lays into; null for a run without one. */
         private final @Nullable Cache cache;
 
+        /** The project's owner, whose issue field definitions the cache holds. */
+        private String owner = "";
+
         /** GitHub's answer to each issue made, by its node id. */
         private final Map<String, org.fuin.porelo.forge.github.model.Issue> madeAnswers =
                 new HashMap<>();
 
         /** The REST updates GitHub saved, by the issue's key, merged as they were sent. */
         private final Map<String, RestPart> restSaved = new LinkedHashMap<>();
+
+        /** Whether the organization's issue field definitions were read anew this run. */
+        private boolean definitionsRead;
+
+        /** The organization issue field values each issue holds after its update, by key. */
+        private final Map<String, List<Cached.Own>> ownLaid = new HashMap<>();
 
         /** The node ids to read again, marked once every lay of the run is done. */
         private final Set<String> marks = new LinkedHashSet<>();
@@ -763,6 +796,10 @@ final class Executor {
             final Part part = set.part();
             final Failure none =
                     new Failure.Invalid(part, "The board has no field " + set.field() + ".");
+            final @Nullable Cache held = cache;
+            if (held != null && projects(held, set.issue())) {
+                return cachedField(held, set, none);
+            }
             if (!(set.issue() instanceof IssueRef ref)) {
                 // An issue the batch makes is checked by GitHub's answer to its update.
                 return null;
@@ -824,7 +861,47 @@ final class Executor {
                             part, "The field " + set.field() + " cannot hold " + value + ".");
         }
 
-        /** An owner's issue fields, read once a run; none for an owner that is no organization. */
+        /**
+         * Checks an organization issue field against the cache's definitions; a name or value they
+         * do not hold reads the organization's definitions once more before it is refused.
+         */
+        private @Nullable Failure cachedField(
+                final Cache held, final Command.SetField set, final Failure none) {
+            final @Nullable String text = ownText(set.value());
+            final Cached.@Nullable Field named =
+                    IssueFieldValues.named(held.issueFields(), set.field().value());
+            if (text == null || named != null && !IssueFieldValues.fits(named, set.value())) {
+                return new Failure.Invalid(
+                        set.part(),
+                        "The field " + set.field() + " cannot hold " + set.value() + ".");
+            }
+            if (IssueFieldValues.field(held.issueFields(), set.field().value(), text) != null) {
+                return null;
+            }
+            if (!definitionsRead) {
+                definitionsRead = true;
+                try {
+                    held.issueFields(
+                            CacheParts.issueFields(HardRefresh.issueFields(call, pace, owner)));
+                } catch (final RuntimeException e) {
+                    final @Nullable Failure failed = Outcomes.thrown(e, set.part()).failure();
+                    return failed != null
+                            ? failed
+                            : new Failure.Unreachable(
+                                    "GitHub's issue fields could not be read: "
+                                            + Outcomes.words(e));
+                }
+                if (IssueFieldValues.field(held.issueFields(), set.field().value(), text) != null) {
+                    return null;
+                }
+            }
+            return IssueFieldValues.field(held.issueFields(), set.field().value(), "") == null
+                    ? none
+                    : new Failure.Invalid(
+                            set.part(),
+                            "The field " + set.field() + " cannot hold " + set.value() + ".");
+        }
+
         private List<org.fuin.porelo.forge.github.model.IssueField> issueFields(
                 final String owner) {
             final @Nullable List<org.fuin.porelo.forge.github.model.IssueField> held =
@@ -1182,16 +1259,7 @@ final class Executor {
                         job,
                         Map.of(
                                 set.field().value(),
-                                switch (value) {
-                                    case null -> "";
-                                    case FieldValue.Text text -> text.value();
-                                    case FieldValue.Number number -> number.value().toPlainString();
-                                    case FieldValue.Option option -> option.name();
-                                    case FieldValue.Date date ->
-                                            throw new IllegalStateException("checked before");
-                                    case FieldValue.Iteration iteration ->
-                                            throw new IllegalStateException("checked before");
-                                }));
+                                Objects.requireNonNull(ownText(value), "checked before")));
                 update(job, ref, new RestPart(job, null, null, null, null, null));
                 return;
             }
@@ -1497,20 +1565,7 @@ final class Executor {
                     // GitHub replaces every issue field value the issue holds: the values it
                     // holds go back with the ones set.
                     final @Nullable List<IssuesUpdateRequestIssueFieldValuesInner> values =
-                            own.isEmpty()
-                                    ? null
-                                    : BoardWrites.fieldValues(
-                                            issueFields(issue.owner()),
-                                            pace.read(
-                                                    call,
-                                                    () ->
-                                                            call.rest()
-                                                                    .issue(
-                                                                            call.token(),
-                                                                            issue.owner(),
-                                                                            issue.repository(),
-                                                                            issue.number())),
-                                            own);
+                            own.isEmpty() ? null : ownValues(entry.getKey(), issue, own);
                     final IssuesUpdateRequest request =
                             request(state, reason, labels, assignees, type, values);
                     pace.write(
@@ -1529,7 +1584,7 @@ final class Executor {
                             entry.getKey(),
                             new RestPart(
                                     live.getFirst().job(), state, reason, labels, assignees, type));
-                    if (!own.isEmpty()) {
+                    if (!own.isEmpty() && !ownLaid.containsKey(entry.getKey())) {
                         ownSet.add(entry.getKey());
                     }
                 } catch (final RuntimeException e) {
@@ -1772,6 +1827,52 @@ final class Executor {
                                         + why)
                                 .replace(call.token(), "<token>"));
             }
+        }
+
+        /**
+         * {@return the organization issue field values an issue's update sends: from the cache's
+         * definitions and values when it holds the issue, else as GitHub answers them}
+         */
+        private List<IssuesUpdateRequestIssueFieldValuesInner> ownValues(
+                final String key, final References.Issue issue, final Map<String, String> own) {
+            final @Nullable Cache held = cache;
+            final @Nullable String node = nodes.get(key);
+            final Cached.@Nullable Issue cached =
+                    held == null || node == null ? null : held.issue(node);
+            if (held != null && cached != null && issue.owner().equals(owner)) {
+                final IssueFieldValues.@Nullable Values values =
+                        IssueFieldValues.values(held.issueFields(), cached.own(), own);
+                if (values == null) {
+                    throw org.fuin.porelo.issues.api.ForgeIssuesRefused.refused(
+                            own.keySet().stream().sorted().findFirst().orElse(""), null);
+                }
+                ownLaid.put(key, values.holds());
+                return values.sent();
+            }
+            return BoardWrites.fieldValues(
+                    issueFields(issue.owner()),
+                    pace.read(
+                            call,
+                            () ->
+                                    call.rest()
+                                            .issue(
+                                                    call.token(),
+                                                    issue.owner(),
+                                                    issue.repository(),
+                                                    issue.number())),
+                    own);
+        }
+
+        /** {@return a value as an organization issue field's update takes it; null for none} */
+        private static @Nullable String ownText(final @Nullable FieldValue value) {
+            return switch (value) {
+                case null -> "";
+                case FieldValue.Text text -> text.value();
+                case FieldValue.Number number -> number.value().toPlainString();
+                case FieldValue.Option option -> option.name();
+                case FieldValue.Date date -> null;
+                case FieldValue.Iteration iteration -> null;
+            };
         }
 
         /** Sends changes side by side, read back with their mutation unless one makes a comment. */
@@ -2110,6 +2211,10 @@ final class Executor {
                                 part.labels(),
                                 part.assignees(),
                                 part.type());
+                        final @Nullable List<Cached.Own> ownNow = ownLaid.get(key);
+                        if (ownNow != null) {
+                            held.layOwn(node, ownNow);
+                        }
                         if (ownSet.contains(key)) {
                             // Its organization field values are as GitHub replaced them: read
                             // again.
@@ -2475,6 +2580,15 @@ final class Executor {
             final List<GitHubGraphQl.ItemValue> values =
                     HardRefresh.values(call, pace, item.id(), item.values(), item.valuesPage());
             held.lay(issue, CacheParts.item(item, values), call.web());
+        }
+
+        /**
+         * {@return whether an issue is of the organization whose definitions the cache holds: one
+         * the batch makes is, as its repository is one of the project's}
+         */
+        private boolean projects(final Cache held, final IssueId issue) {
+            return !(issue instanceof IssueRef ref)
+                    || References.issue(ref.value()).owner().equals(owner);
         }
 
         /** {@return the node id of an issue a batch names; null when none is known} */

@@ -263,7 +263,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             final ProjectFieldsRead held = cache.fieldsRead();
             // A field or option the cache does not name is looked for on GitHub before refusing.
             fields =
-                    Executor.holds(held, batches)
+                    Executor.holds(held, cache.issueFields(), batches)
                             ? held
                             : ProjectFieldsRead.read(call, project, pace);
         } catch (final RuntimeException e) {
@@ -276,7 +276,8 @@ public final class GitHubIssueTracker implements IssueTracker {
             return none;
         }
         try {
-            return Executor.execute(call, pace, cache, fields, batches);
+            return Executor.execute(
+                    call, pace, cache, References.project(board.value()).owner(), fields, batches);
         } catch (final RuntimeException e) {
             // A failure of the adapter's own after the first write: what was sent may stand, so
             // every command is answered unknown and every issue named is read again.

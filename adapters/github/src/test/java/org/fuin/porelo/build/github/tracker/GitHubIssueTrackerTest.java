@@ -217,10 +217,13 @@ class GitHubIssueTrackerTest {
         seven.repository = LIBRARY;
         seven.state = state;
         seven.title = state;
-        scene.projects.byNumber.put(
-                LIBRARY + "#7",
+        seven.updated =
+                "OPEN".equals(state) ? TrackerScene.UPDATED : TrackerScene.UPDATED.plusSeconds(60);
+        final org.fuin.porelo.forge.github.GitHubGraphQl.IssueOnBoard on =
                 new org.fuin.porelo.forge.github.GitHubGraphQl.IssueOnBoard(
-                        seven.issue(), null, List.of(), TrackerScene.END, 0, false));
+                        seven.issue(), null, List.of(), TrackerScene.END, 0, false);
+        scene.projects.byNumber.put(LIBRARY + "#7", on);
+        scene.projects.onBoard.put(TrackerScene.PROJECT_ID + " I_7", on);
     }
 
     @Test
@@ -259,10 +262,8 @@ class GitHubIssueTrackerTest {
                 .extracting(Issue::title)
                 .contains("CLOSED");
         assertThat(scene.projects.calls("projectFields").size() - fieldsBefore)
-                .as(
-                        "field reads of the poll: the board's own check of its time alone, none"
-                                + " for the model or the read by name")
-                .isEqualTo(1);
+                .as("field reads of the poll: none, the quick check carries the fields")
+                .isEqualTo(0);
     }
 
     @Test
@@ -273,6 +274,7 @@ class GitHubIssueTrackerTest {
                 scene.tracker.read(
                         new View.ChangedSince(scene.tracker.read(new View.WholeBoard()).token()));
         scene.projects.byNumber.remove(LIBRARY + "#7");
+        scene.projects.onBoard.remove(TrackerScene.PROJECT_ID + " I_7");
 
         final Changes next = scene.tracker.read(new View.ChangedSince(first.token()));
 

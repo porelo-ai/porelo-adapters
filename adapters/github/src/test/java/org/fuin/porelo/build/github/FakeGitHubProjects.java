@@ -681,7 +681,32 @@ public final class FakeGitHubProjects implements GitHubProjects {
         if (answer == null) {
             throw new UnsupportedOperationException("look is not scripted in this test");
         }
-        return answer.get();
+        final GitHubGraphQl.Look look = answer.get();
+        if (issueIds.isEmpty() || !look.issues().isEmpty()) {
+            return look;
+        }
+        // An answer that names no issue marks those asked as the issues read by id stand.
+        final Map<String, GitHubGraphQl.IssueMark> marks = new HashMap<>();
+        for (final String id : issueIds) {
+            for (final Map.Entry<String, GitHubGraphQl.IssueOnBoard> on : onBoard.entrySet()) {
+                if (on.getKey().endsWith(" " + id)) {
+                    final GitHubGraphQl.BoardIssue issue = on.getValue().issue();
+                    marks.put(
+                            id,
+                            new GitHubGraphQl.IssueMark(
+                                    issue.updatedAt(), "OPEN".equals(issue.state())));
+                }
+            }
+        }
+        return new GitHubGraphQl.Look(
+                look.projectUpdatedAt(),
+                look.itemCount(),
+                look.fields(),
+                look.moreFields(),
+                look.repositories(),
+                marks,
+                look.cost(),
+                look.answeredAt());
     }
 
     /**

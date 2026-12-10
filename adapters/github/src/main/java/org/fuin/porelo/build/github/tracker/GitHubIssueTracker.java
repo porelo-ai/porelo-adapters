@@ -76,6 +76,20 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     private final Caches caches;
 
+    /** Waits for the soft refresh's second ask of GitHub's item filter. */
+    private SoftRefresh.Sleeper sleeper = SoftRefresh.THREAD;
+
+    /**
+     * Lets a test run the soft refresh's second ask of the item filter without waiting.
+     *
+     * @param sleeper Waits.
+     * @return This board.
+     */
+    GitHubIssueTracker waitingWith(final SoftRefresh.Sleeper sleeper) {
+        this.sleeper = sleeper;
+        return this;
+    }
+
     /**
      * Opens a board. Nothing is sent yet.
      *
@@ -333,9 +347,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Progress progress) {
         final IssueCall call = calls.start(access);
         final long started = System.nanoTime();
-        HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
-        caches.save(key, cache);
-        System.err.println(
+        // One refresh of a cache at a time; it is reentrant for a poll that finds no cache.
+        synchronized (cache.refreshing()) {
+            HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
+            caches.save(key, cache);
+        }
+        caches.log(
                 "github cache: hard refresh of "
                         + board.value()
                         + " in "
@@ -358,8 +375,29 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     private Changes changedSince(final ForgeAccess access, final ChangeToken since) {
-        return ChangedSinceReads.read(
-                issues, access, board.value(), List.of(), since, model(access), looker(access));
+        final Caches.Key key = key(access);
+        final Cache cache = caches.cache(key);
+        // One refresh of a board at a time, so a poll and a write never read the same change twice.
+        synchronized (cache.refreshing()) {
+            if (!cache.loaded()) {
+                hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
+                final Changes whole = cache.changedSince(since);
+                caches.save(key, cache);
+                return whole;
+            }
+            final Map<org.fuin.porelo.issues.api.model.ScopeRef, org.fuin.porelo.issues.api.Failure>
+                    failed =
+                            SoftRefresh.run(
+                                    calls.start(access),
+                                    pace,
+                                    References.project(board.value()),
+                                    cache,
+                                    sleeper);
+            final Changes changes = cache.changedSince(since);
+            caches.save(key, cache);
+            return new Changes(
+                    changes.token(), changes.changed(), changes.gone(), changes.whole(), failed);
+        }
     }
 
     /** Turns an issue as read into the interface's, reading the board's fields only once asked. */

@@ -64,10 +64,9 @@ final class HardRefresh {
             final Cache cache,
             final IntConsumer progress) {
         final ProjectFieldsRead fields = ProjectFieldsRead.read(call, project, pace);
-        final List<Cached.Item> items = new ArrayList<>();
-        final Set<String> repositories = new LinkedHashSet<>();
-        readItems(call, pace, project, items, repositories);
-        final GitHubGraphQl.Look look =
+        // The project's time before the walk: a change during the walk then moves it past the
+        // cache's, and the next soft refresh reads that change.
+        final GitHubGraphQl.Look before =
                 read(
                         call,
                         pace,
@@ -76,8 +75,14 @@ final class HardRefresh {
                                         .look(
                                                 call.token(),
                                                 fields.projectId(),
-                                                List.copyOf(repositories),
+                                                List.of(),
                                                 List.of()));
+        final List<Cached.Item> items = new ArrayList<>();
+        final Set<String> repositories = new LinkedHashSet<>();
+        readItems(call, pace, project, items, repositories);
+        final GitHubGraphQl.Look look =
+                SoftRefresh.look(
+                        call, pace, fields.projectId(), List.copyOf(repositories), List.of());
         final Map<String, List<Issue>> listed = Collections.synchronizedMap(new HashMap<>());
         final List<IssueField> definitions = Collections.synchronizedList(new ArrayList<>());
         final List<Runnable> reads = new ArrayList<>();
@@ -117,7 +122,7 @@ final class HardRefresh {
         }
         return cache.hardRefresh(
                 fields.projectId(),
-                CacheParts.time(look.projectUpdatedAt()),
+                CacheParts.time(before.projectUpdatedAt()),
                 CacheParts.fields(fields),
                 issueFields,
                 marks,
@@ -126,12 +131,27 @@ final class HardRefresh {
     }
 
     /** Reads every item of the project with all its values, in the project's order. */
-    private static void readItems(
+    static void readItems(
             final IssueCall call,
             final Pace pace,
             final References.Project project,
             final List<Cached.Item> items,
             final Set<String> repositories) {
+        readItems(call, pace, project, items, repositories, null);
+    }
+
+    /**
+     * Reads the items GitHub's filter selects with all their values, in the project's order.
+     *
+     * @param query GitHub's item filter; null for every item.
+     */
+    static void readItems(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final List<Cached.Item> items,
+            final Set<String> repositories,
+            final @Nullable String query) {
         @Nullable String after = null;
         for (int page = 0; page < MOST_PAGES; page++) {
             final @Nullable String cursor = after;
@@ -147,33 +167,16 @@ final class HardRefresh {
                                                     project.number(),
                                                     cursor,
                                                     PAGE,
-                                                    ITEM_LIMITS));
+                                                    ITEM_LIMITS,
+                                                    query));
             for (final GitHubGraphQl.ProjectItem item : answer.items()) {
                 final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
                 if (issue == null) {
                     continue;
                 }
                 repositories.add(issue.repository());
-                final List<GitHubGraphQl.ItemValue> values = new ArrayList<>(item.values());
-                @Nullable String more =
-                        Boolean.TRUE.equals(item.valuesPage().hasNextPage())
-                                ? item.valuesPage().endCursor()
-                                : null;
-                while (more != null) {
-                    final String from = more;
-                    final GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue> next =
-                            read(
-                                    call,
-                                    pace,
-                                    () ->
-                                            call.projects()
-                                                    .itemValues(call.token(), item.id(), from));
-                    values.addAll(next.nodes());
-                    more =
-                            Boolean.TRUE.equals(next.pageInfo().hasNextPage())
-                                    ? next.pageInfo().endCursor()
-                                    : null;
-                }
+                final List<GitHubGraphQl.ItemValue> values =
+                        values(call, pace, item.id(), item.values(), item.valuesPage());
                 final Cached.@Nullable Item kept = CacheParts.item(item, values);
                 if (kept != null) {
                     items.add(kept);
@@ -189,6 +192,28 @@ final class HardRefresh {
             }
         }
         throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /** {@return an item's values, the first page as read and the rest page by page} */
+    static List<GitHubGraphQl.ItemValue> values(
+            final IssueCall call,
+            final Pace pace,
+            final String itemId,
+            final List<GitHubGraphQl.ItemValue> first,
+            final GitHubGraphQl.PageInfo page) {
+        final List<GitHubGraphQl.ItemValue> values = new ArrayList<>(first);
+        @Nullable String more = next(page);
+        for (int pages = 0; more != null; pages++) {
+            final String from = more;
+            if (pages == MOST_PAGES) {
+                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+            }
+            final GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue> next =
+                    read(call, pace, () -> call.projects().itemValues(call.token(), itemId, from));
+            values.addAll(next.nodes());
+            more = next(next.pageInfo());
+        }
+        return values;
     }
 
     /** Reads every issue of a repository, of every state, pull requests left out. */
@@ -277,29 +302,26 @@ final class HardRefresh {
     }
 
     /** Every blocker of an issue, the first page as read and the rest page by page. */
-    private static List<String> blockedBy(
+    static List<String> blockedBy(
             final IssueCall call,
             final Pace pace,
             final String issueId,
             final GitHubGraphQl.IssueRefs first) {
         final List<String> ids = new ArrayList<>();
         first.nodes().forEach(ref -> ids.add(ref.id()));
-        @Nullable String more =
-                Boolean.TRUE.equals(first.pageInfo().hasNextPage())
-                        ? first.pageInfo().endCursor()
-                        : null;
-        while (more != null) {
+        @Nullable String more = next(first.pageInfo());
+        for (int page = 0; more != null; page++) {
             final String from = more;
+            if (page == MOST_PAGES) {
+                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+            }
             final GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> next =
                     read(
                             call,
                             pace,
                             () -> call.projects().issueBlockedBy(call.token(), issueId, from));
             next.nodes().forEach(ref -> ids.add(ref.id()));
-            more =
-                    Boolean.TRUE.equals(next.pageInfo().hasNextPage())
-                            ? next.pageInfo().endCursor()
-                            : null;
+            more = next(next.pageInfo());
         }
         return ids;
     }
@@ -361,6 +383,21 @@ final class HardRefresh {
             final Pace pace,
             final String projectId,
             final Map<String, Cached.Issue> issues) {
+        // Rounds until no blocker is missing: a chain through issues outside is read to its end.
+        for (int round = 0; round < MOST_PAGES; round++) {
+            if (!outsideBlockersOnce(call, pace, projectId, issues)) {
+                return;
+            }
+        }
+        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /** {@return whether one round read a blocker outside the cache's issues} */
+    private static boolean outsideBlockersOnce(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final Map<String, Cached.Issue> issues) {
         final Set<String> missing = new LinkedHashSet<>();
         for (final Cached.Issue issue : issues.values()) {
             for (final String blocker : issue.blockedBy()) {
@@ -384,9 +421,25 @@ final class HardRefresh {
                 }
             }
         }
+        // An id GitHub does not answer stays missing; only a new issue warrants another round.
+        return issues.keySet().stream().anyMatch(missing::contains);
     }
 
-    private static Cached.Issue withLinks(
+    /**
+     * {@return the cursor of the page after one, null after the last; a next page with none fails}
+     */
+    private static @Nullable String next(final GitHubGraphQl.PageInfo page) {
+        if (!Boolean.TRUE.equals(page.hasNextPage())) {
+            return null;
+        }
+        final @Nullable String cursor = page.endCursor();
+        if (cursor == null || cursor.isBlank()) {
+            throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+        }
+        return cursor;
+    }
+
+    static Cached.Issue withLinks(
             final Cached.Issue issue, final @Nullable String parent, final List<String> blockedBy) {
         return new Cached.Issue(
                 issue.id(),

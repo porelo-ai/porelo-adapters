@@ -101,8 +101,13 @@ class BoardEventsTest {
 
     private static final String REST_ITEMS = "GET /orgs/{org}/projectsV2/{number}/items";
 
-    private static final Set<String> WALKS =
-            Set.of("GraphQL ProjectItems", "GraphQL ProjectItemStamps");
+    /** GitHub's GraphQL item pages, filtered or whole. */
+    private static final String ITEM_PAGES = "GraphQL ProjectItems";
+
+    /** GitHub's GraphQL pages of every item's time alone. */
+    private static final String STAMP_PAGES = "GraphQL ProjectItemStamps";
+
+    private static final Set<String> WALKS = Set.of("GraphQL ProjectItems");
 
     @TempDir Path files;
 
@@ -244,30 +249,19 @@ class BoardEventsTest {
         assertThat(polled.getOrDefault(REPOSITORY_LIST, 0))
                 .as("repository lists answered anew")
                 .isLessThanOrEqualTo(1);
-        // The issue's item carries its update time: at most the page holding it changes, none for
-        // an issue off the board.
-        assertThat(polled.getOrDefault(REST_ITEMS, 0))
-                .as("item list pages answered anew")
-                .isLessThanOrEqualTo(onBoard ? 1 : 0);
+        // A comment moves the project's time for an item: the filter's pages, asked at most twice.
+        assertThat(walked())
+                .as("item pages read by the filter")
+                .isLessThanOrEqualTo(onBoard ? 2 : 0);
         // At most the commented issue is read by name, which proves its version stands.
         assertThat(polled.getOrDefault(BY_NUMBER, 0) + polled.getOrDefault(BY_ID, 0))
                 .as("issues read by name")
                 .isLessThanOrEqualTo(1);
-        // The board's fields are read once by every poll: no change of them moves the board's time.
-        assertThat(polled.getOrDefault(FIELDS_READ, 0))
-                .as("reads of the board's fields")
-                .isLessThanOrEqualTo(1);
+        // The quick check carries the board's fields: a poll reads them no more.
+        assertThat(polled.getOrDefault(FIELDS_READ, 0)).as("reads of the board's fields").isZero();
         assertThat(polled.keySet())
                 .as("the kinds of request of the poll")
-                .isSubsetOf(
-                        LOOK_ALL,
-                        FIELDS_READ,
-                        REPOSITORY_LIST,
-                        REPOSITORY_LIST + " 304",
-                        REST_ITEMS,
-                        REST_ITEMS + " 304",
-                        BY_NUMBER,
-                        BY_ID);
+                .isSubsetOf(LOOK_ALL, REPOSITORY_LIST, ITEM_PAGES, BY_NUMBER, BY_ID);
     }
 
     /** Reads one issue by name, the record emptied after. */
@@ -409,9 +403,11 @@ class BoardEventsTest {
         assertThat(refs(changes.changed()))
                 .as("issues told changed: the one added")
                 .containsExactly(new IssueRef(added));
-        // An add changes only the list's last page: one page answered anew, the rest 304.
-        assertThat(pagesAnew()).as("item list pages answered anew").isEqualTo(1);
-        assertThat(walked()).as("GraphQL item pages read").isZero();
+        // An add moves the project and the new item: the filter finds it, asked at most twice.
+        assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
+        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
+                .as("no walk of every item's time")
+                .isZero();
     }
 
     @Test
@@ -422,21 +418,18 @@ class BoardEventsTest {
         final String repository = firstRepository();
         final String added = Edits.newIssue(board, repository, "Made on the board", true);
         settle();
-        // GitHub moves the repository's open issue count, which every item of that repository
-        // carries, so each page holding one of them changes; the new item lies on the last.
-        final int holding = pagesHolding(repository);
         final Changes changes = poll(primed);
         assertThat(refs(changes.changed()))
                 .as("issues told changed: the one made")
                 .containsExactly(new IssueRef(added));
-        assertThat(pagesAnew())
-                .as("item list pages answered anew: those holding the repository's items")
-                .isEqualTo(holding);
-        // No other item changed its content, so only the new issue is read by name.
-        assertThat(kinds().getOrDefault(BY_NUMBER, 0))
-                .as("reads by name: the new issue's")
+        // The repository's list since its newest time, and the filter's item pages.
+        assertThat(kinds().getOrDefault(REPOSITORY_LIST, 0))
+                .as("pages of the repository's list since its newest time")
                 .isEqualTo(1);
-        assertThat(walked()).as("GraphQL item pages read").isZero();
+        assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
+        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
+                .as("no walk of every item's time")
+                .isZero();
     }
 
     @Test
@@ -449,10 +442,19 @@ class BoardEventsTest {
         removeItemOf(removed);
         settle();
         final Changes changes = poll(primed);
-        assertThat(changes.gone()).as("issues told gone").containsExactly(removed.ref());
-        // A removal changes only its own page: one page answered anew, the rest 304.
-        assertThat(pagesAnew()).as("item list pages answered anew").isEqualTo(1);
-        assertThat(walked()).as("GraphQL item pages read").isZero();
+        // An open issue stays on the board as one that is no item; a closed one leaves it.
+        assertThat(
+                        changes.gone().contains(removed.ref())
+                                || changes.changed().stream()
+                                        .anyMatch(
+                                                i -> i.ref().equals(removed.ref()) && !i.onBoard()))
+                .as("the issue told as no item any more")
+                .isTrue();
+        // The item count fell: every item's time is read once, no item page with its values.
+        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
+                .as("pages of every item's time")
+                .isBetween(1, pagesOf(whole().issues().size()));
+        assertThat(walked()).as("item pages with their values").isZero();
     }
 
     /**
@@ -569,7 +571,7 @@ class BoardEventsTest {
         final IssueRef app =
                 new IssueRef(Edits.newIssue(board, repositories.get(2), "Off app", false));
         settle();
-        final BoardContent whole = whole();
+        final BoardContent whole = wholeAnew();
         final Issue own =
                 whole.issues().stream()
                         .filter(each -> each.onBoard() && each.open() && each.parent() == null)
@@ -744,10 +746,27 @@ class BoardEventsTest {
                 issues, calls, pace, new Access(URI.create(WEB), TOKEN), BOARD);
     }
 
-    /** Reads the board whole, which makes the copy, and empties the record after. */
+    /** The board as the test's one whole read answered it; null before. */
+    private @Nullable BoardContent held;
+
+    /**
+     * Reads the board whole once, and empties the record after; a later call answers that read,
+     * since a whole read starts a new cache and answers every earlier token whole.
+     */
+    private BoardContent wholeAnew() {
+        held = null;
+        return whole();
+    }
+
     private BoardContent whole() {
+        final BoardContent before = held;
+        if (before != null) {
+            return before;
+        }
         try {
-            return tracker.read(new View.WholeBoard());
+            final BoardContent read = tracker.read(new View.WholeBoard());
+            held = read;
+            return read;
         } finally {
             github.clearServed();
         }
@@ -861,6 +880,11 @@ class BoardEventsTest {
     }
 
     /** The item pages read: GraphQL walks and REST pages answered anew. */
+    /** {@return how many pages of a hundred hold a count} */
+    private static int pagesOf(final int count) {
+        return Math.max(1, (count + 99) / 100);
+    }
+
     private int walked() {
         int pages = 0;
         for (final Served one : github.served()) {

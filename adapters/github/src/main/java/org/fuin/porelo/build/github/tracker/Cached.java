@@ -110,6 +110,35 @@ final class Cached {
                     time);
         }
 
+        /** {@return this issue without what moves no version: its time, comments and cache time} */
+        Issue quiet() {
+            return new Issue(
+                    id,
+                    repository,
+                    number,
+                    databaseId,
+                    url,
+                    title,
+                    body,
+                    state,
+                    stateReason,
+                    type,
+                    labels,
+                    assignees,
+                    author,
+                    authorStanding,
+                    "",
+                    closedAt,
+                    0,
+                    own,
+                    parent,
+                    blockedBy,
+                    subIssues,
+                    blockers,
+                    outside,
+                    0);
+        }
+
         /** {@return its reference, {@code owner/name#number}} */
         String reference() {
             return repository + "#" + number;

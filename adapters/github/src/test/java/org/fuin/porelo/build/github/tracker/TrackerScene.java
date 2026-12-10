@@ -203,6 +203,8 @@ final class TrackerScene {
 
         List<String> assignees = List.of();
 
+        java.time.Instant updated = UPDATED;
+
         Built(final int number) {
             this.id = "I_" + number;
             this.number = number;
@@ -217,7 +219,7 @@ final class TrackerScene {
                     "Body",
                     state,
                     null,
-                    UPDATED,
+                    updated,
                     repository,
                     labels,
                     parent,
@@ -346,7 +348,7 @@ final class TrackerScene {
                 "id",
                 (long) built.number,
                 "updatedAt",
-                OffsetDateTime.ofInstant(UPDATED, ZoneOffset.UTC),
+                OffsetDateTime.ofInstant(built.updated, ZoneOffset.UTC),
                 "user",
                 Models.of(SimpleUser.class, "login", "alice"),
                 "authorAssociation",

@@ -43,7 +43,19 @@ public final class Caches {
      * @param log Told in one line what happened to a file.
      */
     public static Caches inFolder(final Path folder, final Consumer<String> log) {
-        return new Caches(new CacheFile(folder), InstantSource.system(), log);
+        return inFolder(folder, log, InstantSource.system());
+    }
+
+    /**
+     * {@return the caches in a folder, on a clock of the caller's}
+     *
+     * @param folder The folder.
+     * @param log Told in one line what happened to a file.
+     * @param clock The clock the caches' times and their weekly comparison read.
+     */
+    public static Caches inFolder(
+            final Path folder, final Consumer<String> log, final InstantSource clock) {
+        return new Caches(new CacheFile(folder), clock, log);
     }
 
     /**
@@ -83,15 +95,28 @@ public final class Caches {
      * @param cache The cache.
      */
     void save(final Key key, final Cache cache) {
-        if (!cache.takeDirty()) {
-            return;
+        // Under the cache's lock, so an older state is never written after a newer one.
+        synchronized (cache) {
+            if (!cache.takeDirty()) {
+                return;
+            }
+            try {
+                files.write(key.web(), key.owner(), key.number(), key.token(), cache.state());
+            } catch (final IOException | RuntimeException e) {
+                cache.markDirty();
+                // The class alone: a message may name the file's path.
+                log.accept("github cache: file not written, " + e.getClass().getSimpleName());
+            }
         }
-        try {
-            files.write(key.web(), key.owner(), key.number(), key.token(), cache.state());
-        } catch (final IOException | RuntimeException e) {
-            // The class alone: a message may name the file's path.
-            log.accept("github cache: file not written, " + e.getClass().getSimpleName());
-        }
+    }
+
+    /**
+     * Writes one line to the log the caches were made with.
+     *
+     * @param line The line, which names no secret.
+     */
+    void log(final String line) {
+        log.accept(line);
     }
 
     /**

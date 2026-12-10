@@ -95,7 +95,7 @@ final class CacheParts {
                 null,
                 List.of(),
                 subIssues == null ? 0 : subIssues.total(),
-                summary == null ? 0 : summary.blockedBy(),
+                summary == null ? 0 : summary.totalBlockedBy(),
                 false,
                 0);
     }
@@ -218,6 +218,29 @@ final class CacheParts {
                                                 List.copyOf(field.options().keySet()),
                                                 List.copyOf(field.options().values()))));
         return fields;
+    }
+
+    /**
+     * Keeps the project's fields as a quick check reads them.
+     *
+     * @param read The fields.
+     * @return Them, in GitHub's order, a later field of a name GitHub repeats standing for it.
+     */
+    static List<Cached.Field> fields(final List<GitHubGraphQl.ProjectField> read) {
+        final java.util.Map<String, Cached.Field> fields = new java.util.LinkedHashMap<>();
+        for (final GitHubGraphQl.ProjectField field : read) {
+            fields.remove(field.name());
+            fields.put(
+                    field.name(),
+                    new Cached.Field(
+                            field.id(),
+                            field.databaseId(),
+                            field.name(),
+                            field.dataType(),
+                            field.options().stream().map(GitHubGraphQl.FieldOption::name).toList(),
+                            field.options().stream().map(GitHubGraphQl.FieldOption::id).toList()));
+        }
+        return List.copyOf(fields.values());
     }
 
     /**

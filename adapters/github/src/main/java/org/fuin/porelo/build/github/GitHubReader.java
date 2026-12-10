@@ -149,7 +149,20 @@ public final class GitHubReader
     private final IssueCall.Maker calls;
 
     /** The process's caches of GitHub projects, one per project and credential. */
-    private final Caches caches = Caches.fromEnvironment(System.err::println);
+    private @Nullable Caches caches;
+
+    /**
+     * {@return the process's caches, made on the first issues call so a build read never needs
+     * them}
+     */
+    private synchronized Caches caches() {
+        Caches made = caches;
+        if (made == null) {
+            made = Caches.fromEnvironment(System.err::println);
+            caches = made;
+        }
+        return made;
+    }
 
     /**
      * Constructor.
@@ -209,7 +222,7 @@ public final class GitHubReader
     public IssuesService issues() {
         return new IssuesService(
                 (access, board) ->
-                        new GitHubIssueTracker(issues, calls, pace, access, board, caches));
+                        new GitHubIssueTracker(issues, calls, pace, access, board, caches()));
     }
 
     /**

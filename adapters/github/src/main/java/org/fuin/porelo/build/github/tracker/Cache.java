@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
+import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.issues.api.BoardField;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.issues.api.model.ChangeToken;
@@ -51,6 +53,10 @@ final class Cache {
     private final Map<String, Cached.Item> items = new LinkedHashMap<>();
     private final Map<String, Cached.Left> left = new LinkedHashMap<>();
     private final Set<String> readAgain = new LinkedHashSet<>();
+
+    /** Held while GitHub is read for this cache, so the views it answers never wait on GitHub. */
+    private final Object refreshing = new Object();
+
     private long hardRefreshAt;
     private long lastStamped;
     private long lastHandedOut;
@@ -187,6 +193,18 @@ final class Cache {
     }
 
     /**
+     * Takes an issue whose version did not change, keeping its cache time, so it is told to no
+     * caller again.
+     *
+     * @param issue The issue as GitHub now holds it.
+     */
+    synchronized void keep(final Cached.Issue issue) {
+        final Cached.@Nullable Issue before = issues.get(issue.id());
+        issues.put(issue.id(), issue.at(before == null ? stamp() : before.at()));
+        dirty = true;
+    }
+
+    /**
      * Takes an item's change, moving its issue's cache time.
      *
      * @param item The item as GitHub now holds it.
@@ -241,6 +259,7 @@ final class Cache {
      */
     synchronized void markReadAgain(final String issueId) {
         readAgain.add(issueId);
+        dirty = true;
     }
 
     /** {@return the node ids of the issues to read again} */
@@ -256,6 +275,245 @@ final class Cache {
     /** {@return the item of an issue; null when it is none} */
     synchronized Cached.@Nullable Item item(final String issueId) {
         return items.get(issueId);
+    }
+
+    /**
+     * Names the node id of the issue a reference names, as the cache holds it.
+     *
+     * @param reference The reference, {@code owner/name#number}.
+     * @param before The issue whose parent it is, as the cache held it; its parent stands when the
+     *     cache holds no issue of the reference, so a parent outside is kept.
+     * @return The node id; null when the cache holds none.
+     */
+    synchronized @Nullable String idOf(
+            final String reference, final Cached.@Nullable Issue before) {
+        for (final Cached.Issue issue : issues.values()) {
+            if (issue.reference().equals(reference)) {
+                return issue.id();
+            }
+        }
+        return before == null ? null : before.parent();
+    }
+
+    /** {@return the node ids of a repository's open issues the cache holds} */
+    synchronized List<String> openIds(final String repository) {
+        final List<String> open = new ArrayList<>();
+        for (final Cached.Issue issue : issues.values()) {
+            if (!issue.outside()
+                    && issue.repository().equals(repository)
+                    && "open".equals(issue.state())) {
+                open.add(issue.id());
+            }
+        }
+        return open;
+    }
+
+    /**
+     * What a write needs of an issue the cache holds: its model, node id, item and the node ids of
+     * the issues it links to.
+     *
+     * @param model The issue as the interface's model holds it.
+     * @param node Its node id.
+     * @param item Its item's id; null when it is no item.
+     * @param links The node ids of its parent, children and blockers, by reference in lower case.
+     */
+    record Known(Issue model, String node, @Nullable String item, Map<String, String> links) {}
+
+    /**
+     * Names what a write needs of an issue, from the cache.
+     *
+     * @param reference The issue, {@code owner/name#number}.
+     * @return It; null when the cache holds no such issue, or holds it to be read again.
+     */
+    synchronized @Nullable Known knownFor(final String reference) {
+        final String wanted = reference.toLowerCase(java.util.Locale.ROOT);
+        for (final Cached.Issue issue : issues.values()) {
+            if (!issue.reference().toLowerCase(java.util.Locale.ROOT).equals(wanted)) {
+                continue;
+            }
+            if (readAgain.contains(issue.id())) {
+                return null;
+            }
+            final Map<String, String> links = new LinkedHashMap<>();
+            final java.util.function.Consumer<@Nullable String> link =
+                    id -> {
+                        final Cached.@Nullable Issue other = id == null ? null : issues.get(id);
+                        if (other != null) {
+                            links.put(
+                                    other.reference().toLowerCase(java.util.Locale.ROOT),
+                                    other.id());
+                        }
+                    };
+            link.accept(issue.parent());
+            issue.blockedBy().forEach(link);
+            for (final Cached.Issue other : issues.values()) {
+                if (issue.id().equals(other.parent())) {
+                    link.accept(other.id());
+                }
+            }
+            final Cached.@Nullable Item item = items.get(issue.id());
+            return new Known(
+                    model(issue, board(fields)),
+                    issue.id(),
+                    item == null ? null : item.id(),
+                    links);
+        }
+        return null;
+    }
+
+    /**
+     * Answers one issue as the cache now holds it.
+     *
+     * @param id Its node id.
+     * @return It; null when the cache holds no such issue.
+     */
+    synchronized @Nullable Issue answer(final String id) {
+        final Cached.@Nullable Issue issue = issues.get(id);
+        return issue == null ? null : model(issue, board(fields));
+    }
+
+    /**
+     * Takes what a write's answer shows of an issue on the project, under a fresh cache time: its
+     * issue's parts as GitHub answered them and its item with all its values.
+     *
+     * @param issue The issue as the answer shows it.
+     * @param item Its item; null to keep the item held.
+     * @param web The instance's web root.
+     * @return Whether it was taken; false when the cache holds no such issue.
+     */
+    synchronized boolean lay(
+            final GitHubGraphQl.BoardIssue issue,
+            final Cached.@Nullable Item item,
+            final String web) {
+        final Cached.@Nullable Issue held = issues.get(issue.id());
+        if (held == null) {
+            return false;
+        }
+        final Cached.Issue read = CacheParts.outside(issue, web);
+        // A first page of blockers short of their count keeps the list held.
+        final List<String> blockedBy =
+                read.blockedBy().size() < read.blockers() ? held.blockedBy() : read.blockedBy();
+        put(
+                new Cached.Issue(
+                        held.id(),
+                        held.repository(),
+                        held.number(),
+                        held.databaseId(),
+                        held.url(),
+                        read.title(),
+                        read.body(),
+                        read.state(),
+                        read.stateReason(),
+                        read.type(),
+                        read.labels(),
+                        read.assignees(),
+                        held.author(),
+                        held.authorStanding(),
+                        read.updatedAt(),
+                        read.closedAt(),
+                        held.comments(),
+                        held.own(),
+                        read.parent(),
+                        blockedBy,
+                        read.subIssues(),
+                        read.blockers(),
+                        held.outside(),
+                        0),
+                item);
+        return true;
+    }
+
+    /**
+     * Takes a REST update GitHub saved, as the write set it, under a fresh cache time; a part of
+     * null stays as held.
+     *
+     * @param id The issue's node id.
+     * @param state {@code open} or {@code closed}; null to keep it.
+     * @param reason Why it was closed, as GitHub names it; read only with a state.
+     * @param labels Its labels; null to keep them.
+     * @param assignees Its assignees' logins; null to keep them.
+     * @param type Its type's name, {@code ""} for none; null to keep it.
+     * @return Whether it was taken; false when the cache holds no such issue.
+     */
+    synchronized boolean layRest(
+            final String id,
+            final @Nullable String state,
+            final @Nullable String reason,
+            final @Nullable List<String> labels,
+            final @Nullable List<String> assignees,
+            final @Nullable String type) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held == null) {
+            return false;
+        }
+        final boolean closing = "closed".equals(state) && !"closed".equals(held.state());
+        put(
+                new Cached.Issue(
+                        held.id(),
+                        held.repository(),
+                        held.number(),
+                        held.databaseId(),
+                        held.url(),
+                        held.title(),
+                        held.body(),
+                        state == null ? held.state() : state,
+                        state == null ? held.stateReason() : "open".equals(state) ? null : reason,
+                        type == null ? held.type() : type.isEmpty() ? null : type,
+                        labels == null ? held.labels() : labels,
+                        assignees == null ? held.assignees() : assignees,
+                        held.author(),
+                        held.authorStanding(),
+                        held.updatedAt(),
+                        closing ? held.updatedAt() : "open".equals(state) ? null : held.closedAt(),
+                        held.comments(),
+                        held.own(),
+                        held.parent(),
+                        held.blockedBy(),
+                        held.subIssues(),
+                        held.blockers(),
+                        held.outside(),
+                        0),
+                null);
+        return true;
+    }
+
+    /** {@return the project's fields as a write names them} */
+    synchronized ProjectFieldsRead fieldsRead() {
+        final Map<String, ProjectFieldsRead.Field> named = new LinkedHashMap<>();
+        for (final Cached.Field field : fields) {
+            final Map<String, String> options = new LinkedHashMap<>();
+            for (int at = 0; at < field.optionNames().size(); at++) {
+                options.put(field.optionNames().get(at), field.optionIds().get(at));
+            }
+            named.put(
+                    field.name(),
+                    new ProjectFieldsRead.Field(
+                            field.id(), field.databaseId(), field.dataType(), options));
+        }
+        return new ProjectFieldsRead(projectId, java.time.Instant.parse(projectUpdatedAt), named);
+    }
+
+    /** {@return the time on the cache's clock} */
+    java.time.Instant now() {
+        return clock.instant();
+    }
+
+    /** {@return what a refresh holds while it reads GitHub, one refresh of a cache at a time} */
+    Object refreshing() {
+        return refreshing;
+    }
+
+    /** {@return the node ids of the issues outside the project's repositories} */
+    synchronized List<String> outsideIds() {
+        return issues.values().stream()
+                .filter(Cached.Issue::outside)
+                .map(Cached.Issue::id)
+                .toList();
+    }
+
+    /** {@return the node ids of the issues that are items} */
+    synchronized List<String> itemIssues() {
+        return List.copyOf(items.keySet());
     }
 
     /** {@return the project's node id} */
@@ -435,6 +693,11 @@ final class Cache {
     }
 
     /** {@return whether the cache changed since this was last asked, and so must be written} */
+    /** Marks the cache as not written, so the next save writes it again. */
+    synchronized void markDirty() {
+        dirty = true;
+    }
+
     synchronized boolean takeDirty() {
         final boolean was = dirty;
         dirty = false;

@@ -1,0 +1,2 @@
+title: The GitHub issues adapter keeps each project in a cache, reads it whole only when the board is asked whole, and answers a poll after one quick check and reads of only what moved.
+type: changed

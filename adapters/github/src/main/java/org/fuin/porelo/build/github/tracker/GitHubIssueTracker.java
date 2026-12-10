@@ -18,7 +18,6 @@ import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
-import org.fuin.porelo.build.github.issues.WriteLaying;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubClient;
@@ -232,25 +231,41 @@ public final class GitHubIssueTracker implements IssueTracker {
     @Override
     public List<BatchResult> execute(final List<Batch> batches) {
         final ForgeAccess access = lent.get();
+        final Caches.Key key = key(access);
+        final Cache cache = caches.cache(key);
+        // One refresh or write of a board at a time, so each checks against the board as it is.
+        synchronized (cache.refreshing()) {
+            try {
+                return write(access, key, cache, batches);
+            } finally {
+                caches.save(key, cache);
+            }
+        }
+    }
+
+    /** Brings the cache up to date, then writes the batches on it. */
+    private List<BatchResult> write(
+            final ForgeAccess access,
+            final Caches.Key key,
+            final Cache cache,
+            final List<Batch> batches) {
         final IssueCall call;
-        final WriteLaying laying;
         final ProjectFieldsRead fields;
-        final boolean onKept;
-        final References.Project project;
         try {
             call = calls.start(access);
-            project = References.project(board.value());
-            laying = issues.laying(call, board.value());
-            // The fields the board's copy holds serve while they name all the batches set; a
-            // field or option added on GitHub since is read anew, before anything is written.
-            final @Nullable ProjectFieldsRead kept = laying.kept();
-            if (kept != null && Executor.holds(kept, batches)) {
-                fields = kept;
-                onKept = true;
+            final References.Project project = References.project(board.value());
+            if (!cache.loaded()) {
+                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE);
             } else {
-                fields = ProjectFieldsRead.read(call, project, pace);
-                onKept = false;
+                // The quick check, then what moved: expectations are checked on the board as it is.
+                SoftRefresh.run(call, pace, project, cache, sleeper);
             }
+            final ProjectFieldsRead held = cache.fieldsRead();
+            // A field or option the cache does not name is looked for on GitHub before refusing.
+            fields =
+                    Executor.holds(held, batches)
+                            ? held
+                            : ProjectFieldsRead.read(call, project, pace);
         } catch (final RuntimeException e) {
             // Nothing was written yet: every batch is told why, none is guessed at.
             final TrackerException why = Failures.of(e, board.value(), access.token());
@@ -260,19 +275,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             }
             return none;
         }
-        // A value GitHub refuses on kept fields whose ids changed is sent once more on fresh ones.
         try {
-            return Executor.execute(
-                    call,
-                    pace,
-                    fields,
-                    Schemas.board(fields),
-                    batches,
-                    laying,
-                    onKept ? () -> ProjectFieldsRead.read(call, project, pace) : null);
+            return Executor.execute(call, pace, cache, fields, batches);
         } catch (final RuntimeException e) {
             // A failure of the adapter's own after the first write: what was sent may stand, so
-            // every command is answered unknown, never the call failed without an answer.
+            // every command is answered unknown and every issue named is read again.
+            Executor.named(batches).forEach(ref -> cache.markReadAgainByReference(ref.value()));
             System.err.println(
                     ("github write: the batches failed in the adapter, every command unknown: "
                                     + e.getClass().getName()

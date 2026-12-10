@@ -127,7 +127,8 @@ final class HardRefresh {
                 issueFields,
                 marks,
                 List.copyOf(issues.values()),
-                items);
+                items,
+                before.itemCount());
     }
 
     /** Reads every item of the project with all its values, in the project's order. */

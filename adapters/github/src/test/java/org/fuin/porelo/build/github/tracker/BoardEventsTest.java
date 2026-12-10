@@ -138,6 +138,67 @@ class BoardEventsTest {
     }
 
     @Test
+    void aMoveGitHubAppliedBeforeItCutTheAnswerIsDoneAfterOneReadAndNotSentAgain() {
+        // Harm: a move that stands answered unknown makes the planner send it again or ask the
+        // person; sent again blindly, a change that is no set would be written twice.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        final String column = otherColumn(whole, issue);
+        settle();
+        github.clearServed();
+        github.faults().next(1, "GraphQL mutation", Fault.BAD_GATEWAY);
+        final List<BatchResult> written = tracker.execute(move(issue, column));
+        github.faults().clear();
+        final Map<String, Integer> asked = kinds();
+        assertThat(commands(written))
+                .as("the move that stands, settled by a read")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        assertThat(mutations(asked)).as("mutations: the cut one alone").isEqualTo(1);
+        assertThat(asked.getOrDefault(BY_NUMBER, 0) + asked.getOrDefault(BY_ID, 0))
+                .as("reads of the issue after the cut")
+                .isEqualTo(1);
+        assertThat(answered(written).get(issue.ref()).column())
+                .as("the issue answered in its new column")
+                .isEqualTo(column);
+    }
+
+    @Test
+    void aMoveCutOnTheLineBeforeGitHubTookItIsSentOnceMoreAfterOneRead() {
+        // Harm: a move GitHub never took answered unknown leaves the board unchanged while the
+        // planner waits on an outcome nobody settles.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        final String column = otherColumn(whole, issue);
+        settle();
+        github.clearServed();
+        github.faults().next(1, "GraphQL mutation", Fault.CUT);
+        final List<BatchResult> written = tracker.execute(move(issue, column));
+        github.faults().clear();
+        final Map<String, Integer> asked = kinds();
+        assertThat(commands(written))
+                .as("the move sent once more")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        assertThat(mutations(asked))
+                .as("mutations: the cut one and the one sending what was missing")
+                .isEqualTo(2);
+        assertThat(asked.getOrDefault(BY_NUMBER, 0) + asked.getOrDefault(BY_ID, 0))
+                .as("reads of the issue after the cut")
+                .isEqualTo(1);
+        final Changes changes = poll(whole.token());
+        assertThat(changes.changed().stream().filter(each -> each.ref().equals(issue.ref())))
+                .as("the issue as the board holds it after the write")
+                .extracting(Issue::column)
+                .containsExactly(column);
+    }
+
+    private static int mutations(final Map<String, Integer> asked) {
+        return asked.entrySet().stream()
+                .filter(each -> each.getKey().startsWith("GraphQL mutation"))
+                .mapToInt(Map.Entry::getValue)
+                .sum();
+    }
+
+    @Test
     void aLabelWriteChangesNoIssueAndKeepsTheCopyFile() throws IOException {
         // Harm: a label write that drops the board copy's file costs the next restart a whole walk
         // of the board, and one that the next poll tells as changed issues sends the planner
@@ -290,8 +351,13 @@ class BoardEventsTest {
         assertThat(refs(changes.changed()))
                 .as("issues told changed after the restart")
                 .containsExactly(issue.ref());
-        // The settling second after our own write is checked against the board, never trusted.
-        assertThat(walked()).as("item pages walked after the restart").isZero();
+        // Our own write moved the project: its filter's page is read, asked at most twice.
+        assertThat(walked())
+                .as("item pages read by the filter after the restart")
+                .isLessThanOrEqualTo(2);
+        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
+                .as("no walk of every item's time")
+                .isZero();
         // Every poll reads the board's fields once, a restarted adapter's first poll too.
         assertThat(kinds().getOrDefault(FIELDS_READ, 0))
                 .as("reads of the board's fields by the poll after the restart")
@@ -369,8 +435,13 @@ class BoardEventsTest {
                                         || "Made before the limit".equals(each.title()))
                 .extracting(Issue::ref)
                 .contains(second.ref());
-        // The settling second after our own write is checked against the board, never trusted.
-        assertThat(walked()).as("item pages walked by the poll after both writes").isZero();
+        // Our own writes moved the project: its filter's page is read, asked at most twice.
+        assertThat(walked())
+                .as("item pages read by the filter after both writes")
+                .isLessThanOrEqualTo(2);
+        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
+                .as("no walk of every item's time")
+                .isZero();
         assertThat(pagesAnew())
                 .as("REST item pages answered anew: at most the one holding the moved issue")
                 .isLessThanOrEqualTo(1);
@@ -743,7 +814,12 @@ class BoardEventsTest {
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
         final GitHubIssues issues = GitHubIssues.inFolder(calls, pace, files, line -> {});
         return new GitHubIssueTracker(
-                issues, calls, pace, new Access(URI.create(WEB), TOKEN), BOARD);
+                issues,
+                calls,
+                pace,
+                new Access(URI.create(WEB), TOKEN),
+                BOARD,
+                Caches.inFolder(files.resolve("cache"), line -> {}, clock));
     }
 
     /** The board as the test's one whole read answered it; null before. */
@@ -819,12 +895,11 @@ class BoardEventsTest {
     /**
      * The requests of a poll that finds nothing, the first after a whole read too: the look at the
      * board and its repositories in one request. A whole read's token holds each repository's count
-     * and newest time as a look saw them right after its lists, so no list is asked. The board's
-     * fields are read once besides: no change of a field or its options moves the board's time, as
-     * measured on GitHub, so only their read tells such a change.
+     * and newest time as a look saw them right after its lists, so no list is asked. The look
+     * carries the board's fields too, since no change of a field moves the board's time.
      */
     private Map<String, Integer> quiet() {
-        return Map.of(LOOK_ALL, 1, FIELDS_READ, 1);
+        return Map.of(LOOK_ALL, 1);
     }
 
     /**
@@ -832,20 +907,25 @@ class BoardEventsTest {
      * the token that poll gave.
      */
     private void assertSettledThenQuiet(final ChangeToken token, final Set<String> written) {
-        // The first poll whose token holds the unsettled time of our own write confirms the copy
-        // once: the look, the fields check, at most the written repositories' lists.
+        // Our own write moved the project's time: the first poll after it asks the filter once.
         final Changes settled = poll(token);
         assertThat(settled.changed()).as("issues told once the board settled").isEmpty();
         assertThat(kinds().keySet())
                 .as("kinds of request of the poll once the board settled")
-                .isSubsetOf(LOOK_ALL, FIELDS_READ, REPOSITORY_LIST, REPOSITORY_LIST + " 304");
+                .isSubsetOf(
+                        LOOK_ALL,
+                        FIELDS_READ,
+                        ITEM_PAGES,
+                        REPOSITORY_LIST,
+                        REPOSITORY_LIST + " 304");
         assertThat(kinds().getOrDefault(FIELDS_READ, 0))
                 .as("reads of the board's fields once the board settled")
                 .isLessThanOrEqualTo(1);
         assertThat(listsRead())
                 .as("repository lists read once the board settled: only those written")
                 .isSubsetOf(written);
-        assertThat(walked() + pagesAnew()).as("item pages read once the board settled").isZero();
+        assertThat(walked()).as("filter pages read once the board settled").isLessThanOrEqualTo(1);
+        assertThat(pagesAnew()).as("REST item pages read once the board settled").isZero();
         assertThat(total())
                 .as("requests of the poll once the board settled")
                 .isLessThanOrEqualTo(3);
@@ -896,7 +976,7 @@ class BoardEventsTest {
     }
 
     private List<Path> copyFiles() throws IOException {
-        try (Stream<Path> listed = Files.list(files.resolve("boards"))) {
+        try (Stream<Path> listed = Files.list(files.resolve("cache"))) {
             return listed.sorted().toList();
         }
     }

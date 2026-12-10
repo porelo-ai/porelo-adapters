@@ -147,7 +147,37 @@ final class Executor {
             final List<Batch> batches,
             final WriteLaying laying,
             final @Nullable Supplier<ProjectFieldsRead> fresh) {
-        return new Run(call, pace, fields, board, batches, laying, fresh).run();
+        return new Run(call, pace, fields, board, batches, laying, fresh, null).run();
+    }
+
+    /**
+     * Carries out batches on a project's cache: the issues named are taken from it, checked there,
+     * and what GitHub saved is laid into it from the commands and GitHub's answers, never read
+     * back.
+     *
+     * @param call The call, with its clients and token.
+     * @param pace The pace every request goes through.
+     * @param cache The project's cache, just brought up to date.
+     * @param fields The board's fields the batches are sent on.
+     * @param batches The batches, independent of each other.
+     * @return One result per batch, in the order given.
+     */
+    static List<BatchResult> execute(
+            final IssueCall call,
+            final Pace pace,
+            final Cache cache,
+            final ProjectFieldsRead fields,
+            final List<Batch> batches) {
+        return new Run(
+                        call,
+                        pace,
+                        fields,
+                        Schemas.board(fields),
+                        batches,
+                        WriteLaying.NONE,
+                        null,
+                        cache)
+                .run();
     }
 
     /**
@@ -381,6 +411,25 @@ final class Executor {
         /** The latest item each issue's changes read back, by the issue's key. */
         private final Map<String, GitHubGraphQl.ProjectItem> backItems = new HashMap<>();
 
+        /** The project's cache the run reads from and lays into; null for a run without one. */
+        private final @Nullable Cache cache;
+
+        /** GitHub's answer to each issue made, by its node id. */
+        private final Map<String, org.fuin.porelo.forge.github.model.Issue> madeAnswers =
+                new HashMap<>();
+
+        /** The REST updates GitHub saved, by the issue's key, merged as they were sent. */
+        private final Map<String, RestPart> restSaved = new LinkedHashMap<>();
+
+        /** The node ids to read again, marked once every lay of the run is done. */
+        private final Set<String> marks = new LinkedHashSet<>();
+
+        /** The issues, by key, as read after an unclear answer and not written since. */
+        private final Map<String, Issue> reread = new HashMap<>();
+
+        /** The issues, by key, whose own issue field values a write set. */
+        private final Set<String> ownSet = new HashSet<>();
+
         Run(
                 final IssueCall call,
                 final Pace pace,
@@ -388,7 +437,9 @@ final class Executor {
                 final IssueModel.Board board,
                 final List<Batch> batches,
                 final WriteLaying laying,
-                final @Nullable Supplier<ProjectFieldsRead> fresh) {
+                final @Nullable Supplier<ProjectFieldsRead> fresh,
+                final @Nullable Cache cache) {
+            this.cache = cache;
             this.call = call;
             this.laying = laying;
             this.pace = pace;
@@ -411,7 +462,12 @@ final class Executor {
         List<BatchResult> run() {
             final List<IssueRef> first = named();
             final @Nullable Failure failed;
-            if (laying == WriteLaying.NONE || first.isEmpty()) {
+            final @Nullable Cache held = cache;
+            if (held != null) {
+                // The cache was just brought up to date: only an issue it does not hold is read,
+                // and an issue whose links a command sets, since a link moves no time on GitHub.
+                failed = read(fromCache(held, first, linked()));
+            } else if (laying == WriteLaying.NONE || first.isEmpty()) {
                 failed = read(first);
             } else {
                 // The board's look goes side by side with the read before, so it costs no wait:
@@ -435,7 +491,10 @@ final class Executor {
             sendUpdates();
             sendPieces();
             sendRest();
-            return answer(readBack());
+            if (cache != null) {
+                settle();
+            }
+            return answer(cache != null ? laid(cache) : readBack());
         }
 
         // ---------------------------------------------------------------- the read before
@@ -460,6 +519,51 @@ final class Executor {
                 }
             }
             return List.copyOf(named.values());
+        }
+
+        /** {@return the keys of the issues whose parent, children or blockers a command sets} */
+        private Set<String> linked() {
+            final Set<String> linked = new HashSet<>();
+            for (final Batch batch : batches) {
+                for (final Command command : batch.commands()) {
+                    if (command instanceof Command.SetParent
+                            || command instanceof Command.SetChildren
+                            || command instanceof Command.SetBlockers) {
+                        for (final IssueId id : mentioned(command)) {
+                            if (id instanceof IssueRef ref) {
+                                linked.add(key(ref));
+                            }
+                        }
+                    }
+                }
+            }
+            return linked;
+        }
+
+        /**
+         * Takes from the cache what it holds of the issues named, but those whose links are set;
+         * {@return those it does not take}
+         */
+        private List<IssueRef> fromCache(
+                final Cache held, final List<IssueRef> refs, final Set<String> linked) {
+            final List<IssueRef> missing = new ArrayList<>();
+            for (final IssueRef ref : refs) {
+                final Cache.@Nullable Known known =
+                        linked.contains(key(ref)) ? null : held.knownFor(ref.value());
+                if (known == null) {
+                    missing.add(ref);
+                    continue;
+                }
+                final String key = key(ref);
+                now.put(key, known.model());
+                nodes.put(key, known.node());
+                final @Nullable String item = known.item();
+                if (item != null) {
+                    items.put(key, item);
+                }
+                known.links().forEach(nodes::putIfAbsent);
+            }
+            return missing;
         }
 
         /** Reads issues into what is known; answers the failure of a read that failed. */
@@ -822,6 +926,7 @@ final class Executor {
                             local(job.batch, create.as()),
                             new Created(ref, node, blank(ref, number, url, create)));
                     nodes.put(key(ref), node);
+                    madeAnswers.put(node, answer);
                     result = Outcomes.Result.saved(ref.value());
                 }
             } catch (final RuntimeException e) {
@@ -1420,6 +1525,13 @@ final class Executor {
                                                     request),
                             false);
                     result = Outcomes.Result.saved(null);
+                    restSaved.put(
+                            entry.getKey(),
+                            new RestPart(
+                                    live.getFirst().job(), state, reason, labels, assignees, type));
+                    if (!own.isEmpty()) {
+                        ownSet.add(entry.getKey());
+                    }
                 } catch (final RuntimeException e) {
                     result =
                             Outcomes.thrown(
@@ -1968,6 +2080,422 @@ final class Executor {
         }
 
         /**
+         * Lays into the cache what GitHub saved, from the commands and GitHub's answers, and
+         * answers the issues touched as the cache then holds them; an issue a write left unclear is
+         * marked to be read again and answered as it stood before.
+         */
+        private Map<String, Issue> laid(final Cache held) {
+            // An item a mutation answered with may predate a link the run set: items first.
+            for (final boolean items : new boolean[] {true, false}) {
+                for (int b = 0; b < batches.size(); b++) {
+                    for (final Job job : jobs.get(b)) {
+                        if (onItem(job.command) == items) {
+                            lay(held, b, job);
+                        }
+                    }
+                }
+            }
+            restSaved.forEach(
+                    (key, part) -> {
+                        final @Nullable String node = nodes.get(key);
+                        if (node == null) {
+                            return;
+                        }
+                        final IssuesUpdateRequest.@Nullable StateEnum state = part.state();
+                        final IssuesUpdateRequest.@Nullable StateReasonEnum reason = part.reason();
+                        held.layRest(
+                                node,
+                                state == null ? null : state.getValue(),
+                                reason == null ? null : reason.getValue(),
+                                part.labels(),
+                                part.assignees(),
+                                part.type());
+                        if (ownSet.contains(key)) {
+                            // Its organization field values are as GitHub replaced them: read
+                            // again.
+                            marks.add(node);
+                        }
+                    });
+            for (final String key : uncertain) {
+                final @Nullable String node = nodes.get(key);
+                if (node != null) {
+                    marks.add(node);
+                }
+            }
+            // After every lay, since a lay of the issue takes an earlier mark away.
+            marks.forEach(held::markReadAgain);
+            final Map<String, Issue> back = new HashMap<>(reread);
+            reread.forEach(
+                    (key, issue) -> {
+                        final @Nullable String node = nodes.get(key);
+                        if (node != null) {
+                            // Answered as read; the cache takes it whole at its next refresh.
+                            held.markReadAgain(node);
+                        }
+                    });
+            final List<IssueRef> unheld = new ArrayList<>();
+            for (int b = 0; b < batches.size(); b++) {
+                for (final IssueRef ref : touched(b)) {
+                    final String key = key(ref);
+                    final @Nullable String node = nodes.get(key);
+                    if (reread.containsKey(key)) {
+                        continue;
+                    }
+                    final @Nullable Issue issue = node == null ? null : held.answer(node);
+                    if (issue != null) {
+                        back.put(key, issue);
+                    } else if (!back.containsKey(key)) {
+                        unheld.add(ref);
+                    }
+                }
+            }
+            if (!unheld.isEmpty() && wrote) {
+                // An issue outside the cache's repositories: read by name, as nothing else holds
+                // it.
+                try {
+                    final List<BoardIssueReads.@Nullable Placed> placed =
+                            reads.readBack(
+                                    call, fields, unheld.stream().map(IssueRef::value).toList());
+                    for (int at = 0; at < placed.size(); at++) {
+                        final BoardIssueReads.@Nullable Placed one = placed.get(at);
+                        if (one != null) {
+                            back.put(
+                                    key(unheld.get(at)),
+                                    IssueModel.of(one.issue(), one.itemId() != null, board));
+                        }
+                    }
+                } catch (final RuntimeException e) {
+                    // Left out of the answer: the caller reads it by name.
+                }
+            } else {
+                for (final IssueRef ref : unheld) {
+                    final @Nullable Issue before = now.get(key(ref));
+                    if (before != null) {
+                        back.put(key(ref), before);
+                    }
+                }
+            }
+            return back;
+        }
+
+        /**
+         * Reads once, together, every issue a command with an unclear answer names: a command whose
+         * change stands is saved, one whose change is missing is sent once more, and the batch goes
+         * on with what it had not sent; what stays unclear is answered unknown and read again.
+         */
+        private void settle() {
+            final List<Job> unclear = new ArrayList<>();
+            final Map<String, IssueRef> refs = new LinkedHashMap<>();
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] != null) {
+                    continue;
+                }
+                for (final Job job : jobs.get(b)) {
+                    final @Nullable IssueRef ref =
+                            job.command instanceof Command.OnIssue on ? ref(b, on.issue()) : null;
+                    if (ref != null
+                            && checkable(job.command)
+                            && job.parts.stream()
+                                    .anyMatch(r -> r.kind() == Outcomes.Kind.UNKNOWN)) {
+                        unclear.add(job);
+                        refs.put(key(ref), ref);
+                    }
+                }
+            }
+            if (unclear.isEmpty()) {
+                return;
+            }
+            final List<IssueRef> asked = List.copyOf(refs.values());
+            final List<BoardIssueReads.@Nullable Placed> placed;
+            try {
+                placed = reads.readBack(call, fields, asked.stream().map(IssueRef::value).toList());
+            } catch (final RuntimeException e) {
+                // Not read: the commands stay unknown and their issues are read again.
+                return;
+            }
+            for (int at = 0; at < placed.size(); at++) {
+                final BoardIssueReads.@Nullable Placed one = placed.get(at);
+                if (one != null) {
+                    final String key = key(asked.get(at));
+                    final Issue read = IssueModel.of(one.issue(), one.itemId() != null, board);
+                    now.put(key, read);
+                    reread.put(key, read);
+                    final @Nullable String item = one.itemId();
+                    if (item != null) {
+                        items.put(key, item);
+                    }
+                    one.links().forEach(nodes::putIfAbsent);
+                }
+            }
+            final List<Job> again = new ArrayList<>();
+            for (final Job job : unclear) {
+                final Command.OnIssue on = (Command.OnIssue) job.command;
+                final @Nullable IssueRef ref = ref(job.batch, on.issue());
+                final @Nullable Issue issue = ref == null ? null : now.get(key(ref));
+                if (issue != null && stands(job.batch, job.command, issue)) {
+                    job.parts.replaceAll(
+                            r ->
+                                    r.kind() == Outcomes.Kind.UNKNOWN
+                                            ? Outcomes.Result.saved(r.value())
+                                            : r);
+                } else if (issue != null) {
+                    again.add(job);
+                }
+            }
+            pieces.clear();
+            updates.clear();
+            rest.clear();
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] != null || !stopped[b]) {
+                    continue;
+                }
+                final boolean blocked =
+                        jobs.get(b).stream()
+                                .filter(job -> !again.contains(job))
+                                .anyMatch(
+                                        job ->
+                                                job.parts.stream()
+                                                        .anyMatch(
+                                                                r ->
+                                                                        r.kind()
+                                                                                != Outcomes.Kind
+                                                                                        .SAVED));
+                if (blocked) {
+                    // Something of it failed or stays unclear: what it had not sent waits.
+                    continue;
+                }
+                stopped[b] = false;
+                for (final Job job : jobs.get(b)) {
+                    if (again.contains(job)) {
+                        job.parts.clear();
+                    }
+                    if (job.parts.isEmpty() && job.command instanceof Command.OnIssue on) {
+                        final @Nullable IssueRef ref = ref(b, on.issue());
+                        if (ref != null) {
+                            // Written once more: GitHub's answer to it is newer than the read.
+                            reread.remove(key(ref));
+                        }
+                    }
+                    if (job.parts.isEmpty() && !(job.command instanceof Command.CreateIssue)) {
+                        plan(job);
+                    }
+                }
+            }
+            sendUpdates();
+            sendPieces();
+            sendRest();
+            uncertain.clear();
+            for (int b = 0; b < batches.size(); b++) {
+                for (final Job job : jobs.get(b)) {
+                    if (job.parts.stream().anyMatch(r -> r.kind() == Outcomes.Kind.UNKNOWN)) {
+                        for (final IssueId id : mentioned(job.command)) {
+                            final @Nullable IssueRef ref = ref(b, id);
+                            if (ref != null) {
+                                uncertain.add(key(ref));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /** {@return whether a read of its issue tells whether a command's change stands} */
+        private static boolean checkable(final Command command) {
+            return command instanceof Command.SetTitle
+                    || command instanceof Command.SetBody
+                    || command instanceof Command.SetType
+                    || command instanceof Command.Close
+                    || command instanceof Command.Reopen
+                    || command instanceof Command.SetLabels
+                    || command instanceof Command.SetAssignees
+                    || command instanceof Command.MoveTo
+                    || command instanceof Command.SetField;
+        }
+
+        /** {@return whether an issue as read shows a command's change} */
+        private boolean stands(final int b, final Command command, final Issue issue) {
+            return switch (command) {
+                case Command.SetTitle title -> title.title().equals(issue.title());
+                case Command.SetBody body -> body.body().equals(issue.body());
+                case Command.SetType type -> type.type().equals(issue.type());
+                case Command.Close ignored -> !issue.open();
+                case Command.Reopen ignored -> issue.open();
+                case Command.SetLabels labels -> holds(labels.labels(), issue.labels());
+                case Command.SetAssignees assignees ->
+                        holds(assignees.assignees(), issue.assignees());
+                case Command.MoveTo move -> move.column().equals(issue.column());
+                case Command.SetField set -> stands(set, issue);
+                default -> false;
+            };
+        }
+
+        /** {@return whether an issue as read holds the value a field was set to} */
+        private boolean stands(final Command.SetField set, final Issue issue) {
+            final @Nullable FieldValue value = set.value();
+            if (set.field().equals(board.column())) {
+                // The board's column is the issue's column, never one of its fields.
+                return value instanceof FieldValue.Option option
+                        ? option.name().equals(issue.column())
+                        : value == null && issue.column() == null;
+            }
+            final @Nullable FieldValue held = issue.fields().get(set.field());
+            if (value instanceof FieldValue.Number number
+                    && held instanceof FieldValue.Number read) {
+                return number.value().compareTo(read.value()) == 0;
+            }
+            return Objects.equals(value, held);
+        }
+
+        /** {@return whether the members a command set are those an issue holds, case aside} */
+        private static boolean holds(final Members<String> wanted, final List<String> held) {
+            final Set<String> holding = lowered(held);
+            return switch (wanted) {
+                case Members.Exactly<String> exactly -> lowered(exactly.all()).equals(holding);
+                case Members.Changed<String> changed ->
+                        holding.containsAll(lowered(changed.added()))
+                                && lowered(changed.removed()).stream().noneMatch(holding::contains);
+            };
+        }
+
+        private static Set<String> lowered(final List<String> names) {
+            final Set<String> lower = new HashSet<>();
+            names.forEach(name -> lower.add(name.toLowerCase(Locale.ROOT)));
+            return lower;
+        }
+
+        /** {@return whether a command changes the issue's item, whose answer is laid} */
+        private static boolean onItem(final Command command) {
+            return command instanceof Command.MoveTo
+                    || command instanceof Command.SetField
+                    || command instanceof Command.PutOnBoard
+                    || command instanceof Command.Rank;
+        }
+
+        /**
+         * Lays into the cache what one command saved, when all of it was saved; a command saved in
+         * part marks the issues it names to be read again.
+         */
+        private void lay(final Cache held, final int b, final Job job) {
+            if (job.parts.isEmpty()) {
+                return;
+            }
+            if (!job.parts.stream().allMatch(r -> r.kind() == Outcomes.Kind.SAVED)) {
+                if (job.parts.stream().anyMatch(r -> r.kind() == Outcomes.Kind.SAVED)) {
+                    // Part of it stands, and a link moves no time GitHub shows: read it again.
+                    marks.addAll(nodes(b, mentioned(job.command)));
+                }
+                return;
+            }
+            final Command command = job.command;
+            if (command instanceof Command.CreateIssue create) {
+                final @Nullable Created made = created.get(local(b, create.as()));
+                final org.fuin.porelo.forge.github.model.@Nullable Issue answer =
+                        made == null ? null : madeAnswers.get(made.node());
+                if (made != null && answer != null) {
+                    final References.Issue at = References.issue(made.ref().value());
+                    held.put(
+                            CacheParts.of(
+                                    answer, at.owner() + "/" + at.repository(), held.issueFields()),
+                            null);
+                }
+                return;
+            }
+            if (!(command instanceof Command.OnIssue on)) {
+                return;
+            }
+            final @Nullable String self = node(b, on.issue());
+            if (self == null) {
+                return;
+            }
+            switch (command) {
+                case Command.SetTitle title -> held.layText(self, title.title(), null);
+                case Command.SetBody body -> held.layText(self, null, body.body());
+                case Command.SetParent parent -> {
+                    final @Nullable IssueId to = parent.parent();
+                    held.layParent(self, to == null ? null : node(b, to));
+                }
+                case Command.SetChildren set -> {
+                    switch (set.children()) {
+                        case Members.Exactly<IssueId> exactly -> {
+                            final List<String> wantedNodes = nodes(b, exactly.all());
+                            for (final String child : held.childrenOf(self)) {
+                                if (!wantedNodes.contains(child)) {
+                                    held.layParent(child, null);
+                                }
+                            }
+                            wantedNodes.forEach(child -> held.layParent(child, self));
+                        }
+                        case Members.Changed<IssueId> changed -> {
+                            nodes(b, changed.removed()).forEach(c -> held.layParent(c, null));
+                            nodes(b, changed.added()).forEach(c -> held.layParent(c, self));
+                        }
+                    }
+                }
+                case Command.SetBlockers set -> {
+                    final Cached.@Nullable Issue issue = held.issue(self);
+                    final List<String> blockers =
+                            new ArrayList<>(issue == null ? List.of() : issue.blockedBy());
+                    switch (set.blockedBy()) {
+                        case Members.Exactly<IssueId> exactly -> {
+                            blockers.clear();
+                            blockers.addAll(nodes(b, exactly.all()));
+                        }
+                        case Members.Changed<IssueId> changed -> {
+                            blockers.removeAll(nodes(b, changed.removed()));
+                            for (final String added : nodes(b, changed.added())) {
+                                if (!blockers.contains(added)) {
+                                    blockers.add(added);
+                                }
+                            }
+                        }
+                    }
+                    held.layBlockers(self, blockers);
+                }
+                case Command.MoveTo ignored -> layItem(held, b, on.issue(), self);
+                case Command.SetField ignored -> layItem(held, b, on.issue(), self);
+                case Command.PutOnBoard ignored -> layItem(held, b, on.issue(), self);
+                case Command.Rank ignored -> layItem(held, b, on.issue(), self);
+                default -> {
+                    // The REST parts are laid merged after every command; a comment moves no
+                    // version.
+                }
+            }
+        }
+
+        /** Lays the item a change answered with; an issue with none is read again. */
+        private void layItem(final Cache held, final int b, final IssueId id, final String self) {
+            final @Nullable IssueRef ref = ref(b, id);
+            final GitHubGraphQl.@Nullable ProjectItem item =
+                    ref == null ? null : backItems.get(key(ref));
+            final GitHubGraphQl.@Nullable BoardIssue issue = item == null ? null : item.issue();
+            if (item == null || issue == null) {
+                marks.add(self);
+                return;
+            }
+            final List<GitHubGraphQl.ItemValue> values =
+                    HardRefresh.values(call, pace, item.id(), item.values(), item.valuesPage());
+            held.lay(issue, CacheParts.item(item, values), call.web());
+        }
+
+        /** {@return the node id of an issue a batch names; null when none is known} */
+        private @Nullable String node(final int b, final IssueId id) {
+            final @Nullable IssueRef ref = ref(b, id);
+            return ref == null ? null : nodes.get(key(ref));
+        }
+
+        /** {@return the node ids of issues a batch names, those known} */
+        private List<String> nodes(final int b, final List<IssueId> ids) {
+            final List<String> known = new ArrayList<>();
+            for (final IssueId id : ids) {
+                final @Nullable String node = node(b, id);
+                if (node != null) {
+                    known.add(node);
+                }
+            }
+            return known;
+        }
+
+        /**
          * Lays on the copy the issues a saved change reached, as read back: never one whose changes
          * were all refused or not sent, nor one off the board before and after, nor one owed for an
          * unknown outcome.
@@ -2172,6 +2700,25 @@ final class Executor {
     // -------------------------------------------------------------------- shared helpers
 
     /** Every issue a command names: the one it is on and those it links or ranks it by. */
+    /**
+     * {@return the references of every issue the batches' commands name}
+     *
+     * @param batches The batches.
+     */
+    static List<IssueRef> named(final List<Batch> batches) {
+        final List<IssueRef> named = new ArrayList<>();
+        for (final Batch batch : batches) {
+            for (final Command command : batch.commands()) {
+                for (final IssueId id : mentioned(command)) {
+                    if (id instanceof IssueRef ref) {
+                        named.add(ref);
+                    }
+                }
+            }
+        }
+        return named;
+    }
+
     private static List<IssueId> mentioned(final Command command) {
         final List<IssueId> named = new ArrayList<>();
         if (command instanceof Command.OnIssue on && !(command instanceof Command.CreateIssue)) {

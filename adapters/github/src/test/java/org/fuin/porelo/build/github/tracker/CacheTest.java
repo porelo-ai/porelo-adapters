@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Issue;
@@ -210,6 +211,58 @@ class CacheTest {
                 .as("a closed issue that is no item is no part of the board's view")
                 .containsExactly(new IssueRef("acme/app#2"));
         assertThat(cache.unlisted().issues()).as("nor of the unlisted ones").isEmpty();
+    }
+
+    @Test
+    void aBlockerAddedToAListHeldOnlyInPartKeepsTheCountOfAllOfThem() {
+        // Harm: a write that adds one blocker to an issue with more blockers than its first page
+        // holds lowers the count, and the planner shows the issue as less blocked than it is.
+        final Cached.Issue base = issue("A", 1, "open");
+        final Cached.Issue blocked =
+                new Cached.Issue(
+                        base.id(),
+                        base.repository(),
+                        base.number(),
+                        base.databaseId(),
+                        base.url(),
+                        base.title(),
+                        base.body(),
+                        base.state(),
+                        base.stateReason(),
+                        base.type(),
+                        base.labels(),
+                        base.assignees(),
+                        base.author(),
+                        base.authorStanding(),
+                        base.updatedAt(),
+                        base.closedAt(),
+                        base.comments(),
+                        base.own(),
+                        null,
+                        List.of("X1", "X2", "X3"),
+                        0,
+                        5,
+                        false,
+                        0);
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(blocked, issue("B", 2, "open")),
+                List.of(item("A", "Todo")));
+
+        cache.layBlockers("A", List.of("X1", "X2", "X3", "B"));
+
+        assertThat(Objects.requireNonNull(cache.issue("A")).blockers())
+                .as("the count of blockers: five held, one added")
+                .isEqualTo(6);
+        cache.layBlockers("A", List.of("X1", "B"));
+        assertThat(Objects.requireNonNull(cache.issue("A")).blockers())
+                .as("the count of blockers: two of the list taken away")
+                .isEqualTo(4);
     }
 
     private static Cached.Issue withParent(final Cached.Issue issue, final String parent) {

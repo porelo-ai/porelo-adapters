@@ -147,6 +147,33 @@ final class Cache {
             final List<Cached.Repository> repositories,
             final List<Cached.Issue> read,
             final List<Cached.Item> items) {
+        return hardRefresh(
+                projectId,
+                projectUpdatedAt,
+                fields,
+                issueFields,
+                repositories,
+                read,
+                items,
+                (int) items.stream().filter(i -> !i.archived()).count());
+    }
+
+    /**
+     * Takes a project read whole, as {@link #hardRefresh(String, String, List, List, List, List,
+     * List)} does, with GitHub's own count of its items, drafts among them.
+     *
+     * @param itemCount GitHub's count of the project's items.
+     * @return The cache time every issue carries.
+     */
+    synchronized long hardRefresh(
+            final String projectId,
+            final String projectUpdatedAt,
+            final List<Cached.Field> fields,
+            final List<Cached.Field> issueFields,
+            final List<Cached.Repository> repositories,
+            final List<Cached.Issue> read,
+            final List<Cached.Item> items,
+            final int itemCount) {
         final long at = stamp();
         this.projectId = projectId;
         this.projectUpdatedAt = projectUpdatedAt;
@@ -158,7 +185,7 @@ final class Cache {
         read.forEach(i -> issues.put(i.id(), i.at(at)));
         this.items.clear();
         items.forEach(i -> this.items.put(i.issue(), i));
-        itemCount = (int) items.stream().filter(i -> !i.archived()).count();
+        this.itemCount = itemCount;
         itemsComparedAt = at;
         left.clear();
         readAgain.clear();
@@ -260,6 +287,18 @@ final class Cache {
     synchronized void markReadAgain(final String issueId) {
         readAgain.add(issueId);
         dirty = true;
+    }
+
+    /**
+     * Marks an issue to be read again at the next refresh, named by its reference.
+     *
+     * @param reference The issue's reference, {@code owner/repository#number}.
+     */
+    synchronized void markReadAgainByReference(final String reference) {
+        final @Nullable String id = idOf(reference, null);
+        if (id != null) {
+            markReadAgain(id);
+        }
     }
 
     /** {@return the node ids of the issues to read again} */
@@ -464,7 +503,9 @@ final class Cache {
                         held.author(),
                         held.authorStanding(),
                         held.updatedAt(),
-                        closing ? held.updatedAt() : "open".equals(state) ? null : held.closedAt(),
+                        closing
+                                ? clock.instant().toString()
+                                : "open".equals(state) ? null : held.closedAt(),
                         held.comments(),
                         held.own(),
                         held.parent(),
@@ -475,6 +516,149 @@ final class Cache {
                         0),
                 null);
         return true;
+    }
+
+    /**
+     * Takes a title or body a write set, under a fresh cache time.
+     *
+     * @param id The issue's node id.
+     * @param title Its title; null to keep it.
+     * @param body Its body; null to keep it.
+     */
+    synchronized void layText(
+            final String id, final @Nullable String title, final @Nullable String body) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held != null) {
+            put(
+                    with(
+                            held,
+                            title == null ? held.title() : title,
+                            body == null ? held.body() : body,
+                            held.parent(),
+                            held.blockedBy()),
+                    null);
+        }
+    }
+
+    /**
+     * Takes a parent a write set, under a fresh cache time for the issue and both parents.
+     *
+     * @param id The issue's node id.
+     * @param parent Its parent's node id; null for none.
+     */
+    synchronized void layParent(final String id, final @Nullable String parent) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held == null || java.util.Objects.equals(held.parent(), parent)) {
+            return;
+        }
+        final @Nullable String before = held.parent();
+        if (before != null && issues.get(before) instanceof Cached.Issue old) {
+            issues.put(before, counted(old, -1));
+        }
+        if (parent != null && issues.get(parent) instanceof Cached.Issue now) {
+            issues.put(parent, counted(now, 1));
+        }
+        // The issue's put moves the cache times of both parents as well.
+        put(with(held, held.title(), held.body(), parent, held.blockedBy()), null);
+    }
+
+    /**
+     * Takes the blockers a write set, under a fresh cache time.
+     *
+     * @param id The issue's node id.
+     * @param blockedBy Its blockers' node ids.
+     */
+    synchronized void layBlockers(final String id, final List<String> blockedBy) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held != null) {
+            put(with(held, held.title(), held.body(), held.parent(), blockedBy), null);
+        }
+    }
+
+    /** {@return the node ids of an issue's children, as the cache holds them} */
+    synchronized List<String> childrenOf(final String id) {
+        final List<String> children = new ArrayList<>();
+        for (final Cached.Issue issue : issues.values()) {
+            if (id.equals(issue.parent())) {
+                children.add(issue.id());
+            }
+        }
+        return children;
+    }
+
+    private static Cached.Issue with(
+            final Cached.Issue held,
+            final String title,
+            final String body,
+            final @Nullable String parent,
+            final List<String> blockedBy) {
+        return new Cached.Issue(
+                held.id(),
+                held.repository(),
+                held.number(),
+                held.databaseId(),
+                held.url(),
+                title,
+                body,
+                held.state(),
+                held.stateReason(),
+                held.type(),
+                held.labels(),
+                held.assignees(),
+                held.author(),
+                held.authorStanding(),
+                held.updatedAt(),
+                held.closedAt(),
+                held.comments(),
+                held.own(),
+                parent,
+                blockedBy,
+                held.subIssues(),
+                blockers(held, blockedBy),
+                held.outside(),
+                0);
+    }
+
+    /**
+     * {@return the count of an issue's blockers after its list changed; a list shorter than its
+     * count holds only the first of them, so the count moves by as many as the list did}
+     */
+    private static int blockers(final Cached.Issue held, final List<String> blockedBy) {
+        if (blockedBy.equals(held.blockedBy())) {
+            return held.blockers();
+        }
+        return held.blockedBy().size() < held.blockers()
+                ? Math.max(0, held.blockers() + blockedBy.size() - held.blockedBy().size())
+                : blockedBy.size();
+    }
+
+    /** {@return an issue with its count of sub-issues moved by one} */
+    private static Cached.Issue counted(final Cached.Issue held, final int by) {
+        return new Cached.Issue(
+                held.id(),
+                held.repository(),
+                held.number(),
+                held.databaseId(),
+                held.url(),
+                held.title(),
+                held.body(),
+                held.state(),
+                held.stateReason(),
+                held.type(),
+                held.labels(),
+                held.assignees(),
+                held.author(),
+                held.authorStanding(),
+                held.updatedAt(),
+                held.closedAt(),
+                held.comments(),
+                held.own(),
+                held.parent(),
+                held.blockedBy(),
+                Math.max(0, held.subIssues() + by),
+                held.blockers(),
+                held.outside(),
+                held.at());
     }
 
     /** {@return the project's fields as a write names them} */

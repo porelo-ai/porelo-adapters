@@ -246,11 +246,9 @@ final class ScaleRig implements AutoCloseable {
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
         final BoardChanges changes =
                 new BoardChanges(pace, new ListMarkFiles(files.resolve("lists")));
-        // GitHub's answers carry GitHub's clock, here the board's.
+        // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
-                new BoardDateHttpClient(
-                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
-                        board::now);
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHub rest =
                 new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
                         .withListener(CallMeter::heard)

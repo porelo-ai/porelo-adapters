@@ -730,11 +730,9 @@ class BoardEventsTest {
     private GitHubIssueTracker opened() {
         // The pace waits by moving the board's clock, never on real time.
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
-        // GitHub's answers carry GitHub's clock, here the board's.
+        // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
-                new BoardDateHttpClient(
-                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
-                        board::now);
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHubClient rest =
                 new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
         final GitHubGraphQl projects = new GitHubGraphQl(github.base(), http, Strictness.LENIENT);

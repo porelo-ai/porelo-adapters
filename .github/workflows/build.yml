@@ -149,7 +149,7 @@ jobs:
                           "build": ("Build", 3, {"read-status", "read-log"}),
                           "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "installation", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
-                          "issues": ("Issues", 1, {"read", "create", "edit", "comment", "board", "labels", "label-edit", "account", "sign-in"}),
+                          "issues": ("Issues", 1, {"read", "labels", "unlisted", "comments", "execute"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
                           "keySettingsPage": "settings/keys",
                           "ciPaths": [".github/workflows/", ".github/actions/"],

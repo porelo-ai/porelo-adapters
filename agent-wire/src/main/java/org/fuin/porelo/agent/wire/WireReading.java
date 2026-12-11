@@ -1,6 +1,10 @@
 package org.fuin.porelo.agent.wire;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +18,9 @@ import org.jspecify.annotations.Nullable;
  */
 final class WireReading {
     static final int TOOL_LIMIT = 256;
+
+    /** The latest reset that is written: ISO-8601 without a year sign. */
+    private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59Z");
 
     private final String format;
     private final @Nullable String modelAsked;
@@ -34,10 +41,24 @@ final class WireReading {
     private boolean complete;
     private boolean error;
     private int geminiCalls;
+    private final int status;
+    private final Map<String, String> headers;
+    private final Instant now;
+    private @Nullable Map<?, ?> errorSeen;
 
-    private WireReading(String format, String target, String request, boolean stream) {
+    private WireReading(
+            String format,
+            String target,
+            String request,
+            boolean stream,
+            int status,
+            Map<String, String> headers,
+            Instant now) {
         this.format = format;
         this.stream = stream;
+        this.status = status;
+        this.headers = headers;
+        this.now = now;
         @Nullable Map<?, ?> asked = null;
         try {
             asked = object(Json.parseDecimals(request));
@@ -69,13 +90,30 @@ final class WireReading {
      * @param request The request body as sent upstream.
      * @param stream Whether the answer came as server-sent events.
      * @param events Each event block as received, or the whole body as one element.
+     * @param status The answer's HTTP status.
+     * @param headers The declared response headers, by lower-case name.
+     * @param clock The clock a reset given as a delay counts from.
      * @return What it shows, or {@code null} for a target that is no generation.
      */
     static @Nullable AnswerUsage read(
-            String target, String request, boolean stream, List<String> events) {
+            String target,
+            String request,
+            boolean stream,
+            List<String> events,
+            int status,
+            Map<String, String> headers,
+            Clock clock) {
         final String format = UsageReaders.format(target);
         if (format == null) return null;
-        final WireReading reading = new WireReading(format, target, request, stream);
+        final WireReading reading =
+                new WireReading(
+                        format,
+                        target,
+                        request,
+                        stream,
+                        status,
+                        headers,
+                        clock.instant().truncatedTo(ChronoUnit.SECONDS));
         try {
             if (stream) {
                 for (final String block : events) {
@@ -89,7 +127,7 @@ final class WireReading {
         } catch (RuntimeException | StackOverflowError ex) {
             reading.failed = true;
         }
-        return reading.finish();
+        return reading.finish(events);
     }
 
     private void event(String text) {
@@ -113,6 +151,7 @@ final class WireReading {
         final String type = root.get("type") instanceof String s ? s : event;
         if (type.equals("error") || type.equals("response.failed") || root.get("error") != null)
             error = true;
+        if (errorSeen == null && root.get("error") instanceof Map<?, ?> seen) errorSeen = seen;
         switch (format) {
             case "chat_completions" -> chat(root);
             case "responses" -> responses(root, type);
@@ -279,10 +318,17 @@ final class WireReading {
         calls.put(key, joined);
     }
 
-    private AnswerUsage finish() {
+    private AnswerUsage finish(List<String> events) {
         final Map<String, Long> tools = new LinkedHashMap<>();
         calls.values().forEach(value -> tools.merge(value, 1L, Long::sum));
         final boolean known = count && !failed;
+        @Nullable Limit limit = null;
+        try {
+            limit = limit(events);
+        } catch (RuntimeException | StackOverflowError ex) {
+            // An answer that cannot be classified says nothing about a limit.
+        }
+        final @Nullable Instant resets = limit == null ? null : limit.resets();
         return new AnswerUsage(
                 format,
                 modelAsked,
@@ -297,7 +343,142 @@ final class WireReading {
                 known ? cost : Map.of(),
                 finishReason,
                 complete,
-                error);
+                error,
+                limit == null ? null : Boolean.TRUE,
+                resets == null ? null : resets.toString());
+    }
+
+    /** A usage limit the answer says is reached, and when it resets if the answer says so. */
+    private record Limit(@Nullable Instant resets) {}
+
+    /**
+     * Classifies the answer as a usage limit reached, by its status, its declared headers and its
+     * error object's structured fields; never by message text.
+     */
+    private @Nullable Limit limit(List<String> events) {
+        if (status < 400) return null;
+        if (format.equals("messages")) {
+            if (status != 429 || !"rejected".equals(headers.get(UsageReaders.UNIFIED_STATUS)))
+                return null;
+            return new Limit(epoch(headers.get(UsageReaders.UNIFIED_RESET)));
+        }
+        if ((format.equals("chat_completions") || format.equals("responses")) && status == 402)
+            return new Limit(null);
+        if (status != 429) return null;
+        final Map<?, ?> failure = errorObject(events);
+        if (format.equals("chat_completions") || format.equals("responses")) {
+            if (named(failure, "insufficient_quota")) return new Limit(null);
+            if (!format.equals("responses") || !named(failure, "usage_limit_reached")) return null;
+            final @Nullable Instant at = epoch(numeric(failure.get("resets_at")));
+            return new Limit(at != null ? at : later(numeric(failure.get("resets_in_seconds"))));
+        }
+        if (format.equals("gemini") && "RESOURCE_EXHAUSTED".equals(failure.get("status"))) {
+            @Nullable Map<?, ?> quota = null;
+            @Nullable Instant retry = null;
+            for (final Object each : array(failure.get("details"))) {
+                final Map<?, ?> detail = object(each);
+                final Object kind = detail.get("@type");
+                if ("type.googleapis.com/google.rpc.ErrorInfo".equals(kind)
+                        && "QUOTA_EXHAUSTED".equals(detail.get("reason"))
+                        && quota == null) quota = object(detail.get("metadata"));
+                if ("type.googleapis.com/google.rpc.RetryInfo".equals(kind) && retry == null)
+                    retry = later(delay(detail.get("retryDelay")));
+            }
+            if (quota == null) return null;
+            @Nullable Instant resets = timestamp(quota.get("quotaResetTimeStamp"));
+            if (resets == null) resets = retry;
+            if (resets == null) resets = later(delay(quota.get("quotaResetDelay")));
+            return new Limit(resets);
+        }
+        return null;
+    }
+
+    /**
+     * Returns the answer's error object: from the whole body, which may be a one-element array or
+     * Code Assist's wrapper, else from the first event that carried one.
+     */
+    private Map<?, ?> errorObject(List<String> events) {
+        try {
+            Object root = Json.parseDecimals(String.join("", events));
+            if (root instanceof List<?> list && list.size() == 1) root = list.get(0);
+            final Map<?, ?> body = object(root);
+            if (body.get("error") instanceof Map<?, ?> found) return found;
+            if (object(body.get("response")).get("error") instanceof Map<?, ?> found) return found;
+        } catch (RuntimeException | StackOverflowError ex) {
+            // A streamed body is no JSON document; its events were read already.
+        }
+        return errorSeen == null ? Map.of() : errorSeen;
+    }
+
+    private static boolean named(Map<?, ?> failure, String name) {
+        return name.equals(failure.get("code")) || name.equals(failure.get("type"));
+    }
+
+    /** Reads an ISO-8601 time with its offset, to the second, else null. */
+    private static @Nullable Instant timestamp(@Nullable Object value) {
+        if (!(value instanceof String text) || text.length() > 64) return null;
+        try {
+            final Instant at = Instant.parse(text).truncatedTo(ChronoUnit.SECONDS);
+            return at.isAfter(LATEST) || at.getEpochSecond() <= 0 ? null : at;
+        } catch (DateTimeException ex) {
+            return null;
+        }
+    }
+
+    /** Keeps a JSON number, so that a field of another type reads as absent. */
+    private static @Nullable Object numeric(@Nullable Object value) {
+        return value instanceof BigDecimal ? value : null;
+    }
+
+    /** Returns a positive whole number of seconds, as header text or a JSON number, else null. */
+    private static @Nullable Long seconds(@Nullable Object value) {
+        try {
+            if (value instanceof String text && text.matches("[0-9]{1,18}")) {
+                final long n = Long.parseLong(text);
+                return n > 0 ? n : null;
+            }
+            if (value instanceof BigDecimal n && n.signum() > 0 && n.precision() <= 64) {
+                return n.longValueExact();
+            }
+        } catch (ArithmeticException ex) {
+            // Not a whole number, or beyond a long.
+        }
+        return null;
+    }
+
+    private static @Nullable Instant epoch(@Nullable Object value) {
+        final Long n = seconds(value);
+        if (n == null) return null;
+        try {
+            final Instant at = Instant.ofEpochSecond(n);
+            return at.isAfter(LATEST) ? null : at;
+        } catch (DateTimeException ex) {
+            return null;
+        }
+    }
+
+    private @Nullable Instant later(@Nullable Object value) {
+        final Long n = seconds(value);
+        if (n == null) return null;
+        try {
+            final Instant at = now.plusSeconds(n);
+            return at.isAfter(LATEST) ? null : at;
+        } catch (DateTimeException | ArithmeticException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads a protobuf Duration in seconds, such as {@code 3600s} or {@code 1.5s}, rounded up to a
+     * whole second, else null.
+     */
+    private static @Nullable String delay(@Nullable Object value) {
+        if (!(value instanceof String text) || !text.matches("[0-9]{1,17}(\\.[0-9]{1,9})?s"))
+            return null;
+        final String[] parts = text.substring(0, text.length() - 1).split("\\.", 2);
+        final long whole = Long.parseLong(parts[0]);
+        final boolean fraction = parts.length == 2 && !parts[1].matches("0+");
+        return Long.toString(fraction ? whole + 1 : whole);
     }
 
     private static Map<?, ?> object(@Nullable Object value) {

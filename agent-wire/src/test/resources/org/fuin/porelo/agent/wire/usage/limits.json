@@ -1,0 +1,241 @@
+{
+  "source": "Written from the shapes the providers' limit answers take, as README.md names; no live answer is recorded yet.",
+  "cases": {
+    "anthropic-rejected": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "1767229200"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-rejected-no-reset": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-short-rate-limit": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "allowed",
+        "anthropic-ratelimit-unified-reset": "1767229200"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-no-headers": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-overloaded": {
+      "target": "/v1/messages",
+      "status": 529,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "1767229200"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-success-with-rejected": {
+      "target": "/v1/messages",
+      "status": 200,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "1767229200"
+      },
+      "answer": "{\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"stop_reason\":\"end_turn\"}"
+    },
+    "anthropic-negative-reset": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "-1"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-exponent-reset": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "1e30"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-reset-past-year-9999": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "253402300800"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-reset-beyond-instant": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "999999999999999999"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "chatgpt-usage-limit": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"LIMIT_PRIVATE\",\"plan_type\":\"plus\",\"resets_at\":1767232800,\"resets_in_seconds\":60}}"
+    },
+    "chatgpt-usage-limit-by-code": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":\"usage_limit_reached\",\"message\":\"LIMIT_PRIVATE\",\"resets_in_seconds\":5400}}"
+    },
+    "chatgpt-usage-limit-no-reset": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "chatgpt-reset-as-text": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":\"1767232800\",\"resets_in_seconds\":\"5400\"}}"
+    },
+    "chatgpt-reset-huge": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1e+30,\"resets_in_seconds\":-5}}"
+    },
+    "chatgpt-rate-limit-exceeded": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"rate_limit_exceeded\",\"message\":\"LIMIT_PRIVATE\",\"resets_in_seconds\":30}}"
+    },
+    "chatgpt-usage-not-included": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_not_included\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "chatgpt-usage-limit-as-server-error": {
+      "target": "/backend-api/codex/responses",
+      "status": 500,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1767232800}}"
+    },
+    "message-text-only": {
+      "target": "/v1/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"You have reached your usage limit\"}}"
+    },
+    "gemini-quota-exhausted": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-code-assist": {
+      "target": "/v1internal:streamGenerateContent?alt=sse",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"response\":{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"1.5s\"},{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"}]}}}"
+    },
+    "gemini-array": {
+      "target": "/v1beta/models/m:streamGenerateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "[{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}]"
+    },
+    "gemini-delay-not-seconds": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"soon\"}]}}"
+    },
+    "gemini-rate-limit-exceeded": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"RATE_LIMIT_EXCEEDED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-without-error-info": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-body-not-json": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "<html>LIMIT_PRIVATE</html>"
+    },
+    "openrouter-spent-balance": {
+      "target": "/api/v1/chat/completions",
+      "status": 402,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":402,\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "openai-chat-insufficient-quota": {
+      "target": "/v1/chat/completions",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"message\":\"LIMIT_PRIVATE\",\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}"
+    },
+    "openai-responses-insufficient-quota": {
+      "target": "/v1/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"message\":\"LIMIT_PRIVATE\",\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}"
+    },
+    "openai-chat-rate-limit": {
+      "target": "/v1/chat/completions",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"message\":\"LIMIT_PRIVATE\",\"type\":\"requests\",\"code\":\"rate_limit_exceeded\"}}"
+    },
+    "chat-forbidden": {
+      "target": "/v1/chat/completions",
+      "status": 403,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":\"insufficient_quota\"}}"
+    },
+    "gemini-reset-timestamp": {
+      "target": "/v1internal:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"model\":\"m\",\"quotaResetDelay\":\"60s\",\"quotaResetTimeStamp\":\"2026-01-01T03:00:00Z\"}},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"60s\"}]}}"
+    },
+    "gemini-reset-timestamp-not-iso": {
+      "target": "/v1internal:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"model\":\"m\",\"quotaResetTimeStamp\":\"tomorrow\"}},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-reset-delay-in-metadata": {
+      "target": "/v1internal:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"model\":\"m\",\"quotaResetDelay\":\"7200s\"}}]}}"
+    },
+    "openrouter-responses-spent-balance": {
+      "target": "/api/v1/responses",
+      "status": 402,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":402,\"message\":\"LIMIT_PRIVATE\"}}"
+    }
+  }
+}

@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Reads each of the four wire formats the way Porelo counts usage. All answers are written from
@@ -42,11 +46,13 @@ class UsageReadersTest {
     }
 
     private static AnswerUsage streamed(final String target, final String stream) {
-        return Objects.requireNonNull(UsageReaders.read(target, STREAMED, true, blocks(stream)));
+        return Objects.requireNonNull(
+                UsageReaders.read(target, STREAMED, true, blocks(stream), 200, Map.of()));
     }
 
     private static AnswerUsage whole(final String target, final String body) {
-        return Objects.requireNonNull(UsageReaders.read(target, "{}", false, List.of(body)));
+        return Objects.requireNonNull(
+                UsageReaders.read(target, "{}", false, List.of(body), 200, Map.of()));
     }
 
     private static String fixture(final String name) throws IOException {
@@ -96,7 +102,9 @@ class UsageReadersTest {
                         target,
                         "{\"stream\":true,\"stream_options\":{\"include_usage\":true}}",
                         true,
-                        blocks(fixture(name + ".sse")));
+                        blocks(fixture(name + ".sse")),
+                        200,
+                        Map.of());
         assertThat(usage).as("a generating target is read").isNotNull();
         assertThat(usage.modelAnswered())
                 .as("the model the answer names")
@@ -130,7 +138,12 @@ class UsageReadersTest {
     void aStreamedChatAnswerCountsOnlyWhenItsRequestAskedForTheCount() throws IOException {
         final var unasked =
                 UsageReaders.read(
-                        "/v1/chat/completions", STREAMED, true, blocks(fixture("chat.sse")));
+                        "/v1/chat/completions",
+                        STREAMED,
+                        true,
+                        blocks(fixture("chat.sse")),
+                        200,
+                        Map.of());
         assertThat(unasked).as("a generating target is read").isNotNull();
         assertThat(unasked.input()).as("a count the request did not ask for is unknown").isNull();
         assertThat(unasked.reportedCost()).as("so is its cost").isEmpty();
@@ -139,7 +152,7 @@ class UsageReadersTest {
 
     @Test
     void aTargetThatGeneratesNothingIsNotRead() {
-        assertThat(UsageReaders.read("/v1/models", "{}", false, List.of("{}")))
+        assertThat(UsageReaders.read("/v1/models", "{}", false, List.of("{}"), 200, Map.of()))
                 .as("a model listing is no generation")
                 .isNull();
     }
@@ -322,7 +335,9 @@ class UsageReadersTest {
                         true,
                         blocks(
                                 "data: {\"choices\":[{\"index\":0,\"delta\":{}}],"
-                                        + "\"usage\":{\"prompt_tokens\":9}}\n\n"));
+                                        + "\"usage\":{\"prompt_tokens\":9}}\n\n"),
+                        200,
+                        Map.of());
         assertThat(usage).as("a generating target is read").isNotNull();
         assertThat(usage.complete())
                 .as("a count repeated in a content chunk does not end the answer")
@@ -368,7 +383,9 @@ class UsageReadersTest {
                         "/v1/chat/completions",
                         "{\"model\":\"~vendor/model-latest\"}",
                         false,
-                        List.of("{\"model\":\"~vendor/model-latest\"}"));
+                        List.of("{\"model\":\"~vendor/model-latest\"}"),
+                        200,
+                        Map.of());
         assertThat(tilde).as("a generating target is read").isNotNull();
         assertThat(tilde.modelAsked()).as("asked").isEqualTo("~vendor/model-latest");
         assertThat(tilde.modelAnswered()).as("answered").isEqualTo("~vendor/model-latest");
@@ -401,5 +418,127 @@ class UsageReadersTest {
         assertThat(usage.tools().keySet())
                 .as("no tool name is longer than the record allows")
                 .allMatch(name -> name.length() <= 256);
+    }
+
+    private static final Clock NOW =
+            Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+
+    /** Reads one answer of {@code usage/limits.json} as Porelo's broker hands it over. */
+    private static AnswerUsage limitCase(final String name) throws IOException {
+        final Map<?, ?> cases =
+                (Map<?, ?>) ((Map<?, ?>) Json.parse(fixture("limits.json"))).get("cases");
+        final Map<?, ?> each = (Map<?, ?>) Objects.requireNonNull(cases.get(name), name);
+        final Map<String, String> headers = new java.util.LinkedHashMap<>();
+        ((Map<?, ?>) each.get("headers"))
+                .forEach((key, value) -> headers.put((String) key, (String) value));
+        return Objects.requireNonNull(
+                UsageReaders.read(
+                        (String) each.get("target"),
+                        "{}",
+                        false,
+                        List.of((String) each.get("answer")),
+                        ((Number) each.get("status")).intValue(),
+                        headers,
+                        NOW));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "anthropic-rejected, 2026-01-01T01:00:00Z",
+        "anthropic-rejected-no-reset, ''",
+        "chatgpt-usage-limit, 2026-01-01T02:00:00Z",
+        "chatgpt-usage-limit-by-code, 2026-01-01T01:30:00Z",
+        "chatgpt-usage-limit-no-reset, ''",
+        "gemini-quota-exhausted, 2026-01-01T01:00:00Z",
+        "gemini-code-assist, 2026-01-01T00:00:02Z",
+        "gemini-array, 2026-01-01T01:00:00Z",
+        "gemini-reset-timestamp, 2026-01-01T03:00:00Z",
+        "gemini-reset-timestamp-not-iso, 2026-01-01T01:00:00Z",
+        "gemini-reset-delay-in-metadata, 2026-01-01T02:00:00Z",
+        "openrouter-spent-balance, ''",
+        "openrouter-responses-spent-balance, ''",
+        "openai-chat-insufficient-quota, ''",
+        "openai-responses-insufficient-quota, ''"
+    })
+    void aProvidersUsageLimitAnswerIsALimitReachedWithItsReset(
+            final String name, final String resets) throws IOException {
+        final var usage = limitCase(name);
+        assertThat(usage.limitReached()).as("the limit is reached").isTrue();
+        assertThat(usage.limitResets())
+                .as("the reset the answer names, in UTC")
+                .isEqualTo(resets.isEmpty() ? null : resets);
+        assertThat(usage.toString()).as("no answer text is kept").doesNotContain("PRIVATE");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(
+            strings = {
+                "anthropic-short-rate-limit",
+                "anthropic-no-headers",
+                "anthropic-overloaded",
+                "anthropic-success-with-rejected",
+                "chatgpt-rate-limit-exceeded",
+                "chatgpt-usage-not-included",
+                "chatgpt-usage-limit-as-server-error",
+                "message-text-only",
+                "gemini-rate-limit-exceeded",
+                "gemini-without-error-info",
+                "gemini-body-not-json",
+                "openai-chat-rate-limit",
+                "chat-forbidden"
+            })
+    void anyOtherAnswerSaysNothingAboutALimit(final String name) throws IOException {
+        final var usage = limitCase(name);
+        assertThat(usage.limitReached()).as("absent, never false").isNull();
+        assertThat(usage.limitResets()).as("no reset without a limit").isNull();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(
+            strings = {
+                "anthropic-negative-reset",
+                "anthropic-exponent-reset",
+                "anthropic-reset-past-year-9999",
+                "anthropic-reset-beyond-instant",
+                "chatgpt-reset-as-text",
+                "chatgpt-reset-huge",
+                "gemini-delay-not-seconds"
+            })
+    void aResetOutOfShapeLeavesTheLimitWithoutAReset(final String name) throws IOException {
+        final var usage = limitCase(name);
+        assertThat(usage.limitReached()).as("the limit is still reached").isTrue();
+        assertThat(usage.limitResets()).as("a reset out of shape is absent").isNull();
+    }
+
+    @Test
+    void aStreamedSuccessKeepsItsCountsAndSaysNothingAboutALimit() throws IOException {
+        final var usage = streamed("/v1/messages", fixture("messages.sse"));
+        assertThat(usage.input()).as("counts read as before").isEqualTo(70L);
+        assertThat(usage.limitReached()).as("no limit").isNull();
+    }
+
+    @Test
+    @Timeout(10)
+    void aLimitAnswerNestedTooDeepNeverThrows() {
+        final String deep = "[".repeat(100_000) + "]".repeat(100_000);
+        final var usage =
+                UsageReaders.read(
+                        "/v1beta/models/m:generateContent",
+                        "{}",
+                        false,
+                        List.of(deep),
+                        429,
+                        Map.of(),
+                        NOW);
+        assertThat(usage).as("a generating target is read").isNotNull();
+        assertThat(usage.limitReached()).as("nothing readable says a limit").isNull();
+    }
+
+    @Test
+    void theDeclarationHandsOverOnlyAnthropicsLimitHeaders() {
+        assertThat(UsageReaders.declaration().headers())
+                .as("the unified status and reset, and nothing that can carry a credential")
+                .containsExactly(
+                        "anthropic-ratelimit-unified-status", "anthropic-ratelimit-unified-reset");
     }
 }

@@ -669,6 +669,66 @@ class BoardEventsTest {
                 .isLessThanOrEqualTo(3);
     }
 
+    /** Three open items on the board without parent or children, one of each repository. */
+    private List<Issue> oneOfEachRepository(final BoardContent whole) {
+        final Map<String, Issue> byRepository = new TreeMap<>();
+        for (final Issue each : whole.issues()) {
+            if (each.onBoard()
+                    && each.open()
+                    && each.parent() == null
+                    && each.children().isEmpty()) {
+                byRepository.putIfAbsent(repositoryOf(each.ref()), each);
+            }
+        }
+        assertThat(byRepository).as("an open item in each of the board's repositories").hasSize(3);
+        return List.copyOf(byRepository.values());
+    }
+
+    @Test
+    void aStorysChildrenAreAnsweredInGitHubsOrderOnEveryRead() {
+        // Harm: the planner shows a story's issues in another order than GitHub's, sorted by
+        // their references, and a reorder written from that order moves the wrong issues.
+        final List<Issue> one = oneOfEachRepository(whole());
+        final Issue story = one.get(0);
+        final IssueRef first = one.get(2).ref();
+        final IssueRef second = one.get(1).ref();
+        assertThat(first.value())
+                .as("GitHub's order runs against the references' order")
+                .isGreaterThan(second.value());
+        Edits.link(board, story.ref().value(), first.value());
+        Edits.link(board, story.ref().value(), second.value());
+        settle();
+        final BoardContent anew = wholeAnew();
+        assertThat(
+                        anew.issues().stream()
+                                .filter(each -> each.ref().equals(story.ref()))
+                                .findFirst()
+                                .orElseThrow()
+                                .children())
+                .as("a whole read")
+                .containsExactly(first, second);
+        assertThat(byName(story.ref()).children())
+                .as("read by name from the cache")
+                .containsExactly(first, second);
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("reorder"),
+                                        List.of(
+                                                new Command.SetChildren(
+                                                        new CommandId("order"),
+                                                        story.ref(),
+                                                        new Members.Exactly<IssueId>(
+                                                                List.of(second, first)))))));
+        assertThat(commands(written))
+                .as("the reorder written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        assertThat(byName(story.ref()).children())
+                .as("read by name right after the reorder")
+                .containsExactly(second, first);
+    }
+
     @Test
     void writesAcrossTheBoardsRepositoriesAreEachAnsweredAndNeverLeftUnknown() {
         // Harm: a move, a create or a blocker of an issue in another repository than the first

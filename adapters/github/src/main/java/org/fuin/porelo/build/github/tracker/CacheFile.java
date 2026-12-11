@@ -36,7 +36,7 @@ import org.jspecify.annotations.Nullable;
 final class CacheFile {
 
     /** The format a file is written in; a file of another is deleted. */
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     /** The first bytes of every file, so a stranger's file is never parsed. */
     private static final int MAGIC = 0x50474331;

@@ -2,6 +2,8 @@ package org.fuin.porelo.build.github.tracker;
 
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -438,6 +440,9 @@ final class Cache {
         // A first page of blockers short of their count keeps the list held.
         final List<String> blockedBy =
                 read.blockedBy().size() < read.blockers() ? held.blockedBy() : read.blockedBy();
+        // So does a first page of sub-issues short of their count.
+        final List<String> children =
+                read.children().size() < read.subIssues() ? held.children() : read.children();
         put(
                 new Cached.Issue(
                         held.id(),
@@ -460,6 +465,7 @@ final class Cache {
                         held.own(),
                         read.parent(),
                         blockedBy,
+                        children,
                         read.subIssues(),
                         read.blockers(),
                         held.outside(),
@@ -516,6 +522,7 @@ final class Cache {
                         held.own(),
                         held.parent(),
                         held.blockedBy(),
+                        held.children(),
                         held.subIssues(),
                         held.blockers(),
                         held.outside(),
@@ -559,13 +566,57 @@ final class Cache {
         }
         final @Nullable String before = held.parent();
         if (before != null && issues.get(before) instanceof Cached.Issue old) {
-            issues.put(before, counted(old, -1));
+            issues.put(before, counted(old, -1, id));
         }
         if (parent != null && issues.get(parent) instanceof Cached.Issue now) {
-            issues.put(parent, counted(now, 1));
+            issues.put(parent, counted(now, 1, id));
         }
         // The issue's put moves the cache times of both parents as well.
         put(with(held, held.title(), held.body(), parent, held.blockedBy()), null);
+    }
+
+    /**
+     * Takes the order of an issue's sub-issues a write set or a read gave, under a fresh cache
+     * time; the parent links still say which issues are its children.
+     *
+     * @param id The issue's node id.
+     * @param children Its sub-issues' node ids, in GitHub's order.
+     */
+    synchronized void layChildren(final String id, final List<String> children) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held != null && !held.children().equals(children)) {
+            put(withChildren(held, children), null);
+        }
+    }
+
+    /** {@return an issue with another order of its sub-issues} */
+    static Cached.Issue withChildren(final Cached.Issue held, final List<String> children) {
+        return new Cached.Issue(
+                held.id(),
+                held.repository(),
+                held.number(),
+                held.databaseId(),
+                held.url(),
+                held.title(),
+                held.body(),
+                held.state(),
+                held.stateReason(),
+                held.type(),
+                held.labels(),
+                held.assignees(),
+                held.author(),
+                held.authorStanding(),
+                held.updatedAt(),
+                held.closedAt(),
+                held.comments(),
+                held.own(),
+                held.parent(),
+                held.blockedBy(),
+                children,
+                held.subIssues(),
+                held.blockers(),
+                held.outside(),
+                0);
     }
 
     /**
@@ -619,6 +670,7 @@ final class Cache {
                 held.own(),
                 parent,
                 blockedBy,
+                held.children(),
                 held.subIssues(),
                 blockers(held, blockedBy),
                 held.outside(),
@@ -638,8 +690,20 @@ final class Cache {
                 : blockedBy.size();
     }
 
-    /** {@return an issue with its count of sub-issues moved by one} */
-    private static Cached.Issue counted(final Cached.Issue held, final int by) {
+    /**
+     * {@return an issue with its count of sub-issues moved by one, and one sub-issue taken from or
+     * put at the end of its order, as GitHub appends a sub-issue it adds}
+     *
+     * @param held The parent as held.
+     * @param by One more or one fewer.
+     * @param child The sub-issue's node id.
+     */
+    private static Cached.Issue counted(final Cached.Issue held, final int by, final String child) {
+        final List<String> children = new ArrayList<>(held.children());
+        children.remove(child);
+        if (by > 0) {
+            children.add(child);
+        }
         return new Cached.Issue(
                 held.id(),
                 held.repository(),
@@ -661,6 +725,7 @@ final class Cache {
                 held.own(),
                 held.parent(),
                 held.blockedBy(),
+                children,
                 Math.max(0, held.subIssues() + by),
                 held.blockers(),
                 held.outside(),
@@ -781,6 +846,7 @@ final class Cache {
                         own,
                         held.parent(),
                         held.blockedBy(),
+                        held.children(),
                         held.subIssues(),
                         held.blockers(),
                         held.outside(),
@@ -1196,8 +1262,19 @@ final class Cache {
                 children.add(other.reference());
             }
         }
-        // The cache cannot know GitHub's order of sub-issues; one fixed order keeps answers alike.
-        children.sort(null);
+        // GitHub's order as last read or written; a child it does not name yet follows, by
+        // reference, so one fixed order keeps answers alike.
+        final Map<String, Integer> position = new HashMap<>();
+        for (final String id : issue.children()) {
+            final Cached.@Nullable Issue child = issues.get(id);
+            if (child != null) {
+                position.putIfAbsent(child.reference(), position.size());
+            }
+        }
+        children.sort(
+                Comparator.<String>comparingInt(
+                                reference -> position.getOrDefault(reference, Integer.MAX_VALUE))
+                        .thenComparing(Comparator.naturalOrder()));
         final List<String> blockedBy = new ArrayList<>();
         for (final String id : issue.blockedBy()) {
             final Cached.@Nullable Issue blocker = issues.get(id);

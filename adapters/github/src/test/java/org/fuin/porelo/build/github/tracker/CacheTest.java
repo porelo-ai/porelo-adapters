@@ -63,6 +63,7 @@ class CacheTest {
                 List.of(),
                 null,
                 List.of(),
+                List.of(),
                 0,
                 0,
                 false,
@@ -240,6 +241,7 @@ class CacheTest {
                         base.own(),
                         null,
                         List.of("X1", "X2", "X3"),
+                        List.of(),
                         0,
                         5,
                         false,
@@ -287,10 +289,50 @@ class CacheTest {
                 issue.own(),
                 parent,
                 issue.blockedBy(),
+                issue.children(),
                 issue.subIssues(),
                 issue.blockers(),
                 issue.outside(),
                 issue.at());
+    }
+
+    @Test
+    void aSubIssueGivenAParentGoesLastAndOneTheOrderDoesNotNameFollowsByReference() {
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(),
+                List.of(
+                        Cache.withChildren(issue("A", 1, "open"), List.of("D")),
+                        issue("B", 2, "open"),
+                        withParent(issue("C", 3, "open"), "A"),
+                        withParent(issue("D", 4, "open"), "A"),
+                        issue("E", 5, "open")),
+                List.of());
+
+        cache.layParent("B", "A");
+        cache.layParent("E", "A");
+        cache.layParent("D", null);
+        cache.layParent("D", "A");
+
+        assertThat(childrenOf(cache, "acme/app#1"))
+                .as("appended as GitHub appends; C, never ordered, after them")
+                .containsExactly(
+                        new IssueRef("acme/app#2"),
+                        new IssueRef("acme/app#5"),
+                        new IssueRef("acme/app#4"),
+                        new IssueRef("acme/app#3"));
+    }
+
+    private static List<IssueRef> childrenOf(final Cache cache, final String ref) {
+        return cache.board().issues().stream()
+                .filter(i -> i.ref().value().equals(ref))
+                .findFirst()
+                .orElseThrow()
+                .children();
     }
 
     @Test

@@ -2222,6 +2222,7 @@ final class Executor {
                                 }
                             }
                             wantedNodes.forEach(child -> held.layParent(child, self));
+                            held.layChildren(self, wantedNodes);
                         }
                         case Members.Changed<IssueId> changed -> {
                             nodes(b, changed.removed()).forEach(c -> held.layParent(c, null));

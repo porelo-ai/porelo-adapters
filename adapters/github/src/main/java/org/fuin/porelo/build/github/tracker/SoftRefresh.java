@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -315,6 +316,7 @@ final class SoftRefresh {
             }
         }
         final List<String> blockersMoved = new ArrayList<>();
+        final List<String> childrenMoved = new ArrayList<>();
         for (final Issue issue : changed) {
             final Cached.Issue read = CacheParts.of(issue, held.repository(), cache.issueFields());
             final Cached.@Nullable Issue before = cache.issue(read.id());
@@ -322,10 +324,24 @@ final class SoftRefresh {
             final @Nullable String parent =
                     parentRef == null ? null : cache.idOf(parentRef, before);
             final List<String> blockedBy = before == null ? List.of() : before.blockedBy();
-            final Cached.Issue now = HardRefresh.withLinks(read, parent, blockedBy);
+            final Cached.Issue now =
+                    Cache.withChildren(
+                            HardRefresh.withLinks(read, parent, blockedBy),
+                            before == null ? List.of() : before.children());
             // A blocker swapped keeps the count, so every issue moved that has or had one.
             if (now.blockers() > 0 || before != null && before.blockers() > 0) {
                 blockersMoved.add(now.id());
+            }
+            // A sub-issue added, dropped or moved changes its parent: its order is read anew, and
+            // so is that of a parent an issue was given, which GitHub may not list as changed.
+            if (now.subIssues() > 0) {
+                childrenMoved.add(now.id());
+            }
+            final @Nullable String parentNow = now.parent();
+            if (parentNow != null
+                    && (before == null || !parentNow.equals(before.parent()))
+                    && !childrenMoved.contains(parentNow)) {
+                childrenMoved.add(parentNow);
             }
             if (before == null || !now.quiet().equals(before.quiet())) {
                 cache.put(now, null);
@@ -334,12 +350,21 @@ final class SoftRefresh {
                 cache.keep(now);
             }
         }
-        blockers(call, pace, cache, blockersMoved);
+        links(call, pace, cache, blockersMoved, childrenMoved);
     }
 
-    /** Reads anew the blockers of the issues whose blocker count moved. */
-    private static void blockers(
-            final IssueCall call, final Pace pace, final Cache cache, final List<String> ids) {
+    /**
+     * Reads anew, in one read of a hundred issues at a time, the blockers of the issues whose
+     * blocker count moved and the order of the sub-issues of the issues whose sub-issues may have.
+     */
+    private static void links(
+            final IssueCall call,
+            final Pace pace,
+            final Cache cache,
+            final List<String> blockersMoved,
+            final List<String> childrenMoved) {
+        final List<String> ids =
+                List.copyOf(new LinkedHashSet<>(concat(blockersMoved, childrenMoved)));
         for (int from = 0; from < ids.size(); from += PAGE) {
             final List<String> some = ids.subList(from, Math.min(ids.size(), from + PAGE));
             final GitHubGraphQl.IssueBoard answer =
@@ -351,6 +376,15 @@ final class SoftRefresh {
                                             .issueBoard(call.token(), some, cache.projectId()));
             for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
                 if (one == null) {
+                    continue;
+                }
+                if (childrenMoved.contains(one.issue().id())) {
+                    cache.layChildren(
+                            one.issue().id(),
+                            HardRefresh.children(
+                                    call, pace, one.issue().id(), one.issue().subIssues()));
+                }
+                if (!blockersMoved.contains(one.issue().id())) {
                     continue;
                 }
                 final List<String> blockedBy =
@@ -660,5 +694,11 @@ final class SoftRefresh {
         } catch (final GitHubException e) {
             throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
         }
+    }
+
+    private static List<String> concat(final List<String> first, final List<String> second) {
+        final List<String> both = new ArrayList<>(first);
+        both.addAll(second);
+        return both;
     }
 }

@@ -37,6 +37,8 @@ final class Cached {
      * @param own Its organization issue field values.
      * @param parent The node id of its parent; null for none.
      * @param blockedBy The node ids of the issues it is blocked by.
+     * @param children The node ids of its sub-issues in GitHub's order, as last read or written; it
+     *     orders the children the parent links name and never adds or drops one.
      * @param subIssues Its count of sub-issues as GitHub last gave it.
      * @param blockers Its count of blockers as GitHub last gave it.
      * @param outside Whether it lies outside the project's repositories and is kept only as a
@@ -64,6 +66,7 @@ final class Cached {
             List<Own> own,
             @Nullable String parent,
             List<String> blockedBy,
+            List<String> children,
             int subIssues,
             int blockers,
             boolean outside,
@@ -75,6 +78,7 @@ final class Cached {
             assignees = List.copyOf(assignees);
             own = List.copyOf(own);
             blockedBy = List.copyOf(blockedBy);
+            children = List.copyOf(children);
         }
 
         /**
@@ -104,6 +108,7 @@ final class Cached {
                     own,
                     parent,
                     blockedBy,
+                    children,
                     subIssues,
                     blockers,
                     outside,
@@ -133,6 +138,7 @@ final class Cached {
                     own,
                     parent,
                     blockedBy,
+                    children,
                     subIssues,
                     blockers,
                     outside,

@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.AuthorAssociation;
@@ -132,6 +133,56 @@ class HardRefreshTest {
                 .as("the cache holds what the read before it took")
                 .containsExactly("porelo-ai/app#2");
         assertThat(before.issues()).hasSize(2);
+    }
+
+    @Test
+    void aParentOutsideWithMoreSubIssuesThanOnePageAnswersThemAllInGitHubsOrder() {
+        // Harm: a story outside the project's repositories with many sub-issues shows the ones
+        // past GitHub's first page sorted by reference, not in GitHub's order.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new TrackerScene.Built(1), TrackerScene.option("F_status", "Todo"));
+        final GitHubGraphQl.IssueParent story =
+                new GitHubGraphQl.IssueParent("I_7", 7, "porelo-ai/other");
+        for (int number = 2; number <= 4; number++) {
+            final TrackerScene.Built child = new TrackerScene.Built(number);
+            child.parent = story;
+            scene.offBoard(child);
+        }
+        final TrackerScene.Built outside = new TrackerScene.Built(7);
+        outside.repository = "porelo-ai/other";
+        outside.children = List.of(TrackerScene.ref(4));
+        outside.childrenPage = new GitHubGraphQl.PageInfo(true, "c1");
+        outside.childrenTotal = 3;
+        scene.projects.byNumber.put(
+                "porelo-ai/other#7",
+                new GitHubGraphQl.IssueOnBoard(
+                        outside.issue(), null, List.of(), TrackerScene.END, 0, false));
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " I_7",
+                new GitHubGraphQl.IssueOnBoard(
+                        outside.issue(), null, List.of(), TrackerScene.END, 0, false));
+        scene.projects.subIssuePages.put(
+                "I_7 c1",
+                new GitHubGraphQl.ListPage<>(
+                        List.of(TrackerScene.ref(3), TrackerScene.ref(2)),
+                        TrackerScene.END,
+                        FakeGitHubProjects.COST));
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        final IssueRef parent = new IssueRef("porelo-ai/other#7");
+        assertThat(
+                        scene.tracker
+                                .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
+                                .issues()
+                                .get(parent)
+                                .children())
+                .as("every page, in GitHub's order")
+                .containsExactly(
+                        new IssueRef("porelo-ai/app#4"),
+                        new IssueRef("porelo-ai/app#3"),
+                        new IssueRef("porelo-ai/app#2"));
+        assertThat(board.issues()).as("the whole read").isNotEmpty();
     }
 
     @Test

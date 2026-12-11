@@ -193,6 +193,11 @@ final class TrackerScene {
 
         List<GitHubGraphQl.IssueRef> children = List.of();
 
+        /** Where GitHub's first page of its sub-issues ends, and how many it has in all. */
+        GitHubGraphQl.PageInfo childrenPage = END;
+
+        int childrenTotal = -1;
+
         List<GitHubGraphQl.IssueRef> blockedBy = List.of();
 
         @Nullable String type = "Task";
@@ -222,7 +227,10 @@ final class TrackerScene {
                     repository,
                     labels,
                     parent,
-                    new GitHubGraphQl.IssueRefs(children, END, children.size()),
+                    new GitHubGraphQl.IssueRefs(
+                            children,
+                            childrenPage,
+                            childrenTotal < 0 ? children.size() : childrenTotal),
                     new GitHubGraphQl.IssueRefs(blockedBy, END, blockedBy.size()),
                     END,
                     type,
@@ -313,6 +321,15 @@ final class TrackerScene {
                                         + parent.repository()
                                         + "/issues/"
                                         + parent.number()),
+                "subIssuesSummary",
+                Models.of(
+                        org.fuin.porelo.forge.github.model.SubIssuesSummary.class,
+                        "total",
+                        built.children.size(),
+                        "completed",
+                        0,
+                        "percentCompleted",
+                        0),
                 "issueDependenciesSummary",
                 Models.of(
                         org.fuin.porelo.forge.github.model.IssueDependenciesSummary.class,

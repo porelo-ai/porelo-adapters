@@ -9,11 +9,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.issues.api.Progress;
 import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
@@ -159,6 +161,80 @@ class SoftRefreshTest {
         assertThat(changes.changed()).as("nothing moved").isEmpty();
         assertThat(changes.gone()).as("nothing left").isEmpty();
         assertThat(changes.whole()).as("a token the cache gave").isFalse();
+    }
+
+    @Test
+    void subIssuesGivenAParentOnGitHubAreAnsweredInItsOrderThoughOnlyTheyChanged() {
+        // Harm: issues added to a story on GitHub show sorted by reference, since only they,
+        // not the story, are listed as changed.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        item.children = List.of(TrackerScene.ref(3), TrackerScene.ref(2));
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + item.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        item.issue(),
+                        "ITEM_" + item.id,
+                        List.of(TrackerScene.option("F_status", "Todo")),
+                        TrackerScene.END,
+                        1,
+                        false));
+        for (final TrackerScene.Built child : List.of(other, open)) {
+            child.parent = new GitHubGraphQl.IssueParent("I_1", 1, TrackerScene.REPOSITORY);
+            child.updated = Instant.parse("2026-12-10T08:00:00Z");
+            relist(scene, child);
+        }
+
+        poll(scene, token);
+
+        final IssueRef story = new IssueRef(TrackerScene.REPOSITORY + "#1");
+        assertThat(
+                        scene.tracker
+                                .read(new View.Issues(List.of(story), Set.of()), Progress.NONE)
+                                .issues()
+                                .get(story)
+                                .children())
+                .as("in GitHub's order")
+                .containsExactly(
+                        new IssueRef(TrackerScene.REPOSITORY + "#3"),
+                        new IssueRef(TrackerScene.REPOSITORY + "#2"));
+    }
+
+    @Test
+    void subIssuesReorderedOnGitHubAreAnsweredInTheirNewOrder() {
+        // Harm: a story whose sub-issues someone reordered on GitHub keeps its old order on the
+        // planner's board until a whole read.
+        item.children = List.of(TrackerScene.ref(2), TrackerScene.ref(3));
+        other.parent = new GitHubGraphQl.IssueParent("I_1", 1, TrackerScene.REPOSITORY);
+        open.parent = new GitHubGraphQl.IssueParent("I_1", 1, TrackerScene.REPOSITORY);
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        item.children = List.of(TrackerScene.ref(3), TrackerScene.ref(2));
+        item.updated = Instant.parse("2026-12-10T08:00:00Z");
+        relist(scene, item);
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + item.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        item.issue(),
+                        "ITEM_" + item.id,
+                        List.of(TrackerScene.option("F_status", "Todo")),
+                        TrackerScene.END,
+                        1,
+                        false));
+
+        poll(scene, token);
+
+        final IssueRef story = new IssueRef(TrackerScene.REPOSITORY + "#1");
+        assertThat(
+                        scene.tracker
+                                .read(new View.Issues(List.of(story), Set.of()), Progress.NONE)
+                                .issues()
+                                .get(story)
+                                .children())
+                .as("in GitHub's new order")
+                .containsExactly(
+                        new IssueRef(TrackerScene.REPOSITORY + "#3"),
+                        new IssueRef(TrackerScene.REPOSITORY + "#2"));
     }
 
     @Test

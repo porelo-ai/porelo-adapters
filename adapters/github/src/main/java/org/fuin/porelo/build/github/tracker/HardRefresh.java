@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.IssueFailures;
@@ -105,9 +106,10 @@ final class HardRefresh {
                 }
             }
         }
-        blockers(call, pace, fields.projectId(), issues);
+        links(call, pace, fields.projectId(), issues);
         parents(call, pace, fields.projectId(), issues, parentOf);
         outsideBlockers(call, pace, fields.projectId(), issues);
+        restOfChildren(call, pace, fields.projectId(), issues);
         final List<Cached.Repository> marks = new ArrayList<>();
         for (final String repository : repositories) {
             final GitHubGraphQl.@Nullable RepositoryMark mark = look.repositories().get(repository);
@@ -270,15 +272,18 @@ final class HardRefresh {
         }
     }
 
-    /** Names the blockers of every issue that has any, by GraphQL, a hundred issues a request. */
-    private static void blockers(
+    /**
+     * Names the blockers of every issue that has any, and its sub-issues in GitHub's order of every
+     * issue that has any, by GraphQL, a hundred issues a request.
+     */
+    private static void links(
             final IssueCall call,
             final Pace pace,
             final String projectId,
             final Map<String, Cached.Issue> issues) {
         final List<String> blocked =
                 issues.values().stream()
-                        .filter(i -> i.blockers() > 0)
+                        .filter(i -> i.blockers() > 0 || i.subIssues() > 0)
                         .map(Cached.Issue::id)
                         .toList();
         for (int from = 0; from < blocked.size(); from += PAGE) {
@@ -292,10 +297,53 @@ final class HardRefresh {
                 if (one != null) {
                     final List<String> ofIt =
                             blockedBy(call, pace, one.issue().id(), one.issue().blockedBy());
+                    final List<String> children =
+                            children(call, pace, one.issue().id(), one.issue().subIssues());
                     final Cached.@Nullable Issue held = issues.get(one.issue().id());
                     if (held != null) {
-                        issues.put(held.id(), withLinks(held, held.parent(), ofIt));
+                        issues.put(
+                                held.id(),
+                                Cache.withChildren(withLinks(held, held.parent(), ofIt), children));
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads the order of all sub-issues of the issues read since {@link #links} that hold only
+     * GitHub's first page of them: the parents and blockers outside the project's repositories.
+     */
+    private static void restOfChildren(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final Map<String, Cached.Issue> issues) {
+        final List<String> partial =
+                issues.values().stream()
+                        .filter(i -> i.children().size() < i.subIssues())
+                        .map(Cached.Issue::id)
+                        .toList();
+        for (int from = 0; from < partial.size(); from += PAGE) {
+            final List<String> ids = partial.subList(from, Math.min(partial.size(), from + PAGE));
+            final GitHubGraphQl.IssueBoard answer =
+                    read(
+                            call,
+                            pace,
+                            () -> call.projects().issueBoard(call.token(), ids, projectId));
+            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
+                final Cached.@Nullable Issue held =
+                        one == null ? null : issues.get(one.issue().id());
+                if (one != null && held != null) {
+                    issues.put(
+                            held.id(),
+                            Cache.withChildren(
+                                    held,
+                                    children(
+                                            call,
+                                            pace,
+                                            one.issue().id(),
+                                            one.issue().subIssues())));
                 }
             }
         }
@@ -307,6 +355,31 @@ final class HardRefresh {
             final Pace pace,
             final String issueId,
             final GitHubGraphQl.IssueRefs first) {
+        return pages(
+                call,
+                pace,
+                first,
+                from -> call.projects().issueBlockedBy(call.token(), issueId, from));
+    }
+
+    /** Every sub-issue of an issue in GitHub's order, the first page as read, the rest by page. */
+    static List<String> children(
+            final IssueCall call,
+            final Pace pace,
+            final String issueId,
+            final GitHubGraphQl.IssueRefs first) {
+        return pages(
+                call,
+                pace,
+                first,
+                from -> call.projects().issueSubIssues(call.token(), issueId, from));
+    }
+
+    private static List<String> pages(
+            final IssueCall call,
+            final Pace pace,
+            final GitHubGraphQl.IssueRefs first,
+            final Function<String, GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef>> nextPage) {
         final List<String> ids = new ArrayList<>();
         first.nodes().forEach(ref -> ids.add(ref.id()));
         @Nullable String more = next(first.pageInfo());
@@ -316,10 +389,7 @@ final class HardRefresh {
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
             }
             final GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef> next =
-                    read(
-                            call,
-                            pace,
-                            () -> call.projects().issueBlockedBy(call.token(), issueId, from));
+                    read(call, pace, () -> nextPage.apply(from));
             next.nodes().forEach(ref -> ids.add(ref.id()));
             more = next(next.pageInfo());
         }
@@ -462,6 +532,7 @@ final class HardRefresh {
                 issue.own(),
                 parent,
                 blockedBy,
+                issue.children(),
                 issue.subIssues(),
                 issue.blockers(),
                 issue.outside(),

@@ -35,9 +35,6 @@ final class IssueLists {
     /** The most pages of one list read, far above any list GitHub lets an issue hold. */
     static final int MOST_PAGES = 100;
 
-    /** GitHub's words for a query that costs more than it answers. */
-    private static final String TOO_COSTLY = "Resource limits for this query exceeded";
-
     private IssueLists() {}
 
     /**
@@ -80,18 +77,6 @@ final class IssueLists {
                     || more(issue.labelsPage())
                     || (itemId != null && more(valuesPage));
         }
-    }
-
-    /**
-     * Answers whether a failure is GitHub's refusal of a query that costs too much, which a smaller
-     * one may pass.
-     *
-     * @param failure What the client threw.
-     * @return Whether it is.
-     */
-    static boolean tooCostly(final GitHubException failure) {
-        final String words = failure.getMessage();
-        return failure.resourceLimited() || (words != null && words.contains(TOO_COSTLY));
     }
 
     /**
@@ -185,7 +170,7 @@ final class IssueLists {
                                 call,
                                 () -> call.projects().issueBoard(call.token(), chunk, projectId));
             } catch (final GitHubException e) {
-                if (chunk.size() > 1 && tooCostly(e)) {
+                if (chunk.size() > 1 && IssueFailures.tooCostly(e)) {
                     size = Math.max(1, chunk.size() / 2);
                     continue;
                 }

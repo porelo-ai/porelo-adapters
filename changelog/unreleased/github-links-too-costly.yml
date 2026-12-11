@@ -1,0 +1,2 @@
+title: "A whole read of a GitHub project whose stories hold many sub-issues reads them in smaller requests when GitHub finds a hundred at once too costly, instead of failing."
+type: fixed

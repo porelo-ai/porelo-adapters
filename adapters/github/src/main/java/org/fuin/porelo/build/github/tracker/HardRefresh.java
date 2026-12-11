@@ -29,8 +29,9 @@ import org.jspecify.annotations.Nullable;
  * The hard refresh: the GitHub project read anew into its cache, which it replaces whole only when
  * every read succeeded. It reads the project's fields, every item with its values, one look at the
  * project's repositories, every issue of those repositories by REST with every state, the
- * organization's issue field definitions, the blockers of the issues that have any, and the parents
- * and blockers that lie outside those repositories; at most four reads at once.
+ * organization's issue field definitions, the blockers and sub-issues of the issues that have any,
+ * and the parents and blockers that lie outside those repositories; at most four reads at once.
+ * Issues read by id or number go a hundred a request, fewer while GitHub finds that too costly.
  */
 final class HardRefresh {
 
@@ -274,7 +275,7 @@ final class HardRefresh {
 
     /**
      * Names the blockers of every issue that has any, and its sub-issues in GitHub's order of every
-     * issue that has any, by GraphQL, a hundred issues a request.
+     * issue that has any, by GraphQL.
      */
     private static void links(
             final IssueCall call,
@@ -286,26 +287,16 @@ final class HardRefresh {
                         .filter(i -> i.blockers() > 0 || i.subIssues() > 0)
                         .map(Cached.Issue::id)
                         .toList();
-        for (int from = 0; from < blocked.size(); from += PAGE) {
-            final List<String> ids = blocked.subList(from, Math.min(blocked.size(), from + PAGE));
-            final GitHubGraphQl.IssueBoard answer =
-                    read(
-                            call,
-                            pace,
-                            () -> call.projects().issueBoard(call.token(), ids, projectId));
-            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
-                if (one != null) {
-                    final List<String> ofIt =
-                            blockedBy(call, pace, one.issue().id(), one.issue().blockedBy());
-                    final List<String> children =
-                            children(call, pace, one.issue().id(), one.issue().subIssues());
-                    final Cached.@Nullable Issue held = issues.get(one.issue().id());
-                    if (held != null) {
-                        issues.put(
-                                held.id(),
-                                Cache.withChildren(withLinks(held, held.parent(), ofIt), children));
-                    }
-                }
+        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, blocked)) {
+            final List<String> ofIt =
+                    blockedBy(call, pace, one.issue().id(), one.issue().blockedBy());
+            final List<String> children =
+                    children(call, pace, one.issue().id(), one.issue().subIssues());
+            final Cached.@Nullable Issue held = issues.get(one.issue().id());
+            if (held != null) {
+                issues.put(
+                        held.id(),
+                        Cache.withChildren(withLinks(held, held.parent(), ofIt), children));
             }
         }
     }
@@ -324,27 +315,14 @@ final class HardRefresh {
                         .filter(i -> i.children().size() < i.subIssues())
                         .map(Cached.Issue::id)
                         .toList();
-        for (int from = 0; from < partial.size(); from += PAGE) {
-            final List<String> ids = partial.subList(from, Math.min(partial.size(), from + PAGE));
-            final GitHubGraphQl.IssueBoard answer =
-                    read(
-                            call,
-                            pace,
-                            () -> call.projects().issueBoard(call.token(), ids, projectId));
-            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
-                final Cached.@Nullable Issue held =
-                        one == null ? null : issues.get(one.issue().id());
-                if (one != null && held != null) {
-                    issues.put(
-                            held.id(),
-                            Cache.withChildren(
-                                    held,
-                                    children(
-                                            call,
-                                            pace,
-                                            one.issue().id(),
-                                            one.issue().subIssues())));
-                }
+        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, partial)) {
+            final Cached.@Nullable Issue held = issues.get(one.issue().id());
+            if (held != null) {
+                issues.put(
+                        held.id(),
+                        Cache.withChildren(
+                                held,
+                                children(call, pace, one.issue().id(), one.issue().subIssues())));
             }
         }
     }
@@ -414,29 +392,24 @@ final class HardRefresh {
                 missing.add(reference);
             }
         }
-        for (int from = 0; from < missing.size(); from += PAGE) {
-            final List<GitHubGraphQl.IssueNumber> numbers = new ArrayList<>();
-            for (final String reference :
-                    missing.subList(from, Math.min(missing.size(), from + PAGE))) {
-                final References.Issue named = References.issue(reference);
-                numbers.add(
-                        new GitHubGraphQl.IssueNumber(
-                                named.owner(), named.repository(), (int) named.number()));
-            }
-            final GitHubGraphQl.IssueBoard answer =
-                    read(
-                            call,
-                            pace,
-                            () ->
-                                    call.projects()
-                                            .issueBoardByNumber(call.token(), numbers, projectId));
-            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
-                if (one != null) {
-                    final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
-                    issues.putIfAbsent(outside.id(), outside);
-                    byReference.put(outside.reference(), outside.id());
-                }
-            }
+        final List<GitHubGraphQl.IssueNumber> numbers = new ArrayList<>();
+        for (final String reference : missing) {
+            final References.Issue named = References.issue(reference);
+            numbers.add(
+                    new GitHubGraphQl.IssueNumber(
+                            named.owner(), named.repository(), (int) named.number()));
+        }
+        for (final GitHubGraphQl.IssueOnBoard one :
+                board(
+                        call,
+                        pace,
+                        numbers,
+                        some ->
+                                call.projects()
+                                        .issueBoardByNumber(call.token(), some, projectId))) {
+            final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
+            issues.putIfAbsent(outside.id(), outside);
+            byReference.put(outside.reference(), outside.id());
         }
         for (final Map.Entry<String, String> link : parentOf.entrySet()) {
             final Cached.@Nullable Issue held = issues.get(link.getKey());
@@ -476,23 +449,60 @@ final class HardRefresh {
                 }
             }
         }
-        final List<String> ids = List.copyOf(missing);
-        for (int from = 0; from < ids.size(); from += PAGE) {
-            final List<String> some = ids.subList(from, Math.min(ids.size(), from + PAGE));
-            final GitHubGraphQl.IssueBoard answer =
-                    read(
-                            call,
-                            pace,
-                            () -> call.projects().issueBoard(call.token(), some, projectId));
-            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
-                if (one != null) {
-                    final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
-                    issues.putIfAbsent(outside.id(), outside);
-                }
-            }
+        for (final GitHubGraphQl.IssueOnBoard one :
+                byId(call, pace, projectId, List.copyOf(missing))) {
+            final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
+            issues.putIfAbsent(outside.id(), outside);
         }
         // An id GitHub does not answer stays missing; only a new issue warrants another round.
         return issues.keySet().stream().anyMatch(missing::contains);
+    }
+
+    /** {@return the issues of the ids GitHub answers, read as {@link #board} reads them} */
+    private static List<GitHubGraphQl.IssueOnBoard> byId(
+            final IssueCall call, final Pace pace, final String projectId, final List<String> ids) {
+        return board(
+                call, pace, ids, some -> call.projects().issueBoard(call.token(), some, projectId));
+    }
+
+    /**
+     * Reads issues with their places on the project, a hundred a request; when GitHub finds a
+     * request too costly, half as many a request from then on, down to one issue.
+     *
+     * @param keys What names each issue to read.
+     * @param request The request for some of the keys.
+     * @param <K> What names an issue.
+     * @return The issues GitHub answers, in the keys' order; a key GitHub answers none for is left
+     *     out.
+     */
+    private static <K> List<GitHubGraphQl.IssueOnBoard> board(
+            final IssueCall call,
+            final Pace pace,
+            final List<K> keys,
+            final Function<List<K>, GitHubGraphQl.IssueBoard> request) {
+        final List<GitHubGraphQl.IssueOnBoard> answered = new ArrayList<>();
+        int size = PAGE;
+        for (int from = 0; from < keys.size(); ) {
+            final List<K> some =
+                    List.copyOf(keys.subList(from, Math.min(keys.size(), from + size)));
+            final GitHubGraphQl.IssueBoard answer;
+            try {
+                answer = pace.read(call, () -> request.apply(some));
+            } catch (final GitHubException e) {
+                if (some.size() > 1 && IssueFailures.tooCostly(e)) {
+                    size = Math.max(1, some.size() / 2);
+                    continue;
+                }
+                throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+            }
+            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
+                if (one != null) {
+                    answered.add(one);
+                }
+            }
+            from += some.size();
+        }
+        return answered;
     }
 
     /**

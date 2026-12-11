@@ -186,6 +186,42 @@ class HardRefreshTest {
     }
 
     @Test
+    void storiesWithMoreSubIssuesThanGitHubReadsInOneRequestAreReadInSmallerRequests() {
+        // Harm: GitHub finds a read of a hundred stories with their nested lists too costly, and
+        // every whole read of a board of many stories with sub-issues fails.
+        final TrackerScene scene = new TrackerScene(copies);
+        final List<Integer> stories = List.of(10, 20, 30, 40, 50);
+        for (final int story : stories) {
+            final TrackerScene.Built parent = new TrackerScene.Built(story);
+            parent.children = List.of(TrackerScene.ref(story + 2), TrackerScene.ref(story + 1));
+            scene.onBoard(parent, TrackerScene.option("F_status", "Todo"));
+            for (int child = story + 1; child <= story + 2; child++) {
+                final TrackerScene.Built sub = new TrackerScene.Built(child);
+                sub.parent =
+                        new GitHubGraphQl.IssueParent(parent.id, story, TrackerScene.REPOSITORY);
+                scene.offBoard(sub);
+            }
+        }
+        scene.projects.mostIssuesPerRead = 2;
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        for (final int story : stories) {
+            final IssueRef parent = new IssueRef("porelo-ai/app#" + story);
+            assertThat(
+                            scene.tracker
+                                    .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
+                                    .issues()
+                                    .get(parent)
+                                    .children())
+                    .as("the sub-issues of %s in GitHub's order", parent.value())
+                    .containsExactly(
+                            new IssueRef("porelo-ai/app#" + (story + 2)),
+                            new IssueRef("porelo-ai/app#" + (story + 1)));
+        }
+    }
+
+    @Test
     void aBlockerInARepositoryOutsideIsReadByItsIdAndAnswered() {
         final TrackerScene scene = scene();
         final TrackerScene.Built outside = new TrackerScene.Built(7);

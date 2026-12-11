@@ -102,7 +102,7 @@ public final class BoardIssueReads {
                     placed.add(each == null ? null : read.get(at++));
                 }
             } catch (final GitHubException e) {
-                if (chunk.size() > 1 && IssueLists.tooCostly(e)) {
+                if (chunk.size() > 1 && IssueFailures.tooCostly(e)) {
                     size = Math.max(1, chunk.size() / 2);
                     continue;
                 }
@@ -206,7 +206,7 @@ public final class BoardIssueReads {
                                                                         fields.projectId()))
                                         .issues();
             } catch (final GitHubException e) {
-                if (chunk.size() > 1 && IssueLists.tooCostly(e)) {
+                if (chunk.size() > 1 && IssueFailures.tooCostly(e)) {
                     size = Math.max(1, chunk.size() / 2);
                     continue;
                 }

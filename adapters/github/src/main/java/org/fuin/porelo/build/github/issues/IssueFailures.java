@@ -8,7 +8,22 @@ import org.jspecify.annotations.Nullable;
 /** Names a failed GitHub call by the issues service's error, judged by its kind. */
 public final class IssueFailures {
 
+    /** GitHub's words for a query that costs more than it answers. */
+    private static final String TOO_COSTLY = "Resource limits for this query exceeded";
+
     private IssueFailures() {}
+
+    /**
+     * Answers whether a failure is GitHub's refusal of a query that costs too much, which a smaller
+     * one may pass.
+     *
+     * @param failure What the client threw.
+     * @return Whether it is.
+     */
+    public static boolean tooCostly(final GitHubException failure) {
+        final String words = failure.getMessage();
+        return failure.resourceLimited() || (words != null && words.contains(TOO_COSTLY));
+    }
 
     /**
      * Returns the error to answer, GitHub's own failure kept as its cause, never the token.
@@ -48,7 +63,7 @@ public final class IssueFailures {
         if (failure.singleSignOnRequired()) {
             return new ForgeIssuesRefused(ForgeIssuesRefused.Reason.CREDENTIAL_REFUSED);
         }
-        if (IssueLists.tooCostly(failure)) {
+        if (tooCostly(failure)) {
             // GitHub's limit on what one query may cost says nothing of whether the scope or the
             // issue exists.
             return new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);

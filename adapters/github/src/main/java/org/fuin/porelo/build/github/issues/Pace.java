@@ -247,7 +247,7 @@ public class Pace {
             } catch (final GitHubException e) {
                 // A query too costly fails again as it is; its caller asks a smaller one instead.
                 if (e.kind() != FailureKind.UNAVAILABLE
-                        || IssueLists.tooCostly(e)
+                        || IssueFailures.tooCostly(e)
                         || tried >= again.size()) {
                     throw e;
                 }

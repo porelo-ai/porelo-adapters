@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github.tracker;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,6 +46,13 @@ final class HardRefresh {
     private static final GitHubGraphQl.ItemLimits ITEM_LIMITS =
             new GitHubGraphQl.ItemLimits(1, 1, 1, 50);
 
+    /**
+     * The hard refresh's item read: its values, and an issue's first page of sub-issues and
+     * blockers, which spare the links of every issue on the board a read by id of its own.
+     */
+    private static final GitHubGraphQl.ItemLimits LINKED_LIMITS =
+            new GitHubGraphQl.ItemLimits(1, PAGE, PAGE, 50);
+
     private HardRefresh() {}
 
     /**
@@ -81,7 +89,8 @@ final class HardRefresh {
                                                 List.of()));
         final List<Cached.Item> items = new ArrayList<>();
         final Set<String> repositories = new LinkedHashSet<>();
-        readItems(call, pace, project, items, repositories);
+        final Map<String, GitHubGraphQl.BoardIssue> onItems = new HashMap<>();
+        readItems(call, pace, project, items, repositories, null, LINKED_LIMITS, onItems);
         final GitHubGraphQl.Look look =
                 SoftRefresh.look(
                         call, pace, fields.projectId(), List.copyOf(repositories), List.of());
@@ -107,7 +116,8 @@ final class HardRefresh {
                 }
             }
         }
-        links(call, pace, fields.projectId(), issues);
+        final Set<String> linked = linksOnItems(issues, onItems);
+        links(call, pace, fields.projectId(), issues, linked);
         parents(call, pace, fields.projectId(), issues, parentOf);
         outsideBlockers(call, pace, fields.projectId(), issues);
         restOfChildren(call, pace, fields.projectId(), issues);
@@ -156,29 +166,64 @@ final class HardRefresh {
             final List<Cached.Item> items,
             final Set<String> repositories,
             final @Nullable String query) {
+        readItems(call, pace, project, items, repositories, query, ITEM_LIMITS, null);
+    }
+
+    /**
+     * Reads the items GitHub's filter selects with all their values, in the project's order, a
+     * hundred a page; half as many a page from then on each time GitHub finds a page too costly.
+     *
+     * @param query GitHub's item filter; null for every item.
+     * @param limits The sizes of each item's nested lists.
+     * @param issues Told each item's issue as read, by its node id; null for none.
+     */
+    private static void readItems(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final List<Cached.Item> items,
+            final Set<String> repositories,
+            final @Nullable String query,
+            final GitHubGraphQl.ItemLimits limits,
+            final @Nullable Map<String, GitHubGraphQl.BoardIssue> issues) {
         @Nullable String after = null;
-        for (int page = 0; page < MOST_PAGES; page++) {
+        int size = PAGE;
+        for (int page = 0; page < MOST_PAGES; ) {
             final @Nullable String cursor = after;
-            final GitHubGraphQl.ProjectItems answer =
-                    read(
-                            call,
-                            pace,
-                            () ->
-                                    call.projects()
-                                            .projectItems(
-                                                    call.token(),
-                                                    project.owner(),
-                                                    project.number(),
-                                                    cursor,
-                                                    PAGE,
-                                                    ITEM_LIMITS,
-                                                    query));
+            final int first = size;
+            final GitHubGraphQl.ProjectItems answer;
+            try {
+                answer =
+                        pace.read(
+                                call,
+                                () ->
+                                        call.projects()
+                                                .projectItems(
+                                                        call.token(),
+                                                        project.owner(),
+                                                        project.number(),
+                                                        cursor,
+                                                        first,
+                                                        limits,
+                                                        query));
+            } catch (final GitHubException e) {
+                // A page GitHub finds too costly is asked again with half as many items.
+                if (first > 1 && IssueFailures.tooCostly(e)) {
+                    size = first / 2;
+                    continue;
+                }
+                throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+            }
+            page++;
             for (final GitHubGraphQl.ProjectItem item : answer.items()) {
                 final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
                 if (issue == null) {
                     continue;
                 }
                 repositories.add(issue.repository());
+                if (issues != null) {
+                    issues.put(issue.id(), issue);
+                }
                 final List<GitHubGraphQl.ItemValue> values =
                         values(call, pace, item.id(), item.values(), item.valuesPage());
                 final Cached.@Nullable Item kept = CacheParts.item(item, values);
@@ -274,17 +319,56 @@ final class HardRefresh {
     }
 
     /**
+     * Names the blockers and the sub-issues in GitHub's order of every issue whose item showed all
+     * of them, as many as the issue's counts name.
+     *
+     * @param issues The issues read, by node id.
+     * @param onItems The items' issues as read, by node id.
+     * @return The node ids of the issues whose links the items named.
+     */
+    private static Set<String> linksOnItems(
+            final Map<String, Cached.Issue> issues,
+            final Map<String, GitHubGraphQl.BoardIssue> onItems) {
+        final Set<String> linked = new HashSet<>();
+        for (final Cached.Issue held : List.copyOf(issues.values())) {
+            final GitHubGraphQl.@Nullable BoardIssue item = onItems.get(held.id());
+            if (item != null
+                    && whole(item.subIssues(), held.subIssues())
+                    && whole(item.blockedBy(), held.blockers())) {
+                issues.put(
+                        held.id(),
+                        Cache.withChildren(
+                                withLinks(held, held.parent(), ids(item.blockedBy())),
+                                ids(item.subIssues())));
+                linked.add(held.id());
+            }
+        }
+        return linked;
+    }
+
+    /** {@return whether a first page names all of a list, as many as its count} */
+    private static boolean whole(final GitHubGraphQl.IssueRefs refs, final int count) {
+        return !Boolean.TRUE.equals(refs.pageInfo().hasNextPage()) && refs.nodes().size() == count;
+    }
+
+    private static List<String> ids(final GitHubGraphQl.IssueRefs refs) {
+        return refs.nodes().stream().map(GitHubGraphQl.IssueRef::id).toList();
+    }
+
+    /**
      * Names the blockers of every issue that has any, and its sub-issues in GitHub's order of every
-     * issue that has any, by GraphQL.
+     * issue that has any, by GraphQL; an issue whose item named them is left out.
      */
     private static void links(
             final IssueCall call,
             final Pace pace,
             final String projectId,
-            final Map<String, Cached.Issue> issues) {
+            final Map<String, Cached.Issue> issues,
+            final Set<String> linked) {
         final List<String> blocked =
                 issues.values().stream()
                         .filter(i -> i.blockers() > 0 || i.subIssues() > 0)
+                        .filter(i -> !linked.contains(i.id()))
                         .map(Cached.Issue::id)
                         .toList();
         for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, blocked)) {

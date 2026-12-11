@@ -399,7 +399,7 @@ public final class FakeGitHubProjects implements GitHubProjects {
         final String next = stuckCursor != null ? stuckCursor : "i" + to;
         final GitHubGraphQl.ProjectItems page =
                 new GitHubGraphQl.ProjectItems(
-                        all.subList(from, to),
+                        all.subList(from, to).stream().map(item -> limited(item, limits)).toList(),
                         new GitHubGraphQl.PageInfo(more, more ? next : null),
                         COST,
                         all.size());
@@ -408,6 +408,58 @@ public final class FakeGitHubProjects implements GitHubProjects {
             answered.run();
         }
         return page;
+    }
+
+    /**
+     * {@return an item as a page asked with the limits given shows it: its issue's sub-issues and
+     * blockers cut to their first page, with a cursor when more follow}
+     */
+    private static GitHubGraphQl.ProjectItem limited(
+            final GitHubGraphQl.ProjectItem item, final GitHubGraphQl.ItemLimits limits) {
+        final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+        if (issue == null) {
+            return item;
+        }
+        return new GitHubGraphQl.ProjectItem(
+                item.id(),
+                item.archived(),
+                item.updatedAt(),
+                new GitHubGraphQl.BoardIssue(
+                        issue.id(),
+                        issue.databaseId(),
+                        issue.number(),
+                        issue.title(),
+                        issue.body(),
+                        issue.state(),
+                        issue.stateReason(),
+                        issue.updatedAt(),
+                        issue.repository(),
+                        issue.labels(),
+                        issue.parent(),
+                        firstPage(issue.subIssues(), limits.subIssues()),
+                        firstPage(issue.blockedBy(), limits.blockedBy()),
+                        issue.labelsPage(),
+                        issue.issueType(),
+                        issue.closedAt(),
+                        issue.fieldOptions(),
+                        issue.labelCount(),
+                        issue.assignees(),
+                        issue.author(),
+                        issue.authorAssociation()),
+                item.values(),
+                item.valuesPage(),
+                item.valueCount());
+    }
+
+    private static GitHubGraphQl.IssueRefs firstPage(
+            final GitHubGraphQl.IssueRefs refs, final int most) {
+        if (refs.nodes().size() <= most) {
+            return refs;
+        }
+        return new GitHubGraphQl.IssueRefs(
+                refs.nodes().subList(0, most),
+                new GitHubGraphQl.PageInfo(true, "r" + most),
+                refs.totalCount());
     }
 
     /** Runs once an item page's answer stands, before it is returned; null for nothing. */

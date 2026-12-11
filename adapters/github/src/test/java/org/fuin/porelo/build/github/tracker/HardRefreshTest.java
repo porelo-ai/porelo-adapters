@@ -186,15 +186,16 @@ class HardRefreshTest {
     }
 
     @Test
-    void storiesWithMoreSubIssuesThanGitHubReadsInOneRequestAreReadInSmallerRequests() {
+    void storiesOffTheBoardThatGitHubFindsTooCostlyToReadAtOnceAreReadInSmallerRequests() {
         // Harm: GitHub finds a read of a hundred stories with their nested lists too costly, and
-        // every whole read of a board of many stories with sub-issues fails.
+        // every whole read of a board of many stories with sub-issues off the board fails.
         final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new TrackerScene.Built(1), TrackerScene.option("F_status", "Todo"));
         final List<Integer> stories = List.of(10, 20, 30, 40, 50);
         for (final int story : stories) {
             final TrackerScene.Built parent = new TrackerScene.Built(story);
             parent.children = List.of(TrackerScene.ref(story + 2), TrackerScene.ref(story + 1));
-            scene.onBoard(parent, TrackerScene.option("F_status", "Todo"));
+            scene.offBoard(parent);
             for (int child = story + 1; child <= story + 2; child++) {
                 final TrackerScene.Built sub = new TrackerScene.Built(child);
                 sub.parent =
@@ -206,6 +207,12 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
+        assertThat(scene.projects.calls("issueBoard"))
+                .as("the stories' links read by id, in requests GitHub answers at last")
+                .isNotEmpty()
+                .last()
+                .satisfies(
+                        call -> assertThat((List<?>) call.arguments().get(0)).hasSizeLessThan(3));
         for (final int story : stories) {
             final IssueRef parent = new IssueRef("porelo-ai/app#" + story);
             assertThat(
@@ -219,6 +226,139 @@ class HardRefreshTest {
                             new IssueRef("porelo-ai/app#" + (story + 2)),
                             new IssueRef("porelo-ai/app#" + (story + 1)));
         }
+    }
+
+    @Test
+    void aWholeReadOfABoardOfStoriesWithSubIssuesSendsOnlyItsPagesAndLists() {
+        // Harm: a whole read of a large board reads every story's links again, a hundred issues a
+        // request in turn, and takes several times as long as its pages and lists alone.
+        final TrackerScene scene = new TrackerScene(copies);
+        final int stories = 300;
+        final int perStory = 6;
+        int next = stories + 1;
+        for (int number = 1; number <= stories; number++) {
+            final TrackerScene.Built story = new TrackerScene.Built(number);
+            story.type = "Story";
+            final List<TrackerScene.Built> children = new ArrayList<>();
+            for (int child = 0; child < perStory; child++) {
+                final TrackerScene.Built sub = new TrackerScene.Built(next++);
+                sub.parent =
+                        new GitHubGraphQl.IssueParent(story.id, story.number, story.repository);
+                children.add(sub);
+            }
+            // The second sub-issue waits for the first.
+            children.get(1).blockedBy = List.of(TrackerScene.ref(children.get(0).number));
+            // GitHub's order of the sub-issues, which is not their numbers'.
+            story.children =
+                    children.reversed().stream().map(c -> TrackerScene.ref(c.number)).toList();
+            scene.onBoard(story);
+            children.forEach(scene::onBoard);
+        }
+        final int issues = stories * (1 + perStory);
+        final int pages = (issues + 99) / 100;
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(scene.projects.calls("issueBoard"))
+                .as("the links come with the items, none is read by id")
+                .isEmpty();
+        assertThat(scene.requests())
+                .as(
+                        "the fields, a look before and after the items, the item pages, the"
+                                + " organization's issue fields and the repository's list")
+                .isEqualTo(1 + 1 + pages + 1 + 1 + pages);
+        final IssueRef first = new IssueRef("porelo-ai/app#1");
+        assertThat(
+                        scene.tracker
+                                .read(new View.Issues(List.of(first), Set.of()), Progress.NONE)
+                                .issues()
+                                .get(first)
+                                .children())
+                .as("in GitHub's order")
+                .containsExactly(
+                        new IssueRef("porelo-ai/app#306"),
+                        new IssueRef("porelo-ai/app#305"),
+                        new IssueRef("porelo-ai/app#304"),
+                        new IssueRef("porelo-ai/app#303"),
+                        new IssueRef("porelo-ai/app#302"),
+                        new IssueRef("porelo-ai/app#301"));
+        final IssueRef waiting = new IssueRef("porelo-ai/app#302");
+        assertThat(
+                        scene.tracker
+                                .read(new View.Issues(List.of(waiting), Set.of()), Progress.NONE)
+                                .issues()
+                                .get(waiting)
+                                .blockedBy())
+                .containsExactly(new IssueRef("porelo-ai/app#301"));
+    }
+
+    @Test
+    void anItemPageGitHubFindsTooCostlyIsAskedAgainWithFewerItems() {
+        // Harm: GitHub finds a page of a hundred items with their sub-issues and blockers too
+        // costly, and every whole read of the board fails.
+        final TrackerScene scene = new TrackerScene(copies);
+        for (int number = 1; number <= 5; number++) {
+            scene.onBoard(new TrackerScene.Built(number), TrackerScene.option("F_status", "Todo"));
+        }
+        scene.projects.mostItemsPerPage = 2;
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("every item, in the project's order")
+                .containsExactly(
+                        "porelo-ai/app#1",
+                        "porelo-ai/app#2",
+                        "porelo-ai/app#3",
+                        "porelo-ai/app#4",
+                        "porelo-ai/app#5");
+    }
+
+    @Test
+    void aStoryOnTheBoardWhoseItemShowsPartOfItsLinksIsReadByIdWithAllOfThem() {
+        // Harm: a story on the board with more sub-issues or blockers than its item's first page
+        // shows keeps only that page.
+        final TrackerScene scene = new TrackerScene(copies);
+        final TrackerScene.Built story = new TrackerScene.Built(1);
+        story.children = List.of(TrackerScene.ref(4));
+        story.childrenPage = new GitHubGraphQl.PageInfo(true, "c1");
+        story.childrenTotal = 3;
+        story.blockedBy = List.of(TrackerScene.ref(5));
+        scene.onBoard(story, TrackerScene.option("F_status", "Todo"));
+        for (int number = 2; number <= 4; number++) {
+            final TrackerScene.Built child = new TrackerScene.Built(number);
+            child.parent = new GitHubGraphQl.IssueParent(story.id, 1, TrackerScene.REPOSITORY);
+            scene.offBoard(child);
+        }
+        scene.offBoard(new TrackerScene.Built(5));
+        scene.projects.subIssuePages.put(
+                "I_1 c1",
+                new GitHubGraphQl.ListPage<>(
+                        List.of(TrackerScene.ref(3), TrackerScene.ref(2)),
+                        TrackerScene.END,
+                        FakeGitHubProjects.COST));
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        final IssueRef parent = new IssueRef("porelo-ai/app#1");
+        final org.fuin.porelo.issues.api.model.Issue read =
+                scene.tracker
+                        .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
+                        .issues()
+                        .get(parent);
+        assertThat(read.children())
+                .as("every page, in GitHub's order")
+                .containsExactly(
+                        new IssueRef("porelo-ai/app#4"),
+                        new IssueRef("porelo-ai/app#3"),
+                        new IssueRef("porelo-ai/app#2"));
+        assertThat(read.blockedBy()).containsExactly(new IssueRef("porelo-ai/app#5"));
+        assertThat(scene.projects.calls("issueBoard"))
+                .as("the story read by its id")
+                .anySatisfy(
+                        call ->
+                                assertThat(String.valueOf(call.arguments().get(0)))
+                                        .contains("I_1"));
     }
 
     @Test

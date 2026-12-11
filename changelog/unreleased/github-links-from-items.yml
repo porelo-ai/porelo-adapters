@@ -1,0 +1,2 @@
+title: The GitHub adapter's whole board read takes each item's sub-issues and blockers from its page of items instead of reading them again by id.
+type: fixed

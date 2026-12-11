@@ -11,6 +11,12 @@ record ContractCase(String name, String repository, Question question, Expected 
         this(name, "porelo-ai/porelo-frontend", question, expected);
     }
 
+    /** The case whose runs have distinct triggers. */
+    static final String TRIGGERS = "triggers";
+
+    /** The case whose failed job names its failed tests. */
+    static final String FAILED_TESTS = "failed-tests";
+
     static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
     static final String RED = "e95e5cc23d1b979120b3ca160c40a32514f1bd8b";
     static final String GREEN = "3b29f5c2cb4f99760a92de863391ed1964e7f179";
@@ -70,7 +76,7 @@ record ContractCase(String name, String repository, Question question, Expected 
                 build("shared-logs", COMMIT, Build.Logs.ALL, Build.SUCCESS),
                 build("many-runs", COMMIT, Build.Logs.ALL, Build.QUEUED),
                 new ContractCase(
-                        "triggers",
+                        TRIGGERS,
                         "porelo-ai/porelo-adapters",
                         new Commit("997951a163827581d3e30bc8319584a65d4603cc", Build.Logs.FAILURE),
                         new Verdict(Build.SUCCESS)),
@@ -80,7 +86,7 @@ record ContractCase(String name, String repository, Question question, Expected 
                         new Commit("7759386cb7f4df607556bc6bf73713181a45c3d0", Build.Logs.FAILURE),
                         new Verdict(Build.UNKNOWN)),
                 new ContractCase(
-                        "failed-tests",
+                        FAILED_TESTS,
                         "porelo-ai/porelo-adapters",
                         new Commit("2665984cb97ee201e778d0bb91d5191ec0256be4", Build.Logs.FAILURE),
                         new Verdict(Build.FAILURE)),

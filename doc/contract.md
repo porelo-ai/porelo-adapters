@@ -49,6 +49,10 @@ values its fake leads to, and the suite holds the answer to them.
 - **Queued, running and unknown answers have no jobs.**
 - **At most `Build.MOST_JOBS` jobs**, each log at most `Build.TAIL` bytes, all logs together at most
   `Build.MOST_LOG_BYTES`.
+- **The actual `triggers` answer** has at least two distinct run events and at least one job, and every job names
+  a run of that answer by its ID.
+- **The actual `failed-tests` answer** has at least one job whose result is `failure`, that names its failed tests,
+  and whose page is an `https` address.
 
 ### What the adapter's fakes must cover
 

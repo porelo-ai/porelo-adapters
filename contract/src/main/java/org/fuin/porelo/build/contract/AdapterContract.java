@@ -223,6 +223,14 @@ public abstract class AdapterContract {
         if (!(expected instanceof Build wanted)) {
             throw new AssertionError(test.name() + ": the adapter's test expects no build");
         }
+        compareBuild(test, wanted, actual);
+    }
+
+    /**
+     * Holds a build answer to its case: its verdict, its runs and jobs as the adapter's test
+     * expects them, the build API's limits, and what the case itself holds.
+     */
+    static void compareBuild(final ContractCase test, final Build wanted, final Build actual) {
         final ContractCase.Verdict verdict = (ContractCase.Verdict) test.expected();
         assertThat(actual.verdict()).as("%s verdict", test.name()).isEqualTo(verdict.value());
         assertThat(wanted.verdict())
@@ -253,5 +261,6 @@ public abstract class AdapterContract {
         assertThat(bytes)
                 .as("%s total log budget", test.name())
                 .isLessThanOrEqualTo(Build.MOST_LOG_BYTES);
+        CaseEvidence.check(test.name(), actual);
     }
 }

@@ -15,8 +15,8 @@ log. It holds no secret: Porelo reads the forge token from the vault on the host
   the clients send no credential to GitHub's log host.
 - **A changelog entry is one YAML file under `changelog/unreleased/`** with a one-sentence `title` and a `type`.
 - **`./mvnw -B -s settings.xml -Pdocuments test` runs the document checks alone** (check-actions, check-fetches,
-  check-shared, check-citations, check-readmes, check-doc-site, the changelog lint) and no test: no test reads a
-  document.
+  check-shared, check-citations, check-readmes, check-doc-site, the changelog lint) and no test. One test reads a
+  document, in the ordinary build: each adapter's tests hold the adapter columns of `doc/forges.md` to its describe.
 - **Issues are in the repository's GitHub Issues**, each named by its reference there
   (`porelo-ai/porelo-adapters#<number>`); one carried over from the Markdown files keeps its old id (`GH`) as a fixed
   alias.

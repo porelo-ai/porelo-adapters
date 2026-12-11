@@ -5,6 +5,7 @@ nav:
     - Overview: index.md
     - How the adapters answer: adapters.md
     - Contract cases: contract.md
+    - What each forge offers: forges.md
     - Testing against a real forge: acceptance.md
     - Decisions: decisions.md
 validation:

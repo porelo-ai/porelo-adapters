@@ -354,8 +354,8 @@
     <profiles>
         <profile>
             <!-- A change to documents: the root's document checks run in validate (check-actions, check-fetches,
-                 check-shared, check-citations, check-readmes, check-doc-site, the changelog lint); no test reads a
-                 document, so none runs. -->
+                 check-shared, check-citations, check-readmes, check-doc-site, the changelog lint), and no test runs:
+                 the one test that reads a document, the adapters' check of doc/forges.md, runs in the ordinary build. -->
             <id>documents</id>
             <properties>
                 <skipTests>true</skipTests>

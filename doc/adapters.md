@@ -4,7 +4,8 @@ What the GitHub and Forgejo adapters answer, what they need from a token, and ho
 [overview](index.md) says how to install them; the [contract documentation](contract.md) gives the cases
 every adapter is held to.
 
-What each adapter serves is what its describe names:
+What each adapter serves is what its describe names; [what each forge offers](forges.md) sets it beside the calls
+of GitHub, Forgejo, GitLab and Bitbucket Data Center:
 
 | Adapter | Review functions | Build functions |
 |---|---|---|

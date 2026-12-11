@@ -236,6 +236,154 @@
       "status": 402,
       "headers": {},
       "answer": "{\"error\":{\"code\":402,\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "gemini-code-assist-streamed": {
+      "target": "/v1internal:streamGenerateContent?alt=sse",
+      "status": 429,
+      "headers": {},
+      "stream": true,
+      "answer": "data: {\"response\":{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}}\n\n"
+    },
+    "gemini-streamed": {
+      "target": "/v1beta/models/m:streamGenerateContent?alt=sse",
+      "status": 429,
+      "headers": {},
+      "stream": true,
+      "answer": "data: {\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}\n\n"
+    },
+    "anthropic-reset-at-year-9999": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "253402300799"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "gemini-reset-timestamp-with-offset": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"quotaResetTimeStamp\":\"2026-01-01T04:00:00+01:00\"}},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"60s\"}]}}"
+    },
+    "gemini-reset-whole-delay-with-fraction": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"1.000000001s\"}]}}"
+    },
+    "gemini-error-info-without-metadata": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"}]}}"
+    },
+    "anthropic-rejected-forbidden": {
+      "target": "/v1/messages",
+      "status": 403,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "1767229200"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-other-case": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "Rejected"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-payment-required": {
+      "target": "/v1/messages",
+      "status": 402,
+      "headers": {},
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "gemini-payment-required": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 402,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":402,\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "chat-usage-limit-reached": {
+      "target": "/v1/chat/completions",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1767232800}}"
+    },
+    "gemini-server-error": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 503,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-quota-as-bad-request": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 400,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3600s\"}]}}"
+    },
+    "gemini-details-wrong-type": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\",\"details\":{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\"}}}"
+    },
+    "anthropic-zero-reset": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": "0"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "anthropic-padded-reset": {
+      "target": "/v1/messages",
+      "status": 429,
+      "headers": {
+        "anthropic-ratelimit-unified-status": "rejected",
+        "anthropic-ratelimit-unified-reset": " 1767229200"
+      },
+      "answer": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"LIMIT_PRIVATE\"}}"
+    },
+    "chatgpt-fractional-reset": {
+      "target": "/backend-api/codex/responses",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1767232800.5}}"
+    },
+    "gemini-timestamp-past-year-9999": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"quotaResetTimeStamp\":\"+10000-01-01T00:00:00Z\"}}]}}"
+    },
+    "gemini-timestamp-before-1970": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"quotaResetTimeStamp\":\"1969-12-31T00:00:00Z\"}}]}}"
+    },
+    "gemini-timestamp-overlong": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"quotaResetTimeStamp\":\"2026-01-01T03:00:00.000000000000000000000000000000000000000000000000000000000000Z\"}}]}}"
+    },
+    "gemini-zero-delay": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"0s\"}]}}"
+    },
+    "gemini-delay-too-many-digits": {
+      "target": "/v1beta/models/m:generateContent",
+      "status": 429,
+      "headers": {},
+      "answer": "{\"error\":{\"code\":429,\"message\":\"LIMIT_PRIVATE\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"QUOTA_EXHAUSTED\",\"domain\":\"cloudcode-pa.googleapis.com\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"100000000000000000s\"}]}}"
     }
   }
 }

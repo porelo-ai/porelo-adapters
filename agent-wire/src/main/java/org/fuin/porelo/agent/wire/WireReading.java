@@ -151,7 +151,7 @@ final class WireReading {
         final String type = root.get("type") instanceof String s ? s : event;
         if (type.equals("error") || type.equals("response.failed") || root.get("error") != null)
             error = true;
-        if (errorSeen == null && root.get("error") instanceof Map<?, ?> seen) errorSeen = seen;
+        if (errorSeen == null) errorSeen = failure(root);
         switch (format) {
             case "chat_completions" -> chat(root);
             case "responses" -> responses(root, type);
@@ -357,40 +357,51 @@ final class WireReading {
      */
     private @Nullable Limit limit(List<String> events) {
         if (status < 400) return null;
-        if (format.equals("messages")) {
-            if (status != 429 || !"rejected".equals(headers.get(UsageReaders.UNIFIED_STATUS)))
-                return null;
-            return new Limit(epoch(headers.get(UsageReaders.UNIFIED_RESET)));
-        }
-        if ((format.equals("chat_completions") || format.equals("responses")) && status == 402)
-            return new Limit(null);
+        return switch (format) {
+            case "messages" -> messagesLimit();
+            case "chat_completions", "responses" -> openAiLimit(events);
+            case "gemini" -> status == 429 ? geminiLimit(errorObject(events)) : null;
+            default -> null;
+        };
+    }
+
+    /** Anthropic says its unified limit rejected the request in a header beside a 429. */
+    private @Nullable Limit messagesLimit() {
+        if (status != 429 || !"rejected".equals(headers.get(UsageReaders.UNIFIED_STATUS)))
+            return null;
+        return new Limit(epoch(headers.get(UsageReaders.UNIFIED_RESET)));
+    }
+
+    /** A spent balance on either OpenAI format, or the ChatGPT backend's usage limit. */
+    private @Nullable Limit openAiLimit(List<String> events) {
+        if (status == 402) return new Limit(null);
         if (status != 429) return null;
         final Map<?, ?> failure = errorObject(events);
-        if (format.equals("chat_completions") || format.equals("responses")) {
-            if (named(failure, "insufficient_quota")) return new Limit(null);
-            if (!format.equals("responses") || !named(failure, "usage_limit_reached")) return null;
-            final @Nullable Instant at = epoch(numeric(failure.get("resets_at")));
-            return new Limit(at != null ? at : later(numeric(failure.get("resets_in_seconds"))));
+        if (named(failure, "insufficient_quota")) return new Limit(null);
+        if (!format.equals("responses") || !named(failure, "usage_limit_reached")) return null;
+        final @Nullable Instant at = epoch(numeric(failure.get("resets_at")));
+        return new Limit(at != null ? at : later(numeric(failure.get("resets_in_seconds"))));
+    }
+
+    /** Google's exhausted quota, its reset by time stamp first, then by delay. */
+    private @Nullable Limit geminiLimit(Map<?, ?> failure) {
+        if (!"RESOURCE_EXHAUSTED".equals(failure.get("status"))) return null;
+        @Nullable Map<?, ?> quota = null;
+        @Nullable Instant retry = null;
+        for (final Object each : array(failure.get("details"))) {
+            final Map<?, ?> detail = object(each);
+            final Object kind = detail.get("@type");
+            if ("type.googleapis.com/google.rpc.ErrorInfo".equals(kind)
+                    && "QUOTA_EXHAUSTED".equals(detail.get("reason"))
+                    && quota == null) quota = object(detail.get("metadata"));
+            if ("type.googleapis.com/google.rpc.RetryInfo".equals(kind) && retry == null)
+                retry = later(delay(detail.get("retryDelay")));
         }
-        if (format.equals("gemini") && "RESOURCE_EXHAUSTED".equals(failure.get("status"))) {
-            @Nullable Map<?, ?> quota = null;
-            @Nullable Instant retry = null;
-            for (final Object each : array(failure.get("details"))) {
-                final Map<?, ?> detail = object(each);
-                final Object kind = detail.get("@type");
-                if ("type.googleapis.com/google.rpc.ErrorInfo".equals(kind)
-                        && "QUOTA_EXHAUSTED".equals(detail.get("reason"))
-                        && quota == null) quota = object(detail.get("metadata"));
-                if ("type.googleapis.com/google.rpc.RetryInfo".equals(kind) && retry == null)
-                    retry = later(delay(detail.get("retryDelay")));
-            }
-            if (quota == null) return null;
-            @Nullable Instant resets = timestamp(quota.get("quotaResetTimeStamp"));
-            if (resets == null) resets = retry;
-            if (resets == null) resets = later(delay(quota.get("quotaResetDelay")));
-            return new Limit(resets);
-        }
-        return null;
+        if (quota == null) return null;
+        @Nullable Instant resets = timestamp(quota.get("quotaResetTimeStamp"));
+        if (resets == null) resets = retry;
+        if (resets == null) resets = later(delay(quota.get("quotaResetDelay")));
+        return new Limit(resets);
     }
 
     /**
@@ -401,13 +412,19 @@ final class WireReading {
         try {
             Object root = Json.parseDecimals(String.join("", events));
             if (root instanceof List<?> list && list.size() == 1) root = list.get(0);
-            final Map<?, ?> body = object(root);
-            if (body.get("error") instanceof Map<?, ?> found) return found;
-            if (object(body.get("response")).get("error") instanceof Map<?, ?> found) return found;
+            final @Nullable Map<?, ?> found = failure(object(root));
+            if (found != null) return found;
         } catch (RuntimeException | StackOverflowError ex) {
             // A streamed body is no JSON document; its events were read already.
         }
         return errorSeen == null ? Map.of() : errorSeen;
+    }
+
+    /** Returns a body's error object, also inside Code Assist's wrapper, else null. */
+    private static @Nullable Map<?, ?> failure(Map<?, ?> body) {
+        if (body.get("error") instanceof Map<?, ?> found) return found;
+        if (object(body.get("response")).get("error") instanceof Map<?, ?> found) return found;
+        return null;
     }
 
     private static boolean named(Map<?, ?> failure, String name) {
@@ -437,7 +454,7 @@ final class WireReading {
                 final long n = Long.parseLong(text);
                 return n > 0 ? n : null;
             }
-            if (value instanceof BigDecimal n && n.signum() > 0 && n.precision() <= 64) {
+            if (value instanceof BigDecimal n && n.signum() > 0) {
                 return n.longValueExact();
             }
         } catch (ArithmeticException ex) {

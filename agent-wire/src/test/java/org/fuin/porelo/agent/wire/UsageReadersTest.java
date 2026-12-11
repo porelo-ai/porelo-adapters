@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -428,15 +429,17 @@ class UsageReadersTest {
         final Map<?, ?> cases =
                 (Map<?, ?>) ((Map<?, ?>) Json.parse(fixture("limits.json"))).get("cases");
         final Map<?, ?> each = (Map<?, ?>) Objects.requireNonNull(cases.get(name), name);
-        final Map<String, String> headers = new java.util.LinkedHashMap<>();
+        final Map<String, String> headers = new LinkedHashMap<>();
         ((Map<?, ?>) each.get("headers"))
                 .forEach((key, value) -> headers.put((String) key, (String) value));
+        final boolean stream = Boolean.TRUE.equals(each.get("stream"));
+        final String answer = (String) each.get("answer");
         return Objects.requireNonNull(
                 UsageReaders.read(
                         (String) each.get("target"),
                         "{}",
-                        false,
-                        List.of((String) each.get("answer")),
+                        stream,
+                        stream ? blocks(answer) : List.of(answer),
                         ((Number) each.get("status")).intValue(),
                         headers,
                         NOW));
@@ -455,6 +458,12 @@ class UsageReadersTest {
         "gemini-reset-timestamp, 2026-01-01T03:00:00Z",
         "gemini-reset-timestamp-not-iso, 2026-01-01T01:00:00Z",
         "gemini-reset-delay-in-metadata, 2026-01-01T02:00:00Z",
+        "gemini-code-assist-streamed, 2026-01-01T01:00:00Z",
+        "gemini-streamed, 2026-01-01T01:00:00Z",
+        "anthropic-reset-at-year-9999, 9999-12-31T23:59:59Z",
+        "gemini-reset-timestamp-with-offset, 2026-01-01T03:00:00Z",
+        "gemini-reset-whole-delay-with-fraction, 2026-01-01T00:00:02Z",
+        "gemini-error-info-without-metadata, ''",
         "openrouter-spent-balance, ''",
         "openrouter-responses-spent-balance, ''",
         "openai-chat-insufficient-quota, ''",
@@ -485,7 +494,15 @@ class UsageReadersTest {
                 "gemini-without-error-info",
                 "gemini-body-not-json",
                 "openai-chat-rate-limit",
-                "chat-forbidden"
+                "chat-forbidden",
+                "anthropic-rejected-forbidden",
+                "anthropic-other-case",
+                "anthropic-payment-required",
+                "gemini-payment-required",
+                "chat-usage-limit-reached",
+                "gemini-server-error",
+                "gemini-quota-as-bad-request",
+                "gemini-details-wrong-type"
             })
     void anyOtherAnswerSaysNothingAboutALimit(final String name) throws IOException {
         final var usage = limitCase(name);
@@ -502,7 +519,15 @@ class UsageReadersTest {
                 "anthropic-reset-beyond-instant",
                 "chatgpt-reset-as-text",
                 "chatgpt-reset-huge",
-                "gemini-delay-not-seconds"
+                "gemini-delay-not-seconds",
+                "anthropic-zero-reset",
+                "anthropic-padded-reset",
+                "chatgpt-fractional-reset",
+                "gemini-timestamp-past-year-9999",
+                "gemini-timestamp-before-1970",
+                "gemini-timestamp-overlong",
+                "gemini-zero-delay",
+                "gemini-delay-too-many-digits"
             })
     void aResetOutOfShapeLeavesTheLimitWithoutAReset(final String name) throws IOException {
         final var usage = limitCase(name);
@@ -540,5 +565,24 @@ class UsageReadersTest {
                 .as("the unified status and reset, and nothing that can carry a credential")
                 .containsExactly(
                         "anthropic-ratelimit-unified-status", "anthropic-ratelimit-unified-reset");
+    }
+
+    @Test
+    void aLimitAnswerThatCarriesCountsKeepsThem() {
+        final var usage =
+                UsageReaders.read(
+                        "/v1/responses",
+                        "{}",
+                        false,
+                        List.of(
+                                "{\"usage\":{\"input_tokens\":9,\"output_tokens\":0},"
+                                        + "\"error\":{\"code\":\"insufficient_quota\"}}"),
+                        429,
+                        Map.of(),
+                        NOW);
+        assertThat(usage).as("a generating target is read").isNotNull();
+        assertThat(usage.limitReached()).as("a spent balance").isTrue();
+        assertThat(usage.input()).as("counts read as before").isEqualTo(9L);
+        assertThat(usage.error()).as("an error body").isTrue();
     }
 }

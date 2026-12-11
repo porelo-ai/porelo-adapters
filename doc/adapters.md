@@ -519,6 +519,10 @@ The administration service writes with the token as it does at GitHub, each writ
   refused before a request, so the token never crosses a network in the clear.
 - **A Forgejo on http at the loopback interface** opens the task's pull request and finds the open one of a
   branch, but its review is not read: the review contract names a pull request's repository by https only.
+- **Its describe names the same instances** as git addresses: `https://<host>/`, and `http://127.0.0.1:<port>/`,
+  `http://[::1]:<port>/` and `http://localhost:<port>/` for a host's own Forgejo at any port, so Porelo takes a
+  credential for such an instance; no other host is named over http. Such an instance gives no git transport, since
+  Porelo's git takes only ssh and https addresses: the form serves the instance's lookup and its credential alone.
 
 #### Signing in at Forgejo
 

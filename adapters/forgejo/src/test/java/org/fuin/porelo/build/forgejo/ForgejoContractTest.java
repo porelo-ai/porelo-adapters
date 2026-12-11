@@ -34,7 +34,11 @@ class ForgejoContractTest extends AdapterContract {
     protected AdapterDescription declared() {
         return AdapterDescription.of(
                         "forgejo",
-                        List.of("https://<host>/"),
+                        List.of(
+                                "https://<host>/",
+                                "http://127.0.0.1:<port>/",
+                                "http://[::1]:<port>/",
+                                "http://localhost:<port>/"),
                         AdapterDescription.Service.of(
                                 ForgeContracts.REVIEW,
                                 List.of("token"),

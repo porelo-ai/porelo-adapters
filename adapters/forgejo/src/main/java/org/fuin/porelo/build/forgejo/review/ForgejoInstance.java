@@ -13,6 +13,12 @@ import java.util.Locale;
  */
 public final class ForgejoInstance {
 
+    /**
+     * The hosts of the loopback interface, where a host's own Forgejo answers over http, in lower
+     * case and an IPv6 address in brackets.
+     */
+    public static final List<String> LOOPBACK = List.of("127.0.0.1", "[::1]", "localhost");
+
     private ForgejoInstance() {}
 
     /**
@@ -61,6 +67,6 @@ public final class ForgejoInstance {
      * @return Whether it is {@code 127.0.0.1}, {@code [::1]} or {@code localhost}.
      */
     public static boolean loopback(String host) {
-        return List.of("127.0.0.1", "[::1]", "localhost").contains(host);
+        return LOOPBACK.contains(host);
     }
 }

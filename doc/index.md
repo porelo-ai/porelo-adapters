@@ -49,14 +49,15 @@ The Forgejo adapter answers on one line, shown here wrapped:
     {"name": "admin", "contract": "Admin", "version": 1,
      "functions": ["deploy-keys", "repository-create"], "credentialKinds": ["token"]}
   ],
-  "git": {"addresses": ["https://<host>/"]}
+  "git": {"addresses": ["https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/",
+                        "http://localhost:<port>/"]}
 }
 ```
 
 | Adapter | Review functions | Build functions | Git addresses |
 |---|---|---|---|
 | `github` | `read`, `open`, `comment`, `thread-open`, `thread-resolve`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/`, `ssh://git@<host>/`, `https://github.com/`, `ssh://git@github.com/` |
-| `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/` |
+| `forgejo` | `read`, `open`, `thread-open`, `account`, `sign-in`, `list`, `close`, `fork` | `read-status`, `read-log` | `https://<host>/`, `http://127.0.0.1:<port>/`, `http://[::1]:<port>/`, `http://localhost:<port>/` |
 
 | Adapter | Directory functions | Administration functions |
 |---|---|---|
@@ -66,8 +67,10 @@ The Forgejo adapter answers on one line, shown here wrapped:
 The `github` adapter also serves the issues service (contract `Issues`, version 1) with `read`, `create`, `edit`,
 `comment`, `board`, `labels`, `label-edit`, `account` and `sign-in`; the `forgejo` adapter serves none.
 
-`https://<host>/` stands for the forge instance's own host. Neither adapter approves or merges a pull request; a
-function an adapter leaves out is answered `NotSupported` before its forge is asked anything.
+`<host>` stands for the forge instance's own host and `<port>` for its own port: the `forgejo` adapter also covers
+a host's own Forgejo over http on the loopback interface, at any port, and no other host over http. Neither adapter
+approves or merges a pull request; a function an adapter leaves out is answered `NotSupported` before its forge is
+asked anything.
 
 The `github` adapter also names `github.com`, so Porelo gives an address there to it alone; the `forgejo` adapter
 covers any host.

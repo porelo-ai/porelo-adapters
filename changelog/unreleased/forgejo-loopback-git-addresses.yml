@@ -1,0 +1,2 @@
+title: The Forgejo adapter's describe names a host's own Forgejo over http on the loopback interface, at any port, as an instance.
+type: fixed

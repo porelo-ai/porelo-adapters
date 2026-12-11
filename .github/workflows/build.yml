@@ -162,7 +162,7 @@ jobs:
                           "build": ("Build", 3, {"read-status", "read-log"}),
                           "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "repositories", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
-                          "git": {"https://<host>/"},
+                          "git": {"https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/", "http://localhost:<port>/"},
                           "keySettingsPage": "user/settings/keys",
                           "ciPaths": [".forgejo/workflows/", ".gitea/workflows/", ".github/workflows/", ".github/actions/"],
                           "apiAliases": [],

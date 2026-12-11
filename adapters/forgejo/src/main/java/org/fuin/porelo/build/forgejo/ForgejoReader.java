@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
@@ -21,6 +22,7 @@ import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.forgejo.admin.ForgejoAdmin;
 import org.fuin.porelo.build.forgejo.directory.ForgejoDirectory;
+import org.fuin.porelo.build.forgejo.review.ForgejoInstance;
 import org.fuin.porelo.build.forgejo.review.ForgejoPullRequests;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
 import org.fuin.porelo.build.http.Transport;
@@ -44,11 +46,22 @@ import org.jspecify.annotations.Nullable;
 public final class ForgejoReader
         implements BuildReader, PullRequestsServing, DirectoryServing, AdminServing {
 
+    /**
+     * Where its instances host git: any host over https, and a host's own Forgejo over http on the
+     * loopback interface at any port, the only place a token travels over http.
+     */
+    static final List<String> GIT_ADDRESSES =
+            Stream.concat(
+                            Stream.of("https://<host>/"),
+                            ForgejoInstance.LOOPBACK.stream()
+                                    .map(host -> "http://" + host + ":<port>/"))
+                    .toList();
+
     /** What this adapter serves. */
     static final AdapterDescription DESCRIPTION =
             AdapterDescription.of(
                             "forgejo",
-                            List.of("https://<host>/"),
+                            GIT_ADDRESSES,
                             AdapterDescription.Service.of(
                                     ForgeContracts.REVIEW,
                                     List.of("token"),

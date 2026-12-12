@@ -259,8 +259,8 @@ interface's plain issues, and a field's options in GitHub's own words.
   form names no part as unchanged.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
-  them apart. It answers from the cache after a soft refresh, after a restart from the cache's file too. `Reload`
-  answers the same after a hard refresh, for a reload a person asks for alone. `ChangedSince` answers what changed since a token across the same three, and the issues that left
+  them apart. It answers from the cache alone and asks GitHub nothing, after a restart from the cache's file too.
+  `Reload` answers the same after a hard refresh, for a reload a person asks for alone. `ChangedSince` answers what changed since a token across the same three, and the issues that left
   them. `Schema` answers the board's fields and `Unlisted` the open issues of the board's repositories that are no
   items. `Issues` answers named issues and the issues around them; one the cache does not hold, or one a write left
   unclear, is read from GitHub with the rest, a hundred a request. `Comments` reads an issue's comments and `Labels` a
@@ -295,9 +295,11 @@ field definitions, the blockers of every issue that has any, and the parents and
 repositories, at most four reads at once. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
-refresh is logged in one line with its project, its length and its cause. Every other call answers from the cache
-after a soft refresh, so a caller that asks `Schema` and then `WholeBoard` reads the project from GitHub once, and an
-adapter started anew answers `WholeBoard` from its file with the quick check and the reads of what moved.
+refresh is logged in one line with its project, its length and its cause. Once loaded, the cache is the source: every
+other view answers from it alone, `WholeBoard` and `Schema` included, so a caller that asks `Schema` and then
+`WholeBoard` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without
+a request. GitHub is asked only by the soft refresh, which runs for `ChangedSince` and as one quick check before a
+batch is executed.
 
 A read GitHub gives no answer to, or answers with a server error, is sent again twice, 2 s and then 8 s later, as long as the
 call's deadline allows, and each time is logged in one line with GitHub's words; a refusal for the rate is never sent again early, and a write is never sent again blind.

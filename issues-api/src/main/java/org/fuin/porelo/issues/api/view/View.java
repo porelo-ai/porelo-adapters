@@ -14,10 +14,10 @@ import org.fuin.porelo.issues.api.model.ScopeRef;
  * One thing a caller wants read, said as what it needs and never as a request to the tracker. Every
  * view is answered whole.
  *
- * <p>The views of the board answer from the implementation's cache of it: {@link WholeBoard} and
- * {@link ChangedSince} bring the cache up to date first, {@link Reload} throws the cache away and
- * reads the board anew, and {@link Unlisted}, {@link Issues} and {@link BoardSchema} answer an
- * issue or a field as the cache holds it, as fresh as the last refresh or write that took it.
+ * <p>The views of the board answer from the implementation's cache of it: {@link ChangedSince}
+ * brings the cache up to date first, {@link Reload} throws the cache away and reads the board anew,
+ * and {@link WholeBoard}, {@link Unlisted}, {@link Issues} and {@link BoardSchema} answer an issue
+ * or a field as the cache holds it, as fresh as the last refresh or write that took it.
  *
  * @param <R> the view's answer
  */
@@ -30,8 +30,8 @@ public sealed interface View<R> {
     record BoardSchema() implements View<Schema> {}
 
     /**
-     * The whole board, for every whole read but a person's reload: the cache brought up to date by
-     * a soft refresh answers it, with a token that is the cache time of that answer. Only a cache
+     * The whole board, for every whole read but a person's reload: the cache answers it alone,
+     * asking the tracker nothing, with a token that is the cache time of that answer. Only a cache
      * that holds nothing, or one whose data structures changed version, is read anew first, as
      * {@link Reload} reads it. It covers the board's items, the open issues of the board's scopes
      * that are no items, and the issues off the board that an item waits on; {@link

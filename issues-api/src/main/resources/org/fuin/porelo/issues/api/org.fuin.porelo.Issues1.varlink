@@ -5,11 +5,11 @@
 # as IssueTrackers.open(access, board) binds it. Functions: read (Schema, WholeBoard, Reload, Issues, ChangedSince),
 # unlisted (Unlisted), comments (Comments), labels (Labels), execute (Execute); read is mandatory.
 # The adapter alone owns its durable cache of the board, each issue in it with its cache time, and the one
-# rate-limit gate. Reload is a hard refresh, for a person's reload alone; WholeBoard and ChangedSince are soft ones,
-# a cache that holds nothing read anew first; Schema, Unlisted and Issues answer from the cache, Issues reading
+# rate-limit gate. Reload is a hard refresh, for a person's reload alone; ChangedSince is a soft one; WholeBoard,
+# Schema, Unlisted and Issues answer from the cache, a cache that holds nothing read anew first, Issues reading
 # from the tracker only an issue the cache does not hold or one an unclear write left. A change token holds a cache
-# time; the caller keeps it beside its board and passes it back, never judging it. A change token from before the last hard refresh, or one the adapter never gave, is answered whole from the
-# cache, never with an error.
+# time; the caller keeps it beside its board and passes it back, never judging it. A change token from before the
+# last hard refresh, or one the adapter never gave, is answered whole from the cache, never with an error.
 interface org.fuin.porelo.Issues1
 
 type Access (api: ?string, token: string)
@@ -19,8 +19,8 @@ type Access (api: ?string, token: string)
 method Schema(access: Access, board: string) -> (schema: Schema)
 # WholeBoard and ChangedSince cover the board's items, the open issues of the board's scopes that are no items,
 # and the issues off the board that an item waits on; Issue.onBoard tells them apart.
-# WholeBoard answers the board from the cache after a soft refresh, with a token that is the cache time of the
-# answer; a cache that holds nothing, or one whose data structures changed version, is read anew first.
+# WholeBoard answers the board from the cache alone, asking the tracker nothing, with a token that is the cache
+# time of the answer; a cache that holds nothing, or one whose data structures changed version, is read anew first.
 method WholeBoard(access: Access, board: string) -> (issues: []Issue, read: int, continues: bool, token: ?string)
 # The hard refresh, for a person's reload alone: throws the cache away, reads every repository's issues, the project's
 # items with their values, the project fields and the organization's issue field definitions anew into it, and

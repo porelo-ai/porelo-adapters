@@ -107,7 +107,7 @@ class HardRefreshTest {
     }
 
     @Test
-    void aSecondWholeBoardAnswersFromTheCacheAndAReloadReadsGitHubAgain() {
+    void aSecondWholeBoardAnswersFromTheCacheAloneAndAReloadReadsGitHubAgain() {
         // Harm: every whole read of a large board reads all its pages anew for minutes, or a
         // person's reload answers from the cache and never shows what changed on GitHub.
         final TrackerScene scene = scene();
@@ -115,11 +115,12 @@ class HardRefreshTest {
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
         final int pages = scene.projects.calls("projectItems").size();
 
+        final int asked = scene.requests();
         final BoardContent again = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
-        assertThat(scene.projects.calls("projectItems"))
-                .as("the second whole read reads no item page")
-                .hasSize(pages);
+        assertThat(scene.requests())
+                .as("a whole read on a warm cache asks GitHub nothing")
+                .isEqualTo(asked);
         assertThat(refs(again.issues()))
                 .as("the board from the cache")
                 .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
@@ -132,7 +133,7 @@ class HardRefreshTest {
     }
 
     @Test
-    void aWholeBoardAfterARestartAnswersFromTheCacheFileAndSendsNoItemPage() {
+    void aWholeBoardAfterARestartAnswersFromTheCacheFileAndAsksGitHubNothing() {
         // Harm: each start of the planner reads a large board whole for minutes, although the
         // cache file holds it.
         final TrackerScene scene = scene();
@@ -141,35 +142,16 @@ class HardRefreshTest {
         final int pages = scene.projects.calls("projectItems").size();
         assertThat(pages).as("the first read reads the pages").isPositive();
 
+        final int asked = scene.requests();
         final BoardContent after = scene.restarted().read(new View.WholeBoard(), Progress.NONE);
 
-        assertThat(scene.projects.calls("projectItems"))
-                .as("the restarted process reads no item page")
-                .hasSize(pages);
+        assertThat(scene.requests())
+                .as("the restarted process answers from the cache file and asks GitHub nothing")
+                .isEqualTo(asked);
         assertThat(refs(after.issues()))
                 .as("the board from the cache file")
                 .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
         assertThat(after.issues().get(0).column()).isEqualTo("Todo");
-    }
-
-    @Test
-    void aWholeBoardWhoseSoftRefreshCannotReadARepositoryFailsInsteadOfAnsweringItAsItWas() {
-        // Harm: a whole read answers a repository's issues as they were before, with a fresh token,
-        // and the caller takes the stale board as the whole picture.
-        final TrackerScene scene = scene();
-        scene.quiet();
-        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
-        // GitHub's quick check no longer shows the repository.
-        scene.rest.openIssues.clear();
-
-        assertThatThrownBy(() -> scene.tracker.read(new View.WholeBoard(), Progress.NONE))
-                .as("the repository's failure is answered")
-                .isInstanceOfSatisfying(
-                        org.fuin.porelo.issues.api.TrackerException.class,
-                        e ->
-                                assertThat(e.failure())
-                                        .isInstanceOf(
-                                                org.fuin.porelo.issues.api.Failure.NotFound.class));
     }
 
     @Test

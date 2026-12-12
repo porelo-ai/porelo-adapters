@@ -299,29 +299,12 @@ public final class GitHubIssueTracker implements IssueTracker {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
-            if (cache.loaded()) {
-                // The cache, from this process or from its file after a restart, answers once the
-                // quick check and the reads of what moved have brought it up to date.
-                final Map<
-                                org.fuin.porelo.issues.api.model.ScopeRef,
-                                org.fuin.porelo.issues.api.Failure>
-                        failed =
-                                SoftRefresh.run(
-                                        calls.start(access),
-                                        pace,
-                                        References.project(board.value()),
-                                        cache,
-                                        sleeper);
-                if (!failed.isEmpty()) {
-                    // A whole answer has no place for a repository it could not bring up to date:
-                    // what was read is kept, and the read fails as a hard refresh would.
-                    caches.save(key, cache);
-                    throw new org.fuin.porelo.issues.api.TrackerException(
-                            failed.values().iterator().next());
-                }
-            } else {
+            // The cache, from this process or from its file after a restart, is the source: it
+            // answers alone, and GitHub is asked only by a poll's soft refresh or before a write.
+            if (!cache.loaded()) {
                 hardRefresh(access, key, cache, "no cache was held", progress);
             }
+            // The answer's token is a cache time handed out, kept in the file for a restart.
             final BoardContent answer = cache.board();
             caches.save(key, cache);
             return answer;

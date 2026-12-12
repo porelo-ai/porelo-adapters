@@ -480,6 +480,104 @@ class CacheTest {
                 .contains(new IssueRef("acme/app#2"));
     }
 
+    private static Cached.Issue retitled(
+            final Cached.Issue issue, final String title, final String updatedAt) {
+        return new Cached.Issue(
+                issue.id(),
+                issue.repository(),
+                issue.number(),
+                issue.databaseId(),
+                issue.url(),
+                title,
+                issue.body(),
+                issue.state(),
+                issue.stateReason(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                issue.author(),
+                issue.authorStanding(),
+                updatedAt,
+                issue.closedAt(),
+                issue.comments(),
+                issue.own(),
+                issue.parent(),
+                issue.blockedBy(),
+                issue.children(),
+                issue.subIssues(),
+                issue.blockers(),
+                issue.outside(),
+                issue.at());
+    }
+
+    private static Cached.Item moved(final String issue, final String option, final String at) {
+        return new Cached.Item(
+                "I-" + issue,
+                issue,
+                false,
+                at,
+                List.of(new Cached.Value("F1", option, option, null, at)));
+    }
+
+    private static final String WRITTEN_AT = "2026-12-09T12:00:00Z";
+
+    /** A cache that took the adapter's own answered write of A: its title and column. */
+    private static Cache written() {
+        final Cache cache = filled(new Clock());
+        cache.put(
+                retitled(Objects.requireNonNull(cache.issue("A")), "Written", WRITTEN_AT),
+                moved("A", "Done", WRITTEN_AT));
+        return cache;
+    }
+
+    @Test
+    void aSoftReadThatLagsBehindTheAdaptersOwnWriteNeverPutsTheStateBeforeItBack() {
+        // Harm: a planner that trusts every read after its write shows the state before it.
+        final Cache cache = written();
+        final Cached.Issue before =
+                retitled(issue("A", 1, "open"), "Issue 1", "2026-12-09T10:00:00Z");
+
+        cache.put(before, item("A", "Todo"));
+        cache.keep(before);
+        cache.putItem(item("A", "Todo"));
+
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("the written title stays")
+                .isEqualTo("Written");
+        assertThat(Objects.requireNonNull(cache.item("A")).values().getFirst().optionId())
+                .as("the written column stays")
+                .isEqualTo("Done");
+        cache.put(retitled(before, "Later", "2026-12-09T13:00:00Z"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("a later change is taken")
+                .isEqualTo("Later");
+    }
+
+    @Test
+    void aHardRefreshThatLagsBehindTheAdaptersOwnWriteKeepsTheWrittenCopies() {
+        // Harm: a reload right after a write shows the state before it.
+        final Cache cache = written();
+
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(issue("A", 1, "open"), issue("B", 2, "open")),
+                List.of(item("A", "Todo")));
+
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("the written title stays")
+                .isEqualTo("Written");
+        assertThat(Objects.requireNonNull(cache.item("A")).values().getFirst().optionId())
+                .as("the written column stays")
+                .isEqualTo("Done");
+        assertThat(Objects.requireNonNull(cache.issue("B")).title())
+                .as("the others as read")
+                .isEqualTo("Issue 2");
+    }
+
     @Test
     void anIssueThatEntersAfterAnAnswerIsFoundByItsReference() {
         final Cache cache = filled(new Clock());

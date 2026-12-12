@@ -1,0 +1,2 @@
+title: The GitHub adapter never lets a GitHub read that lags behind its own answered write put the state before that write back into its cache.
+type: fixed

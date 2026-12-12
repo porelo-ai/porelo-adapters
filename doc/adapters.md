@@ -287,6 +287,10 @@ check and an adapter started anew answers without reading the board again.
   never at or before a time already handed out, even when that clock stands still or goes back, also after a restart.
   A change token is `t1:<cacheId>:<ms>`, the cache's id and the latest cache time handed out, so a change that enters
   the cache after an answer always lies after that answer's token.
+- **A read never puts an older state back.** An issue or item read from GitHub whose `updatedAt` lies before that of
+  the copy the cache holds, such as the adapter's own answered write while GitHub's reads lag behind it, leaves the
+  copy held, in a soft refresh and a hard refresh alike, so a read that begins after a write ended never answers the
+  state before it.
 - **`ChangedSince` answers the issues whose cache time lies after the token's.** A token from before the last hard
   refresh, of another cache or of another form is answered `whole`, never an error.
 - **An answer costs linear time in the board's issues.** The cache keeps an index of each issue's children and of

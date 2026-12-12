@@ -203,10 +203,25 @@ final class Cache {
         this.issueFields = List.copyOf(issueFields);
         this.repositories.clear();
         repositories.forEach(r -> this.repositories.put(r.repository(), r));
+        // A read that lags behind a copy the cache holds, such as the adapter's own answered write,
+        // never puts the older state back.
+        final Map<String, Cached.Issue> heldIssues = new HashMap<>(issues);
+        final Map<String, Cached.Item> heldItems = new HashMap<>(this.items);
         issues.clear();
-        read.forEach(i -> issues.put(i.id(), i.at(at)));
+        for (final Cached.Issue issue : read) {
+            final Cached.@Nullable Issue held = heldIssues.get(issue.id());
+            issues.put(
+                    issue.id(),
+                    (held != null && older(issue.updatedAt(), held.updatedAt()) ? held : issue)
+                            .at(at));
+        }
         this.items.clear();
-        items.forEach(i -> this.items.put(i.issue(), i));
+        for (final Cached.Item item : items) {
+            final Cached.@Nullable Item held = heldItems.get(item.issue());
+            this.items.put(
+                    item.issue(),
+                    held != null && older(item.updatedAt(), held.updatedAt()) ? held : item);
+        }
         this.itemCount = itemCount;
         itemsComparedAt = at;
         left.clear();
@@ -225,8 +240,16 @@ final class Cache {
      * @return The cache time it carries.
      */
     synchronized long put(final Cached.Issue issue, final Cached.@Nullable Item item) {
+        final Cached.@Nullable Issue held = issues.get(issue.id());
+        if (held != null && older(issue.updatedAt(), held.updatedAt())) {
+            // A read that lags behind the copy held, such as the adapter's own answered write.
+            if (item != null) {
+                putItem(item);
+            }
+            return held.at();
+        }
         final long at = stamp();
-        final Cached.@Nullable Issue before = issues.get(issue.id());
+        final Cached.@Nullable Issue before = held;
         if (before != null) {
             touchAround(before, issue, at);
         } else if (issue.parent() != null) {
@@ -249,12 +272,25 @@ final class Cache {
      */
     synchronized void keep(final Cached.Issue issue) {
         final Cached.@Nullable Issue before = issues.get(issue.id());
+        if (before != null && older(issue.updatedAt(), before.updatedAt())) {
+            return;
+        }
         final Cached.Issue kept = issue.at(before == null ? stamp() : before.at());
         if (kept.equals(before)) {
             return;
         }
         issues.put(issue.id(), kept);
         dirty = true;
+    }
+
+    /**
+     * {@return whether GitHub's time of a copy read lies before that of the copy the cache holds:
+     * the read lags behind it, and never replaces it}
+     */
+    private static boolean older(final @Nullable String read, final @Nullable String held) {
+        return read != null
+                && held != null
+                && java.time.Instant.parse(read).isBefore(java.time.Instant.parse(held));
     }
 
     /**
@@ -267,6 +303,11 @@ final class Cache {
         final Cached.@Nullable Issue issue = issues.get(item.issue());
         if (issue == null) {
             return 0;
+        }
+        final Cached.@Nullable Item held = items.get(item.issue());
+        if (held != null && older(item.updatedAt(), held.updatedAt())) {
+            // A read that lags behind the item held, such as the adapter's own answered write.
+            return issue.at();
         }
         items.put(item.issue(), item);
         final long at = stamp();

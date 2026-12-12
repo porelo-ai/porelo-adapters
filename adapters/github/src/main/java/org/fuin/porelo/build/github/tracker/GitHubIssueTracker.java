@@ -204,6 +204,7 @@ public final class GitHubIssueTracker implements IssueTracker {
                     switch (view) {
                         case View.BoardSchema schema -> schema(access);
                         case View.WholeBoard whole -> wholeBoard(access, progress);
+                        case View.Reload reload -> reload(access, progress);
                         case View.Unlisted unlisted -> unlisted(access, progress);
                         case View.Issues named -> named(access, named, progress);
                         case View.ChangedSince changed -> changedSince(access, changed.since());
@@ -242,7 +243,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             call = calls.start(access);
             final References.Project project = References.project(board.value());
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE, true);
+                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE);
             } else {
                 // The quick check, then what moved: expectations are checked on the board as it is.
                 SoftRefresh.run(call, pace, project, cache, sleeper);
@@ -298,25 +299,42 @@ public final class GitHubIssueTracker implements IssueTracker {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
-            if (cache.takeFilledUnasked()) {
-                // A whole read's schema read just filled an empty cache from GitHub: reading
-                // the project again would take as long for nothing new, the quick check catches up.
-                SoftRefresh.run(
-                        calls.start(access),
-                        pace,
-                        References.project(board.value()),
-                        cache,
-                        sleeper);
-                caches.log(
-                        "github cache: "
-                                + board.value()
-                                + " answered whole from the cache this process just filled");
+            if (cache.loaded()) {
+                // The cache, from this process or from its file after a restart, answers once the
+                // quick check and the reads of what moved have brought it up to date.
+                final Map<
+                                org.fuin.porelo.issues.api.model.ScopeRef,
+                                org.fuin.porelo.issues.api.Failure>
+                        failed =
+                                SoftRefresh.run(
+                                        calls.start(access),
+                                        pace,
+                                        References.project(board.value()),
+                                        cache,
+                                        sleeper);
+                if (!failed.isEmpty()) {
+                    // A whole answer has no place for a repository it could not bring up to date:
+                    // what was read is kept, and the read fails as a hard refresh would.
+                    caches.save(key, cache);
+                    throw new org.fuin.porelo.issues.api.TrackerException(
+                            failed.values().iterator().next());
+                }
             } else {
-                hardRefresh(access, key, cache, "the board was asked whole", progress, false);
+                hardRefresh(access, key, cache, "no cache was held", progress);
             }
             final BoardContent answer = cache.board();
             caches.save(key, cache);
             return answer;
+        }
+    }
+
+    /** A person's reload: the cache thrown away and the board read anew. */
+    private BoardContent reload(final ForgeAccess access, final Progress progress) {
+        final Caches.Key key = key(access);
+        final Cache cache = caches.cache(key);
+        synchronized (cache.refreshing()) {
+            hardRefresh(access, key, cache, "a reload was asked", progress);
+            return cache.board();
         }
     }
 
@@ -332,17 +350,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Caches.Key key,
             final Cache cache,
             final String cause,
-            final Progress progress,
-            final boolean forAnotherView) {
+            final Progress progress) {
         final IssueCall call = calls.start(access);
         final long started = System.nanoTime();
         // One refresh of a cache at a time; it is reentrant for a poll that finds no cache.
         synchronized (cache.refreshing()) {
             HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
-            if (forAnotherView) {
-                // Noted under the same hold, so a whole read waiting on it finds the note.
-                cache.filledUnasked();
-            }
             caches.save(key, cache);
         }
         caches.log(
@@ -358,7 +371,7 @@ public final class GitHubIssueTracker implements IssueTracker {
     private Cache loaded(final ForgeAccess access, final Caches.Key key) {
         final Cache cache = caches.cache(key);
         if (!cache.loaded()) {
-            hardRefresh(access, key, cache, "no cache was held", Progress.NONE, true);
+            hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
         }
         return cache;
     }
@@ -373,7 +386,7 @@ public final class GitHubIssueTracker implements IssueTracker {
         // One refresh of a board at a time, so a poll and a write never read the same change twice.
         synchronized (cache.refreshing()) {
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "no cache was held", Progress.NONE, true);
+                hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
                 final Changes whole = cache.changedSince(since);
                 caches.save(key, cache);
                 return whole;

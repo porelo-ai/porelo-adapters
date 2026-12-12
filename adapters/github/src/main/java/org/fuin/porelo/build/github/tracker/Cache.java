@@ -68,12 +68,6 @@ final class Cache {
     private boolean dirty;
 
     /**
-     * Whether this process filled the cache from GitHub for another view and no whole read was
-     * asked since; never written to the file.
-     */
-    private boolean filledUnasked;
-
-    /**
      * Makes a cache from what its file held.
      *
      * @param state What it holds.
@@ -751,23 +745,6 @@ final class Cache {
     /** {@return the time on the cache's clock} */
     java.time.Instant now() {
         return clock.instant();
-    }
-
-    /** Notes that this process just filled the cache from GitHub for another view. */
-    synchronized void filledUnasked() {
-        filledUnasked = true;
-    }
-
-    /**
-     * Takes the note that this process filled the cache for another view, so only the first whole
-     * read after the fill finds it.
-     *
-     * @return Whether the cache was filled for another view and no whole read was asked since.
-     */
-    synchronized boolean takeFilledUnasked() {
-        final boolean was = filledUnasked;
-        filledUnasked = false;
-        return was;
     }
 
     /** {@return what a refresh holds while it reads GitHub, one refresh of a cache at a time} */

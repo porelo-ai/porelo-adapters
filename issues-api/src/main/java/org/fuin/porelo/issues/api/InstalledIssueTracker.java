@@ -249,7 +249,9 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                         () ->
                                 switch (view) {
                                     case View.BoardSchema schema -> schema();
-                                    case View.WholeBoard whole -> wholeBoard(progress);
+                                    case View.WholeBoard whole ->
+                                            wholeBoard("WholeBoard", progress);
+                                    case View.Reload reload -> wholeBoard("Reload", progress);
                                     case View.Unlisted unlisted -> unlisted(progress);
                                     case View.Issues issues -> issues(issues, progress);
                                     case View.ChangedSince since -> changedSince(since, progress);
@@ -400,9 +402,8 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
         return IssuesWire.schema(IssuesWire.member(answer, "schema"));
     }
 
-    private BoardContent wholeBoard(final Progress progress) {
-        final List<Map<String, Object>> replies =
-                stream("WholeBoard", parameters(), "issues", progress);
+    private BoardContent wholeBoard(final String method, final Progress progress) {
+        final List<Map<String, Object>> replies = stream(method, parameters(), "issues", progress);
         final List<Issue> issues = new ArrayList<>();
         for (final Map<String, Object> reply : replies) {
             issues.addAll(IssuesWire.issues(reply, "issues"));

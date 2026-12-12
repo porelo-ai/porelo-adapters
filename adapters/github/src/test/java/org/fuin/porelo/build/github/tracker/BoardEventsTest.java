@@ -431,10 +431,10 @@ class BoardEventsTest {
         assertThat(walked() + pagesAnew())
                 .as("item pages the whole read after it asks: none")
                 .isZero();
-        // A whole read the cache did not just take for an empty cache still reads GitHub anew.
+        // A person's reload reads GitHub anew.
         github.clearServed();
-        tracker.read(new View.WholeBoard());
-        assertThat(listsRead()).as("a later whole read reads the repositories anew").isNotEmpty();
+        tracker.read(new View.Reload());
+        assertThat(listsRead()).as("a reload reads the repositories anew").isNotEmpty();
     }
 
     @Test
@@ -997,15 +997,18 @@ class BoardEventsTest {
     /** The board as the test's one whole read answered it; null before. */
     private @Nullable BoardContent held;
 
-    /**
-     * Reads the board whole once, and empties the record after; a later call answers that read,
-     * since a whole read starts a new cache and answers every earlier token whole.
-     */
+    /** A person's reload: the board read anew, the cache thrown away. */
     private BoardContent wholeAnew() {
-        held = null;
-        return whole();
+        try {
+            final BoardContent read = tracker.read(new View.Reload());
+            held = read;
+            return read;
+        } finally {
+            github.clearServed();
+        }
     }
 
+    /** Reads the board whole once, and empties the record after; a later call answers that read. */
     private BoardContent whole() {
         final BoardContent before = held;
         if (before != null) {

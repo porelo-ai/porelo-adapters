@@ -11,9 +11,10 @@ import org.fuin.porelo.issues.api.view.View;
  *
  * <p>The implementation alone owns its cache of the board, a durable list of the board's issues,
  * each with its cache time, the time the cache last took a change of it; and the one gate against
- * the tracker's rate limit. {@link View.WholeBoard} is a hard refresh: every time, it reads the
- * board anew into the cache. {@link View.ChangedSince} runs a soft refresh: one quick check of the
- * tracker, and reads of only what moved. {@link View.Unlisted}, {@link View.Issues} and {@link
+ * the tracker's rate limit. {@link View.Reload} is a hard refresh: it reads the board anew into the
+ * cache, for a person's reload alone. {@link View.WholeBoard} and {@link View.ChangedSince} run a
+ * soft refresh: one quick check of the tracker, and reads of only what moved; a cache that holds
+ * nothing is read anew first. {@link View.Unlisted}, {@link View.Issues} and {@link
  * View.BoardSchema} answer from the cache. {@link #execute(List)} checks the tracker once before a
  * batch, checks the batch's expectations against the cache just brought up to date, and reads
  * nothing back after a write. A change token holds a cache time; the caller passes it back and

@@ -1,0 +1,2 @@
+title: The GitHub adapter answers a whole board read from its cache, after a restart from the cache's file too, and reads the board anew only for the new Reload view, a person's reload, or a cache that holds nothing.
+type: changed

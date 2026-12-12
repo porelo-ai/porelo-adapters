@@ -59,6 +59,14 @@ final class TrackerScene {
 
     final GitHubIssueTracker tracker;
 
+    /** The calls and the pace the tracker was made with, for another process on its cache. */
+    private final IssueCall.Maker calls;
+
+    private final Pace pace;
+
+    /** The folder of the board's cache. */
+    private final Path cacheFolder;
+
     /** Repositories, as {@code owner/repo}, whose open issues GitHub does not show to the token. */
     final java.util.Set<String> hidden = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -112,8 +120,9 @@ final class TrackerScene {
         final Object lock = new Object();
         // The pace times its waits by the system clock, so the calls' deadlines are on it too.
         final Clock clock = Clock.systemUTC();
-        final Pace pace = new Pace();
-        final IssueCall.Maker calls =
+        pace = new Pace();
+        cacheFolder = copies.resolve("cache");
+        calls =
                 new IssueCall.Maker(
                         web -> locked(GitHub.class, listing(rest), lock),
                         web -> locked(GitHubProjects.class, projects, lock),
@@ -125,7 +134,20 @@ final class TrackerScene {
                         pace,
                         new Access(URI.create(WEB), TOKEN),
                         BOARD,
-                        Caches.inFolder(copies.resolve("cache"), line -> {}));
+                        Caches.inFolder(cacheFolder, line -> {}));
+    }
+
+    /**
+     * {@return a tracker of a new process on the same fakes and the same cache folder, as after a
+     * restart}
+     */
+    GitHubIssueTracker restarted() {
+        return new GitHubIssueTracker(
+                calls,
+                pace,
+                new Access(URI.create(WEB), TOKEN),
+                BOARD,
+                Caches.inFolder(cacheFolder, line -> {}));
     }
 
     /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
@@ -167,6 +189,44 @@ final class TrackerScene {
                                 throw e.getCause();
                             }
                         });
+    }
+
+    /**
+     * Makes the quick check answer as GitHub would for a board that does not change: the project's
+     * time, item count and fields as the scene holds them, and each repository's newest issue time
+     * and open count.
+     */
+    void quiet() {
+        projects.lookAnswers.clear();
+        for (int look = 0; look < 64; look++) {
+            projects.lookAnswers.add(this::quietLook);
+        }
+    }
+
+    private GitHubGraphQl.Look quietLook() {
+        final Map<String, GitHubGraphQl.RepositoryMark> marks = new java.util.HashMap<>();
+        rest.openIssues.forEach(
+                (repository, issues) ->
+                        marks.put(
+                                repository,
+                                new GitHubGraphQl.RepositoryMark(
+                                        issues.stream()
+                                                .map(i -> i.updatedAt().toInstant())
+                                                .max(java.time.Instant::compareTo)
+                                                .orElse(null),
+                                        (int)
+                                                issues.stream()
+                                                        .filter(i -> "open".equals(i.state()))
+                                                        .count())));
+        return new GitHubGraphQl.Look(
+                UPDATED,
+                projects.items.get(ORG + "/1").size(),
+                projects.projects.get(ORG + "/1").fields(),
+                false,
+                marks,
+                Map.of(),
+                FakeGitHubProjects.COST,
+                java.time.Instant.now());
     }
 
     /** Every request the fakes were asked, REST and GraphQL. */

@@ -348,6 +348,7 @@ class IssuesWireTest {
                 Map.of(
                         View.BoardSchema.class, "Schema",
                         View.WholeBoard.class, "WholeBoard",
+                        View.Reload.class, "Reload",
                         View.Unlisted.class, "Unlisted",
                         View.Issues.class, "Issues",
                         View.ChangedSince.class, "ChangedSince",

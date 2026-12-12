@@ -147,6 +147,7 @@ public final class IssuesService implements ExtraService {
         server.serving(IFACE, IssuesContract.idl());
         serve(server, description, "Schema", "read", this::schema);
         serve(server, description, "WholeBoard", "read", this::wholeBoard);
+        serve(server, description, "Reload", "read", this::reload);
         serve(server, description, "Issues", "read", this::issues);
         serve(server, description, "ChangedSince", "read", this::changedSince);
         serve(server, description, "Unlisted", "unlisted", this::unlisted);
@@ -223,9 +224,25 @@ public final class IssuesService implements ExtraService {
             final Map<String, Object> parameters,
             final Replies replies)
             throws IOException {
+        board(tracker, replies, new View.WholeBoard());
+    }
+
+    private void reload(
+            final Supplier<IssueTracker> tracker,
+            final Map<String, Object> parameters,
+            final Replies replies)
+            throws IOException {
+        board(tracker, replies, new View.Reload());
+    }
+
+    /** Answers the whole board a view reads, in pages. */
+    private void board(
+            final Supplier<IssueTracker> tracker,
+            final Replies replies,
+            final View<BoardContent> view)
+            throws IOException {
         final Pager pager = new Pager(replies, List.of("issues"), "issues", Map.of());
-        final BoardContent content =
-                working(pager, () -> tracker.get().read(new View.WholeBoard()));
+        final BoardContent content = working(pager, () -> tracker.get().read(view));
         for (final Issue each : content.issues()) {
             pager.add("issues", IssuesWire.issue(each));
         }

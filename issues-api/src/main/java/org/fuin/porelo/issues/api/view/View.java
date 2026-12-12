@@ -14,10 +14,10 @@ import org.fuin.porelo.issues.api.model.ScopeRef;
  * One thing a caller wants read, said as what it needs and never as a request to the tracker. Every
  * view is answered whole.
  *
- * <p>The views of the board answer from the implementation's cache of it: {@link WholeBoard} reads
- * the board anew into the cache, {@link ChangedSince} brings the cache up to date first, and {@link
- * Unlisted}, {@link Issues} and {@link BoardSchema} answer an issue or a field as the cache holds
- * it, as fresh as the last refresh or write that took it.
+ * <p>The views of the board answer from the implementation's cache of it: {@link WholeBoard} and
+ * {@link ChangedSince} bring the cache up to date first, {@link Reload} throws the cache away and
+ * reads the board anew, and {@link Unlisted}, {@link Issues} and {@link BoardSchema} answer an
+ * issue or a field as the cache holds it, as fresh as the last refresh or write that took it.
  *
  * @param <R> the view's answer
  */
@@ -30,14 +30,23 @@ public sealed interface View<R> {
     record BoardSchema() implements View<Schema> {}
 
     /**
-     * The whole board: for opening a board and for a reload a person asks for. It is a hard
-     * refresh: it reads every scope's issues, the board's items with their values, the board's
-     * fields and the tracker's issue field definitions anew into the cache, and answers the board
-     * with a token that is the cache time of that read. It covers the board's items, the open
-     * issues of the board's scopes that are no items, and the issues off the board that an item
-     * waits on; {@link Issue#onBoard()} tells them apart.
+     * The whole board, for every whole read but a person's reload: the cache brought up to date by
+     * a soft refresh answers it, with a token that is the cache time of that answer. Only a cache
+     * that holds nothing, or one whose data structures changed version, is read anew first, as
+     * {@link Reload} reads it. It covers the board's items, the open issues of the board's scopes
+     * that are no items, and the issues off the board that an item waits on; {@link
+     * Issue#onBoard()} tells them apart.
      */
     record WholeBoard() implements View<BoardContent> {}
+
+    /**
+     * The whole board read anew, for a reload a person asks for alone: the hard refresh throws the
+     * cache away and reads every scope's issues, the board's items with their values, the board's
+     * fields and the tracker's issue field definitions anew into it, and answers the board as
+     * {@link WholeBoard} does, with a token that is the cache time of that read. A token from
+     * before it is answered whole by {@link ChangedSince}.
+     */
+    record Reload() implements View<BoardContent> {}
 
     /**
      * The open issues of the board's scopes that are no items of the board, all of them, answered

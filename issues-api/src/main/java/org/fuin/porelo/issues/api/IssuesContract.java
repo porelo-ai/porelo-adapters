@@ -22,7 +22,12 @@ public final class IssuesContract {
                     1,
                     List.of(
                             Function.mandatory(
-                                    "read", "Schema", "WholeBoard", "Issues", "ChangedSince"),
+                                    "read",
+                                    "Schema",
+                                    "WholeBoard",
+                                    "Reload",
+                                    "Issues",
+                                    "ChangedSince"),
                             Function.optional("unlisted", "Unlisted"),
                             Function.optional("comments", "Comments"),
                             Function.optional("labels", "Labels"),

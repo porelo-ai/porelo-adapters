@@ -2,13 +2,13 @@
 # and executes batches of commands, each checked on its expectations before its first write and answered with what
 # became of every command. The token comes with each call over the owner-only socket, lent for that call alone; the
 # adapter keeps no secret, never logs the token and never puts it in an error. The board is named in every call,
-# as IssueTrackers.open(access, board) binds it. Functions: read (Schema, WholeBoard, Issues, ChangedSince),
+# as IssueTrackers.open(access, board) binds it. Functions: read (Schema, WholeBoard, Reload, Issues, ChangedSince),
 # unlisted (Unlisted), comments (Comments), labels (Labels), execute (Execute); read is mandatory.
 # The adapter alone owns its durable cache of the board, each issue in it with its cache time, and the one
-# rate-limit gate. WholeBoard is a hard refresh, ChangedSince a soft one; Schema, Unlisted and Issues answer from the
-# cache, Issues reading from the tracker only an issue the cache does not hold or one an unclear write left. A change
-# token holds a cache time; the caller keeps it beside its board and passes it back, never judging
-# it. A change token from before the last hard refresh, or one the adapter never gave, is answered whole from the
+# rate-limit gate. Reload is a hard refresh, for a person's reload alone; WholeBoard and ChangedSince are soft ones,
+# a cache that holds nothing read anew first; Schema, Unlisted and Issues answer from the cache, Issues reading
+# from the tracker only an issue the cache does not hold or one an unclear write left. A change token holds a cache
+# time; the caller keeps it beside its board and passes it back, never judging it. A change token from before the last hard refresh, or one the adapter never gave, is answered whole from the
 # cache, never with an error.
 interface org.fuin.porelo.Issues1
 
@@ -19,10 +19,13 @@ type Access (api: ?string, token: string)
 method Schema(access: Access, board: string) -> (schema: Schema)
 # WholeBoard and ChangedSince cover the board's items, the open issues of the board's scopes that are no items,
 # and the issues off the board that an item waits on; Issue.onBoard tells them apart.
-# The hard refresh: reads every repository's issues, the project's items with their values, the project fields and
-# the organization's issue field definitions anew into the cache, and answers the board with a token that is the
-# cache time of that read.
+# WholeBoard answers the board from the cache after a soft refresh, with a token that is the cache time of the
+# answer; a cache that holds nothing, or one whose data structures changed version, is read anew first.
 method WholeBoard(access: Access, board: string) -> (issues: []Issue, read: int, continues: bool, token: ?string)
+# The hard refresh, for a person's reload alone: throws the cache away, reads every repository's issues, the project's
+# items with their values, the project fields and the organization's issue field definitions anew into it, and
+# answers the board as WholeBoard does, with a token that is the cache time of that read.
+method Reload(access: Access, board: string) -> (issues: []Issue, read: int, continues: bool, token: ?string)
 # Every open issue of the board's scopes that is no item: the whole picture only, never a change.
 method Unlisted(access: Access, board: string)
     -> (issues: []Issue, failed: [string]Failure, read: int, continues: bool)

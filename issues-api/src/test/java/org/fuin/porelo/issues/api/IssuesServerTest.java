@@ -269,6 +269,20 @@ class IssuesServerTest {
     }
 
     @Test
+    void aReloadReachesTheTrackerAsAReloadAndAWholeBoardAsAWholeBoard() throws IOException {
+        // Harm: a person's reload reaches the tracker as a whole read the cache answers, or every
+        // whole read as a reload that throws the cache away.
+        try (Rig rig = new Rig()) {
+            rig.tracker.reads = view -> new BoardContent(List.of(), new ChangeToken("t"));
+            rig.tracker().read(new View.Reload());
+            rig.tracker().read(new View.WholeBoard());
+            assertThat(rig.tracker.views)
+                    .as("each view as it was asked")
+                    .containsExactly(new View.Reload(), new View.WholeBoard());
+        }
+    }
+
+    @Test
     void aCallThatDidNotAskForMoreIsAnsweredInOneReplyWithTheTokenOnIt() throws IOException {
         // Harm: a caller without more reads the first of several replies and loses the connection.
         final List<Issue> issues = bigIssues(3);

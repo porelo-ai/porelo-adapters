@@ -70,6 +70,7 @@ record ServiceCase(
             Map.ofEntries(
                     Map.entry("Schema", "read"),
                     Map.entry("WholeBoard", "read"),
+                    Map.entry("Reload", "read"),
                     Map.entry("Issues", "read"),
                     Map.entry("ChangedSince", "read"),
                     Map.entry("Unlisted", "unlisted"),

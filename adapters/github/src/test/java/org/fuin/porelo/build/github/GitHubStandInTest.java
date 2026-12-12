@@ -81,7 +81,15 @@ class GitHubStandInTest {
                             .as("the board's repositories, on the stand-in's host")
                             .isNotEmpty()
                             .allMatch(each -> each.value().startsWith(standIn.web()));
-                    assertThat(whole.issues()).as("the board's items").isNotEmpty();
+                    assertThat(schema.types()).as("the issue types").contains("Story");
+                    final List<Issue> stories =
+                            whole.issues().stream()
+                                    .filter(each -> each.open() && "Story".equals(each.type()))
+                                    .toList();
+                    assertThat(stories)
+                            .as("the open stories, each with its sub-issues")
+                            .hasSizeGreaterThanOrEqualTo(11)
+                            .allMatch(each -> !each.children().isEmpty());
                 });
     }
 

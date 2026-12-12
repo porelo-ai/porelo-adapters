@@ -34,6 +34,7 @@ import org.fuin.porelo.forge.github.fake.BoardShape;
 import org.fuin.porelo.forge.github.fake.CostModel;
 import org.fuin.porelo.forge.github.fake.FakeGitHub;
 import org.fuin.porelo.forge.github.fake.FieldSpec;
+import org.fuin.porelo.forge.github.fake.Planning;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -48,8 +49,9 @@ import org.jspecify.annotations.Nullable;
  * default, takes a free one), {@code --ca <file>} (where the certificate goes, required), {@code
  * --org <name>} (default {@code standin-org}), {@code --seed <n>} (default 7), {@code --planning}
  * (the project fields of the project's own planning board: Status, Size, Risk, Worker and its
- * numbers). It prints one line {@code ready board=<address> ca=<file> issues=<n>} once it answers,
- * and runs until stopped.
+ * numbers, and 14 open stories with the first repository's other open items as their sub-issues).
+ * It prints one line {@code ready board=<address> ca=<file> issues=<n>} once it answers, and runs
+ * until stopped.
  */
 public final class GitHubStandIn implements AutoCloseable {
 
@@ -124,6 +126,24 @@ public final class GitHubStandIn implements AutoCloseable {
                     "Rejected");
 
     /**
+     * The stories of a planning board: open issues of type Story in its first repository, spread
+     * over the columns where planned work stands, the rest of that repository's open items their
+     * sub-issues.
+     */
+    static final Planning STORIES =
+            new Planning(
+                    "Story",
+                    14,
+                    List.of(
+                            "Backlog check",
+                            "Backlog",
+                            "Implementing",
+                            "Reading",
+                            "Reworking",
+                            "Review",
+                            "Rework"));
+
+    /**
      * The project fields of a planning board beside Status, as the project's own board has them.
      */
     static List<FieldSpec> planningFields() {
@@ -171,7 +191,8 @@ public final class GitHubStandIn implements AutoCloseable {
                                 BoardShape.real().scaled(REPOSITORIES, issues),
                                 seed,
                                 made,
-                                planningFields())
+                                planningFields(),
+                                STORIES)
                         : BoardGenerator.generate(
                                 org, 1, BoardShape.real().scaled(REPOSITORIES, issues), seed, made);
         board.clock(Clock.systemUTC());

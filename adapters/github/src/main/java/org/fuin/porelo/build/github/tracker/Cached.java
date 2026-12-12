@@ -32,6 +32,7 @@ final class Cached {
      * @param authorStanding How that login stands to the repository, a {@code
      *     TrackerIssue.Standing}'s name; null when GitHub does not say.
      * @param updatedAt GitHub's last change of it.
+     * @param createdAt When GitHub made it; null where no read has said yet.
      * @param closedAt When GitHub last closed it; null while open.
      * @param comments Its count of comments.
      * @param own Its organization issue field values.
@@ -61,6 +62,7 @@ final class Cached {
             @Nullable String author,
             @Nullable String authorStanding,
             String updatedAt,
+            @Nullable String createdAt,
             @Nullable String closedAt,
             int comments,
             List<Own> own,
@@ -103,6 +105,7 @@ final class Cached {
                     author,
                     authorStanding,
                     updatedAt,
+                    createdAt,
                     closedAt,
                     comments,
                     own,
@@ -115,7 +118,10 @@ final class Cached {
                     time);
         }
 
-        /** {@return this issue without what moves no version: its time, comments and cache time} */
+        /**
+         * {@return this issue without what moves no version: its times of change and making, its
+         * comments and its cache time}
+         */
         Issue quiet() {
             return new Issue(
                     id,
@@ -133,6 +139,7 @@ final class Cached {
                     author,
                     authorStanding,
                     "",
+                    null,
                     closedAt,
                     0,
                     own,

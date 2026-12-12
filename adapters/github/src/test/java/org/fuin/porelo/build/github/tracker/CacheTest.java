@@ -15,6 +15,7 @@ import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.IssueSet;
 import org.fuin.porelo.issues.api.view.Related;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -61,6 +62,7 @@ class CacheTest {
                 "ann",
                 "MEMBER",
                 "2026-12-09T10:00:00Z",
+                "2026-12-01T09:00:00Z",
                 "open".equals(state) ? null : "2026-12-09T11:00:00Z",
                 0,
                 List.of(),
@@ -239,6 +241,7 @@ class CacheTest {
                         base.author(),
                         base.authorStanding(),
                         base.updatedAt(),
+                        base.createdAt(),
                         base.closedAt(),
                         base.comments(),
                         base.own(),
@@ -287,6 +290,7 @@ class CacheTest {
                 issue.author(),
                 issue.authorStanding(),
                 issue.updatedAt(),
+                issue.createdAt(),
                 issue.closedAt(),
                 issue.comments(),
                 issue.own(),
@@ -480,6 +484,77 @@ class CacheTest {
                 .contains(new IssueRef("acme/app#2"));
     }
 
+    @Test
+    void aReadWithoutACreationTimeKeepsTheOneTheCacheHolds() {
+        // Harm: a GraphQL read, which carries no creation time, wipes the one held, and a caller
+        // can no longer tell an issue it created from an older one of the same title.
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        final Instant made = Instant.parse("2026-12-01T09:00:00Z");
+        final Cached.Issue changed =
+                uncreated(retitled(issue("A", 1, "open"), "Changed", "2026-12-09T12:00:00Z"));
+
+        cache.put(changed, null);
+        assertThat(created(cache, "acme/app#1")).as("after a change taken").isEqualTo(made);
+
+        cache.keep(changed);
+        assertThat(created(cache, "acme/app#1")).as("after a read kept").isEqualTo(made);
+
+        clock.millis.addAndGet(10);
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T13:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T13:00:00Z")),
+                List.of(changed, uncreated(issue("B", 2, "open"))),
+                List.of(item("A", "Todo")));
+        assertThat(created(cache, "acme/app#1"))
+                .as("the item after a hard refresh")
+                .isEqualTo(made);
+        assertThat(created(cache, "acme/app#2"))
+                .as("the issue that is no item after a hard refresh")
+                .isEqualTo(made);
+    }
+
+    private static @Nullable Instant created(final Cache cache, final String reference) {
+        return cache.board().issues().stream()
+                .filter(i -> i.ref().value().equals(reference))
+                .findFirst()
+                .orElseThrow()
+                .created();
+    }
+
+    private static Cached.Issue uncreated(final Cached.Issue issue) {
+        return new Cached.Issue(
+                issue.id(),
+                issue.repository(),
+                issue.number(),
+                issue.databaseId(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                issue.state(),
+                issue.stateReason(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                issue.author(),
+                issue.authorStanding(),
+                issue.updatedAt(),
+                null,
+                issue.closedAt(),
+                issue.comments(),
+                issue.own(),
+                issue.parent(),
+                issue.blockedBy(),
+                issue.children(),
+                issue.subIssues(),
+                issue.blockers(),
+                issue.outside(),
+                issue.at());
+    }
+
     private static Cached.Issue retitled(
             final Cached.Issue issue, final String title, final String updatedAt) {
         return new Cached.Issue(
@@ -498,6 +573,7 @@ class CacheTest {
                 issue.author(),
                 issue.authorStanding(),
                 updatedAt,
+                issue.createdAt(),
                 issue.closedAt(),
                 issue.comments(),
                 issue.own(),

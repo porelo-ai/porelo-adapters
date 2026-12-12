@@ -89,6 +89,29 @@ class GitHubIssueTrackerTest {
     }
 
     @Test
+    void anIssueReadFromARepositoryIsAnsweredWithItsCreationTime() {
+        // Harm: a caller cannot tell an issue it created from an older issue of the same title.
+        final TrackerScene scene = new TrackerScene(copies);
+        final Built item = new Built(1);
+        item.created = Instant.parse("2026-10-02T06:07:08Z");
+        scene.onBoard(item, TrackerScene.option("F_status", "Todo"));
+        final Built off = new Built(2);
+        off.created = Instant.parse("2026-10-03T09:10:11Z");
+        scene.offBoard(off);
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard());
+
+        assertThat(board.issues())
+                .as("each issue with the time GitHub made it")
+                .extracting(Issue::ref, Issue::created)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(
+                                ref(1), Instant.parse("2026-10-02T06:07:08Z")),
+                        org.assertj.core.groups.Tuple.tuple(
+                                ref(2), Instant.parse("2026-10-03T09:10:11Z")));
+    }
+
+    @Test
     void aRepositorysLabelsAreAnsweredWholeOneRequestPerHundred() {
         // Harm: a label list cut at its first page, so a caller creates a label that stands.
         final TrackerScene scene = new TrackerScene(copies);

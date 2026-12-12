@@ -22,6 +22,8 @@ import org.jspecify.annotations.Nullable;
  * @param blockedBy The references of the issues it waits for.
  * @param version An opaque token that changes with every change to it.
  * @param updated When it last changed, an RFC 3339 time in UTC ending in {@code Z}.
+ * @param created When it was created, an RFC 3339 time in UTC ending in {@code Z}; {@code null}
+ *     where the tracker has not said yet.
  * @param author The login that opened it; {@code null} where the tracker does not say.
  * @param authorStanding How that account stands to the scope; {@code null} where the tracker does
  *     not say.
@@ -49,6 +51,7 @@ public record TrackerIssue(
         List<String> blockedBy,
         String version,
         String updated,
+        @Nullable String created,
         @Nullable String author,
         @Nullable Standing authorStanding,
         @Nullable Boolean archived,
@@ -89,6 +92,7 @@ public record TrackerIssue(
      * @param blockedBy The issues it waits for.
      * @param version The change token.
      * @param updated When it last changed.
+     * @param created When it was created, or {@code null}.
      * @param author The author, or {@code null}.
      * @param authorStanding The author's standing, or {@code null}.
      * @param archived Whether it is archived on the board, or {@code null}.

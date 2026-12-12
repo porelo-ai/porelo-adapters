@@ -15,6 +15,7 @@ import org.jspecify.annotations.Nullable;
  * @param scope where it is kept
  * @param version the token of this reading, for an expectation
  * @param updated when it last changed
+ * @param created when it was created; null where the tracker has not said yet
  * @param author who made it, or null where the tracker does not say
  * @param title its title
  * @param body its text
@@ -42,6 +43,7 @@ public record Issue(
         ScopeRef scope,
         Version version,
         Instant updated,
+        @Nullable Instant created,
         @Nullable Author author,
         String title,
         String body,

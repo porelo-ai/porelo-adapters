@@ -267,6 +267,8 @@ final class IssueAnswers {
                 blockedBy,
                 version,
                 updated,
+                // GraphQL's read of an issue carries no creation time.
+                null,
                 rest != null ? rest.author() : issue.author(),
                 rest != null ? rest.standing() : standing(issue.authorAssociation()),
                 whole.archived(),

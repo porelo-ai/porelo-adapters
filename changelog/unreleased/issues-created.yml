@@ -1,0 +1,2 @@
+title: The issues service answers each issue's creation time, which the GitHub adapter reads from GitHub's createdAt.
+type: added

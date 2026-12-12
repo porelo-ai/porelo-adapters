@@ -266,6 +266,9 @@ final class TrackerScene {
 
         java.time.Instant updated = UPDATED;
 
+        /** When GitHub made it, as its REST reads give it. */
+        java.time.Instant created = Instant.parse("2026-11-20T07:45:00Z");
+
         /** The organization's issue field values the issue holds, as GitHub's REST lists them. */
         List<org.fuin.porelo.forge.github.model.IssueFieldValue> own = List.of();
 
@@ -425,6 +428,8 @@ final class TrackerScene {
                 (long) built.number,
                 "updatedAt",
                 OffsetDateTime.ofInstant(built.updated, ZoneOffset.UTC),
+                "createdAt",
+                OffsetDateTime.ofInstant(built.created, ZoneOffset.UTC),
                 "user",
                 Models.of(SimpleUser.class, "login", "alice"),
                 "authorAssociation",

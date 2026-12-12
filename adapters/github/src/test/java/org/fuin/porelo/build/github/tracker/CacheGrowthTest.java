@@ -73,6 +73,7 @@ class CacheGrowthTest {
                             "ann",
                             "MEMBER",
                             "2026-12-01T10:00:00Z",
+                            "2026-11-30T10:00:00Z",
                             i % 5 == 0 ? "2026-12-02T10:00:00Z" : null,
                             0,
                             List.of(),

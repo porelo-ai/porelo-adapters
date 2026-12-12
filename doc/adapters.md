@@ -252,7 +252,9 @@ interface's plain issues, and a field's options in GitHub's own words.
   `https://github.com/orgs/<org>/projects/<number>`; a scope is a repository's address. Every issue is made the same
   way whichever view read it, so its version is the same in every view. A version covers the issue's content alone,
   its own parts and its board fields, never GitHub's update time: a comment moves that time but no time of the board,
-  so a version holding it would change unseen by `ChangedSince`. An issue's children are answered in GitHub's order
+  so a version holding it would change unseen by `ChangedSince`. An issue's `created` is GitHub's `createdAt`, taken
+  from its REST reads and from the answer that made it, so an issue the adapter made carries it at once; it moves no
+  version, and an issue outside the board's repositories, which only GraphQL reads, carries none. An issue's children are answered in GitHub's order
   of its sub-issues, as the last read or write gave it, a child that order does not name yet after them by reference;
   its version counts them in sorted order, as its assignees, labels and blockers, so a reorder alone moves no version
   but is told as a change. A version of an earlier

@@ -431,6 +431,7 @@ final class IssuesWire {
         out.put("scope", issue.scope().value());
         out.put("version", issue.version().value());
         out.put("updated", issue.updated().toString());
+        put(out, "created", issue.created() == null ? null : issue.created().toString());
         put(out, "author", issue.author() == null ? null : author(issue.author()));
         out.put("title", issue.title());
         out.put("body", issue.body());
@@ -476,6 +477,7 @@ final class IssuesWire {
         final Map<FieldName, Instant> fieldsSet = new LinkedHashMap<>();
         eachEntry(in, "fieldsSet", each -> instant(string(each, "fieldsSet")))
                 .forEach((name, each) -> fieldsSet.put(fieldName(name), each));
+        final @Nullable String created = optionalText(in, "created");
         final @Nullable String closed = optionalText(in, "closed");
         final String url = text(in, "url");
         return made(
@@ -488,6 +490,7 @@ final class IssuesWire {
                                 new ScopeRef(text(in, "scope")),
                                 new Version(text(in, "version")),
                                 instant(text(in, "updated")),
+                                created == null ? null : instant(created),
                                 optionalAuthor(in),
                                 title,
                                 body,

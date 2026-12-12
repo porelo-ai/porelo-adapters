@@ -1166,6 +1166,10 @@ public final class FakeGitHub implements GitHub {
     /** The number the next issue created gets; its id is this plus 1000. */
     public int nextIssue = 41;
 
+    /** The time GitHub gives an issue created, as its {@code created_at}. */
+    public java.time.OffsetDateTime createdAt =
+            java.time.OffsetDateTime.parse("2026-12-09T11:30:00Z");
+
     /** The requests {@code createIssue} was sent, in order. */
     public final List<IssuesCreateRequest> issueRequests = new ArrayList<>();
 
@@ -1199,7 +1203,9 @@ public final class FakeGitHub implements GitHub {
                         "number",
                         number,
                         "title",
-                        body.title());
+                        body.title(),
+                        "createdAt",
+                        createdAt);
         issuesHeld.put(owner + "/" + repo + "#" + number, made);
         return made;
     }

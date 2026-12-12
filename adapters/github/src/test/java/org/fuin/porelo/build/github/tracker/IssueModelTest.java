@@ -48,6 +48,7 @@ class IssueModelTest {
                 List.of(),
                 "v1",
                 "2026-12-09T10:00:00Z",
+                "2026-12-01T09:00:00Z",
                 "ann",
                 TrackerIssue.Standing.MEMBER,
                 false,

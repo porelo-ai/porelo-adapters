@@ -885,7 +885,15 @@ final class Executor {
                     final @Nullable URI url = answer.htmlUrl();
                     created.put(
                             local(job.batch, create.as()),
-                            new Created(ref, node, blank(ref, number, url, create)));
+                            new Created(
+                                    ref,
+                                    node,
+                                    blank(
+                                            ref,
+                                            number,
+                                            url,
+                                            answer.createdAt().toInstant(),
+                                            create)));
                     nodes.put(key(ref), node);
                     madeAnswers.put(node, answer);
                     result = Outcomes.Result.saved(ref.value());
@@ -897,11 +905,15 @@ final class Executor {
             record(job, result);
         }
 
-        /** A new issue as GitHub makes it: its texts, open, off the board, nothing else. */
+        /**
+         * A new issue as GitHub makes it: its texts and its creation time, open, off the board,
+         * nothing else.
+         */
         private Issue blank(
                 final IssueRef ref,
                 final int number,
                 final @Nullable URI url,
+                final Instant createdAt,
                 final Command.CreateIssue create) {
             final References.Repository repository =
                     Objects.requireNonNull(repository(create.scope()));
@@ -920,6 +932,7 @@ final class Executor {
                     create.scope(),
                     new Version("created"),
                     Instant.EPOCH,
+                    createdAt,
                     null,
                     create.title(),
                     create.body(),

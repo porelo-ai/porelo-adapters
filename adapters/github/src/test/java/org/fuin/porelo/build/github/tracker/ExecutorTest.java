@@ -798,6 +798,33 @@ class ExecutorTest {
     }
 
     @Test
+    void anIssueTheAdapterCreatedIsAnsweredWithItsCreationTimeAtOnce() {
+        // Harm: a caller that just made an issue cannot tell it from an older issue of the same
+        // title until a later read brings its creation time.
+        rest.createdAt = java.time.OffsetDateTime.parse("2026-12-09T11:42:17Z");
+
+        final BatchResult.Written result =
+                written(
+                        execute(
+                                        batch(
+                                                "create",
+                                                new Command.CreateIssue(
+                                                        id(),
+                                                        new LocalId("new"),
+                                                        SCOPE,
+                                                        "New",
+                                                        "Body",
+                                                        "Task")))
+                                .getFirst());
+
+        assertThat(result.issues())
+                .as("the new issue, with the time GitHub's create answer gave it")
+                .singleElement()
+                .extracting(Issue::created)
+                .isEqualTo(Instant.parse("2026-12-09T11:42:17Z"));
+    }
+
+    @Test
     void aMoveToTheColumnAnIssueStandsInWritesNothingAndCostsNothing() {
         // Harm: a write sent for nothing, which moves the issue's time and others' versions.
         new Held(7);

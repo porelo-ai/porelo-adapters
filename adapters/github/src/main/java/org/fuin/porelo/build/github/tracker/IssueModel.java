@@ -82,6 +82,7 @@ final class IssueModel {
         }
         final boolean open = OPEN.equals(read.state());
         final @Nullable String closed = read.closed();
+        final @Nullable String created = read.created();
         final @Nullable String parent = read.parent();
         final Issue unversioned =
                 new Issue(
@@ -91,6 +92,7 @@ final class IssueModel {
                         new ScopeRef(read.scope()),
                         new Version("unset"),
                         Instant.parse(read.updated()),
+                        created == null ? null : Instant.parse(created),
                         author(read),
                         read.title(),
                         read.body(),
@@ -124,6 +126,7 @@ final class IssueModel {
                 i.scope(),
                 version,
                 i.updated(),
+                i.created(),
                 i.author(),
                 i.title(),
                 i.body(),

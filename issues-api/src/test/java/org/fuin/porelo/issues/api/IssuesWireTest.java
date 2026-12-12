@@ -747,6 +747,7 @@ class IssuesWireTest {
                         odd.scope(),
                         odd.version(),
                         odd.updated(),
+                        odd.created(),
                         odd.author(),
                         odd.title(),
                         odd.body(),

@@ -688,6 +688,7 @@ final class HardRefresh {
                 issue.author(),
                 issue.authorStanding(),
                 issue.updatedAt(),
+                issue.createdAt(),
                 issue.closedAt(),
                 issue.comments(),
                 issue.own(),

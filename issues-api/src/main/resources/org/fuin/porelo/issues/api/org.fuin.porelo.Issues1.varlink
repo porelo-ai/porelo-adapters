@@ -56,7 +56,7 @@ method Execute(access: Access, board: string, batches: []Batch) -> (results: []B
 
 type Issue (
     ref: string, number: ?int, url: string, scope: string, version: string, updated: string,
-    author: ?Author, title: string, body: string, type: ?string,
+    created: ?string, author: ?Author, title: string, body: string, type: ?string,
     open: bool, closed: ?string, closeReason: ?(completed, notPlanned),
     assignees: []string, labels: []string,
     parent: ?string, children: []string, blockedBy: []string,

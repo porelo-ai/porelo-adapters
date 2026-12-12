@@ -89,6 +89,7 @@ final class CacheParts {
                 user == null ? null : user.login(),
                 standing(issue.authorAssociation()),
                 time(issue.updatedAt().toInstant()),
+                time(issue.createdAt().toInstant()),
                 time(issue.closedAt()),
                 issue.comments(),
                 own(issue.issueFieldValues(), definitions),
@@ -150,6 +151,7 @@ final class CacheParts {
                         ? null
                         : standingName(issue.authorAssociation()),
                 time(issue.updatedAt()),
+                null,
                 closedAt == null ? null : time(closedAt),
                 0,
                 own,

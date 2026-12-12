@@ -212,7 +212,9 @@ final class Cache {
             final Cached.@Nullable Issue held = heldIssues.get(issue.id());
             issues.put(
                     issue.id(),
-                    (held != null && older(issue.updatedAt(), held.updatedAt()) ? held : issue)
+                    (held != null && older(issue.updatedAt(), held.updatedAt())
+                                    ? held
+                                    : made(issue, held))
                             .at(at));
         }
         this.items.clear();
@@ -255,7 +257,7 @@ final class Cache {
         } else if (issue.parent() != null) {
             touch(issue.parent(), at);
         }
-        issues.put(issue.id(), issue.at(at));
+        issues.put(issue.id(), made(issue, held).at(at));
         if (item != null) {
             items.put(item.issue(), item);
         }
@@ -275,12 +277,49 @@ final class Cache {
         if (before != null && older(issue.updatedAt(), before.updatedAt())) {
             return;
         }
-        final Cached.Issue kept = issue.at(before == null ? stamp() : before.at());
+        final Cached.Issue kept = made(issue, before).at(before == null ? stamp() : before.at());
         if (kept.equals(before)) {
             return;
         }
         issues.put(issue.id(), kept);
         dirty = true;
+    }
+
+    /**
+     * {@return a read with the creation time of the copy held where the read does not say it, as a
+     * GraphQL read does not: the time an issue was made never changes}
+     */
+    private static Cached.Issue made(final Cached.Issue read, final Cached.@Nullable Issue held) {
+        if (read.createdAt() != null || held == null || held.createdAt() == null) {
+            return read;
+        }
+        return new Cached.Issue(
+                read.id(),
+                read.repository(),
+                read.number(),
+                read.databaseId(),
+                read.url(),
+                read.title(),
+                read.body(),
+                read.state(),
+                read.stateReason(),
+                read.type(),
+                read.labels(),
+                read.assignees(),
+                read.author(),
+                read.authorStanding(),
+                read.updatedAt(),
+                held.createdAt(),
+                read.closedAt(),
+                read.comments(),
+                read.own(),
+                read.parent(),
+                read.blockedBy(),
+                read.children(),
+                read.subIssues(),
+                read.blockers(),
+                read.outside(),
+                read.at());
     }
 
     /**
@@ -516,6 +555,7 @@ final class Cache {
                         held.author(),
                         held.authorStanding(),
                         read.updatedAt(),
+                        held.createdAt(),
                         read.closedAt(),
                         held.comments(),
                         held.own(),
@@ -571,6 +611,7 @@ final class Cache {
                         held.author(),
                         held.authorStanding(),
                         held.updatedAt(),
+                        held.createdAt(),
                         closing
                                 ? clock.instant().toString()
                                 : "open".equals(state) ? null : held.closedAt(),
@@ -663,6 +704,7 @@ final class Cache {
                 held.author(),
                 held.authorStanding(),
                 held.updatedAt(),
+                held.createdAt(),
                 held.closedAt(),
                 held.comments(),
                 held.own(),
@@ -719,6 +761,7 @@ final class Cache {
                 held.author(),
                 held.authorStanding(),
                 held.updatedAt(),
+                held.createdAt(),
                 held.closedAt(),
                 held.comments(),
                 held.own(),
@@ -774,6 +817,7 @@ final class Cache {
                 held.author(),
                 held.authorStanding(),
                 held.updatedAt(),
+                held.createdAt(),
                 held.closedAt(),
                 held.comments(),
                 held.own(),
@@ -878,6 +922,7 @@ final class Cache {
                         held.author(),
                         held.authorStanding(),
                         held.updatedAt(),
+                        held.createdAt(),
                         held.closedAt(),
                         held.comments(),
                         own,
@@ -1470,6 +1515,7 @@ final class Cache {
                 blockedBy,
                 "c" + issue.at(),
                 issue.updatedAt(),
+                issue.createdAt(),
                 issue.author(),
                 standing(issue.authorStanding()),
                 item == null ? null : item.archived(),

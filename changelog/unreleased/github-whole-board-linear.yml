@@ -1,0 +1,2 @@
+title: The GitHub adapter answers a whole board in time linear in its issues, builds again only the issues that changed, and writes its cache file only when the cache's data changed.
+type: changed

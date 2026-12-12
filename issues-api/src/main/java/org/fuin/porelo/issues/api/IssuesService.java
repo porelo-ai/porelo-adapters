@@ -244,7 +244,7 @@ public final class IssuesService implements ExtraService {
         final Pager pager = new Pager(replies, List.of("issues"), "issues", Map.of());
         final BoardContent content = working(pager, () -> tracker.get().read(view));
         for (final Issue each : content.issues()) {
-            pager.add("issues", IssuesWire.issue(each));
+            wired(pager, "issues", each);
         }
         pager.last(Map.of("token", changeToken(content.token().value())));
     }
@@ -315,7 +315,7 @@ public final class IssuesService implements ExtraService {
         final Changes changes =
                 working(pager, () -> tracker.get().read(new View.ChangedSince(since)));
         for (final Issue each : changes.changed()) {
-            pager.add("changed", IssuesWire.issue(each));
+            wired(pager, "changed", each);
         }
         for (final IssueRef each : changes.gone()) {
             pager.add("gone", each.value());
@@ -658,6 +658,33 @@ public final class IssuesService implements ExtraService {
                 IFACE + "." + IssuesWire.errorName(failure), IssuesWire.errorParameters(failure));
     }
 
+    /** An issue on the wire with its size, kept while the tracker answers the same issue again. */
+    private record Wired(Map<String, Object> entry, int size) {}
+
+    /**
+     * Issues as last put on the wire, by identity: a tracker that answers an unchanged issue with
+     * the same object has it written and measured once, not on every read.
+     */
+    private final Map<Issue, Wired> wired = new java.util.IdentityHashMap<>();
+
+    private void wired(final Pager pager, final String list, final Issue issue) throws IOException {
+        Wired known;
+        synchronized (wired) {
+            known = wired.get(issue);
+        }
+        if (known == null) {
+            final Map<String, Object> entry = IssuesWire.issue(issue);
+            known = new Wired(entry, Json.write(entry).getBytes(StandardCharsets.UTF_8).length + 1);
+            synchronized (wired) {
+                if (wired.size() > 50_000) {
+                    wired.clear();
+                }
+                wired.put(issue, known);
+            }
+        }
+        pager.add(list, known.entry(), known.size());
+    }
+
     /**
      * Answers a list in replies under the bound. Entries are added to named lists; one that would
      * take the reply past the budget ends it first, with {@code continues} true. Without {@code
@@ -702,9 +729,17 @@ public final class IssuesService implements ExtraService {
             empty = true;
         }
 
-        void add(final String list, final Object entry) {
+        void add(final String list, final Object entry) throws IOException {
+            add(
+                    list,
+                    entry,
+                    replies.streaming()
+                            ? Json.write(entry).getBytes(StandardCharsets.UTF_8).length + 1
+                            : 0);
+        }
+
+        void add(final String list, final Object entry, final int size) throws IOException {
             if (replies.streaming()) {
-                final int size = Json.write(entry).getBytes(StandardCharsets.UTF_8).length + 1;
                 if (size > REPLY_BUDGET) {
                     throw new IllegalArgumentException("An entry beyond what a reply holds");
                 }

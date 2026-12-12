@@ -6,12 +6,15 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.IssueSet;
+import org.fuin.porelo.issues.api.view.Related;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -403,5 +406,99 @@ class CacheTest {
         assertThat(cache.changedSince(other).whole())
                 .as("a token of a cache read anew is never placed in this one")
                 .isTrue();
+    }
+
+    @Test
+    void anIssueReadAgainAsTheCacheHoldsItLeavesNothingToWrite() {
+        final Cache cache = filled(new Clock());
+        cache.takeDirty();
+
+        cache.keep(Objects.requireNonNull(cache.issue("A")));
+
+        assertThat(cache.takeDirty())
+                .as("an issue read again unchanged gives the file nothing new to hold")
+                .isFalse();
+
+        cache.keep(withParent(Objects.requireNonNull(cache.issue("A")), "B"));
+
+        assertThat(cache.takeDirty()).as("an issue read again changed is written").isTrue();
+    }
+
+    @Test
+    void anUnchangedIssueIsAnsweredByTheModelBuiltBeforeAndAChangedOneAnew() {
+        final Cache cache = filled(new Clock());
+        final List<Issue> first = cache.board().issues();
+
+        cache.put(withParent(Objects.requireNonNull(cache.issue("A")), "X"), null);
+        final List<Issue> second = cache.board().issues();
+
+        assertThat(second.get(1))
+                .as("B, untouched, is answered by its model as built before, not built anew")
+                .isSameAs(first.get(1));
+        assertThat(second.get(0)).as("A, changed, is built anew").isNotSameAs(first.get(0));
+    }
+
+    @Test
+    void aMovedProjectTimeOrRepositoryMarkIsWrittenAndTheSameOnesAreNot() {
+        // Harm: after a restart the adapter starts from older marks and reads again what it saw.
+        final Cache cache = filled(new Clock());
+        cache.takeDirty();
+
+        cache.project(cache.projectUpdatedAt(), cache.itemCount(), null);
+        assertThat(cache.takeDirty()).as("the same project time, nothing to write").isFalse();
+        cache.project("2026-12-09T11:00:00Z", cache.itemCount(), null);
+        assertThat(cache.takeDirty()).as("a moved project time is written").isTrue();
+        final Cached.Repository mark = new Cached.Repository("acme/app", 2, "2026-12-09T11:00:00Z");
+        cache.repository(mark);
+        assertThat(cache.takeDirty()).as("a new repository mark is written").isTrue();
+        cache.repository(mark);
+        assertThat(cache.takeDirty()).as("the same mark, nothing to write").isFalse();
+        cache.itemsCompared();
+        assertThat(cache.takeDirty()).as("a whole comparison of the items is written").isTrue();
+    }
+
+    @Test
+    void theIssuesAroundANamedOneFollowAChildThatEntersAfterAnAnswer() {
+        // Harm: a story's sub-issues or siblings answered as they stood before a change.
+        final Cache cache = filled(new Clock());
+        final Set<Related> around = Set.of(Related.CHILDREN, Related.SIBLINGS);
+        Objects.requireNonNull(cache.named(List.of(new IssueRef("acme/app#1")), around));
+
+        cache.put(issue("C", 3, "open"), null);
+        cache.put(withParent(Objects.requireNonNull(cache.issue("C")), "A"), null);
+        final IssueSet children =
+                Objects.requireNonNull(cache.named(List.of(new IssueRef("acme/app#1")), around));
+        cache.put(withParent(Objects.requireNonNull(cache.issue("B")), "A"), null);
+        final IssueSet siblings =
+                Objects.requireNonNull(cache.named(List.of(new IssueRef("acme/app#3")), around));
+
+        assertThat(children.issues().keySet())
+                .as("the child that entered after the first answer")
+                .contains(new IssueRef("acme/app#3"));
+        assertThat(siblings.issues().keySet())
+                .as("the sibling given the same parent after it")
+                .contains(new IssueRef("acme/app#2"));
+    }
+
+    @Test
+    void anIssueThatEntersAfterAnAnswerIsFoundByItsReference() {
+        final Cache cache = filled(new Clock());
+        cache.board();
+
+        cache.put(issue("C", 3, "open"), null);
+
+        assertThat(cache.idOf("acme/app#3", null))
+                .as("the index of references is built anew once the issues changed")
+                .isEqualTo("C");
+        assertThat(cache.knownFor("ACME/app#3"))
+                .as("found by its reference in any case")
+                .isNotNull();
+        assertThat(cache.childrenOf("B")).as("no child named yet").isEmpty();
+
+        cache.put(withParent(Objects.requireNonNull(cache.issue("C")), "B"), null);
+
+        assertThat(cache.childrenOf("B"))
+                .as("a child given its parent after an answer is found as its child")
+                .containsExactly("C");
     }
 }

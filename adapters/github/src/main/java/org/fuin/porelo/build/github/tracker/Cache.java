@@ -51,7 +51,27 @@ final class Cache {
     private List<Cached.Field> fields;
     private List<Cached.Field> issueFields;
     private final Map<String, Cached.Repository> repositories = new LinkedHashMap<>();
-    private final Map<String, Cached.Issue> issues = new LinkedHashMap<>();
+
+    /**
+     * The issues by node id. Its own type, so that the architecture test sees which methods walk
+     * all of them: only those that run once per call.
+     */
+    private final Counted issues = new Counted();
+
+    /** How often the issues changed; the indexes below are rebuilt when it moved. */
+    private long issuesChanged;
+
+    private long indexedAt = -1;
+    private Map<String, List<Cached.Issue>> childrenOf = Map.of();
+    private Map<String, String> idByReference = Map.of();
+    private Map<String, String> idByLowerReference = Map.of();
+
+    /** Each issue's model as last built, taken again while all it was built from is the same. */
+    private final Map<String, Built> built = new HashMap<>();
+
+    private @Nullable List<Cached.Field> boardFrom;
+    private @Nullable List<Cached.Field> boardIssueFieldsFrom;
+    private IssueModel.@Nullable Board boardBuilt;
     private final Map<String, Cached.Item> items = new LinkedHashMap<>();
     private final Map<String, Cached.Left> left = new LinkedHashMap<>();
     private final Set<String> readAgain = new LinkedHashSet<>();
@@ -229,7 +249,11 @@ final class Cache {
      */
     synchronized void keep(final Cached.Issue issue) {
         final Cached.@Nullable Issue before = issues.get(issue.id());
-        issues.put(issue.id(), issue.at(before == null ? stamp() : before.at()));
+        final Cached.Issue kept = issue.at(before == null ? stamp() : before.at());
+        if (kept.equals(before)) {
+            return;
+        }
+        issues.put(issue.id(), kept);
         dirty = true;
     }
 
@@ -331,10 +355,9 @@ final class Cache {
      */
     synchronized @Nullable String idOf(
             final String reference, final Cached.@Nullable Issue before) {
-        for (final Cached.Issue issue : issues.values()) {
-            if (issue.reference().equals(reference)) {
-                return issue.id();
-            }
+        final @Nullable String id = index().idByReference.get(reference);
+        if (id != null) {
+            return id;
         }
         return before == null ? null : before.parent();
     }
@@ -371,10 +394,10 @@ final class Cache {
      */
     synchronized @Nullable Known knownFor(final String reference) {
         final String wanted = reference.toLowerCase(java.util.Locale.ROOT);
-        for (final Cached.Issue issue : issues.values()) {
-            if (!issue.reference().toLowerCase(java.util.Locale.ROOT).equals(wanted)) {
-                continue;
-            }
+        final @Nullable String wantedId = index().idByLowerReference.get(wanted);
+        final Cached.@Nullable Issue found = wantedId == null ? null : issues.get(wantedId);
+        if (found != null) {
+            final Cached.Issue issue = found;
             if (readAgain.contains(issue.id())) {
                 return null;
             }
@@ -390,10 +413,8 @@ final class Cache {
                     };
             link.accept(issue.parent());
             issue.blockedBy().forEach(link);
-            for (final Cached.Issue other : issues.values()) {
-                if (issue.id().equals(other.parent())) {
-                    link.accept(other.id());
-                }
+            for (final Cached.Issue other : childrenOf.getOrDefault(issue.id(), List.of())) {
+                link.accept(other.id());
             }
             final Cached.@Nullable Item item = items.get(issue.id());
             return new Known(
@@ -629,10 +650,8 @@ final class Cache {
     /** {@return the node ids of an issue's children, as the cache holds them} */
     synchronized List<String> childrenOf(final String id) {
         final List<String> children = new ArrayList<>();
-        for (final Cached.Issue issue : issues.values()) {
-            if (id.equals(issue.parent())) {
-                children.add(issue.id());
-            }
+        for (final Cached.Issue issue : index().childrenOf.getOrDefault(id, List.of())) {
+            children.add(issue.id());
         }
         return children;
     }
@@ -863,6 +882,18 @@ final class Cache {
      * organization's issue fields the project has none of}
      */
     synchronized IssueModel.Board modelBoard() {
+        final IssueModel.@Nullable Board was = boardBuilt;
+        if (was != null && boardFrom == fields && boardIssueFieldsFrom == issueFields) {
+            return was;
+        }
+        final IssueModel.Board made = madeBoard();
+        boardFrom = fields;
+        boardIssueFieldsFrom = issueFields;
+        boardBuilt = made;
+        return made;
+    }
+
+    private IssueModel.Board madeBoard() {
         final List<Cached.Field> all = new ArrayList<>(fields);
         for (final Cached.Field own : issueFields) {
             if (all.stream().noneMatch(field -> field.name().equals(own.name()))) {
@@ -901,9 +932,14 @@ final class Cache {
      */
     synchronized void project(
             final String updatedAt, final int count, final @Nullable List<Cached.Field> fields) {
+        // The file keeps these too: a restart then starts from the marks taken, not older ones.
+        if (!updatedAt.equals(projectUpdatedAt) || count != itemCount) {
+            dirty = true;
+        }
         projectUpdatedAt = updatedAt;
         itemCount = count;
         if (fields != null && !fields.equals(this.fields)) {
+            dirty = true;
             this.fields = List.copyOf(fields);
             // Every item's values are typed and named by the fields, so each item's answer moved.
             final long at = stamp();
@@ -946,6 +982,7 @@ final class Cache {
     /** Keeps that the items were compared with GitHub's just now. */
     synchronized void itemsCompared() {
         itemsComparedAt = clock.millis();
+        dirty = true;
     }
 
     /**
@@ -954,7 +991,9 @@ final class Cache {
      * @param repository What it saw.
      */
     synchronized void repository(final Cached.Repository repository) {
-        repositories.put(repository.repository(), repository);
+        if (!repository.equals(repositories.put(repository.repository(), repository))) {
+            dirty = true;
+        }
     }
 
     /**
@@ -1083,13 +1122,18 @@ final class Cache {
         if ((with.contains(Related.PARENT) || with.contains(Related.SIBLINGS)) && parent != null) {
             around.put(parent.id(), parent);
         }
-        for (final Cached.Issue other : issues.values()) {
-            final boolean child = issue.id().equals(other.parent());
-            final boolean sibling =
-                    parentId != null && parentId.equals(other.parent()) && other != issue;
-            if (with.contains(Related.CHILDREN) && child
-                    || with.contains(Related.SIBLINGS) && sibling) {
-                around.put(other.id(), other);
+        // From the index of children, so naming many issues costs no walk of all issues each.
+        final Map<String, List<Cached.Issue>> childrenOf = index().childrenOf;
+        if (with.contains(Related.CHILDREN)) {
+            for (final Cached.Issue child : childrenOf.getOrDefault(issue.id(), List.of())) {
+                around.put(child.id(), child);
+            }
+        }
+        if (with.contains(Related.SIBLINGS) && parentId != null) {
+            for (final Cached.Issue sibling : childrenOf.getOrDefault(parentId, List.of())) {
+                if (!sibling.id().equals(issue.id())) {
+                    around.put(sibling.id(), sibling);
+                }
             }
         }
         if (with.contains(Related.BLOCKERS)) {
@@ -1203,7 +1247,110 @@ final class Cache {
 
     private Issue model(final Cached.Issue issue, final IssueModel.Board board) {
         final Cached.@Nullable Item item = items.get(issue.id());
-        return IssueModel.of(tracked(issue, item), item != null, board);
+        final List<Cached.Issue> around = around(issue);
+        final @Nullable Built was = built.get(issue.id());
+        if (was != null
+                && was.issue == issue
+                && was.item == item
+                && was.board == board
+                && same(was.around, around)) {
+            return was.model;
+        }
+        final Issue made = IssueModel.of(tracked(issue, item), item != null, board);
+        if (built.size() > 2 * issues.size() + 64) {
+            built.clear();
+        }
+        built.put(issue.id(), new Built(issue, item, board, around, made));
+        return made;
+    }
+
+    /** {@return the issues an issue's model names: its parent, its children, its blockers} */
+    private List<Cached.Issue> around(final Cached.Issue issue) {
+        final List<Cached.Issue> around = new ArrayList<>();
+        final @Nullable String parent = issue.parent();
+        final Cached.@Nullable Issue up = parent == null ? null : issues.get(parent);
+        if (up != null) {
+            around.add(up);
+        }
+        around.addAll(index().childrenOf.getOrDefault(issue.id(), List.of()));
+        for (final String id : issue.blockedBy()) {
+            final Cached.@Nullable Issue blocker = issues.get(id);
+            if (blocker != null) {
+                around.add(blocker);
+            }
+        }
+        for (final String id : issue.children()) {
+            final Cached.@Nullable Issue child = issues.get(id);
+            if (child != null) {
+                around.add(child);
+            }
+        }
+        return around;
+    }
+
+    private static boolean same(final List<Cached.Issue> a, final List<Cached.Issue> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) != b.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** {@return the indexes of the issues, rebuilt when the issues changed since} */
+    private Cache index() {
+        if (indexedAt != issuesChanged) {
+            final Map<String, List<Cached.Issue>> children = new HashMap<>();
+            final Map<String, String> byReference = new HashMap<>();
+            final Map<String, String> byLower = new HashMap<>();
+            for (final Cached.Issue each : issues.values()) {
+                final @Nullable String parent = each.parent();
+                if (parent != null) {
+                    children.computeIfAbsent(parent, k -> new ArrayList<>()).add(each);
+                }
+                byReference.putIfAbsent(each.reference(), each.id());
+                byLower.putIfAbsent(each.reference().toLowerCase(java.util.Locale.ROOT), each.id());
+            }
+            childrenOf = children;
+            idByReference = byReference;
+            idByLowerReference = byLower;
+            indexedAt = issuesChanged;
+        }
+        return this;
+    }
+
+    /** An issue's model with all it was built from, compared by identity. */
+    private record Built(
+            Cached.Issue issue,
+            Cached.@Nullable Item item,
+            IssueModel.Board board,
+            List<Cached.Issue> around,
+            Issue model) {}
+
+    /** The issues by node id, counting each change so the indexes know when to be rebuilt. */
+    private final class Counted extends LinkedHashMap<String, Cached.Issue> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Cached.@Nullable Issue put(final String key, final Cached.Issue value) {
+            issuesChanged++;
+            return super.put(key, value);
+        }
+
+        @Override
+        public Cached.@Nullable Issue remove(final Object key) {
+            issuesChanged++;
+            return super.remove(key);
+        }
+
+        @Override
+        public void clear() {
+            issuesChanged++;
+            super.clear();
+        }
     }
 
     /** {@return an issue as the interface's model takes it} */
@@ -1211,8 +1358,7 @@ final class Cache {
         final Map<String, String> values = new LinkedHashMap<>();
         final Map<String, String> set = new LinkedHashMap<>();
         if (item != null) {
-            final Map<String, Cached.Field> byId = new LinkedHashMap<>();
-            fields.forEach(f -> byId.put(f.id(), f));
+            final Map<String, Cached.Field> byId = fieldsById();
             for (final Cached.Value value : item.values()) {
                 final Cached.@Nullable Field field = byId.get(value.fieldId());
                 final @Nullable String text = text(value);
@@ -1234,10 +1380,8 @@ final class Cache {
             }
         }
         final List<String> children = new ArrayList<>();
-        for (final Cached.Issue other : issues.values()) {
-            if (issue.id().equals(other.parent())) {
-                children.add(other.reference());
-            }
+        for (final Cached.Issue other : index().childrenOf.getOrDefault(issue.id(), List.of())) {
+            children.add(other.reference());
         }
         // GitHub's order as last read or written; a child it does not name yet follows, by
         // reference, so one fixed order keeps answers alike.
@@ -1292,6 +1436,19 @@ final class Cache {
                 set,
                 "https://github.com/" + issue.repository(),
                 (long) issue.number());
+    }
+
+    private @Nullable List<Cached.Field> byIdFrom;
+    private Map<String, Cached.Field> byIdBuilt = Map.of();
+
+    private Map<String, Cached.Field> fieldsById() {
+        if (byIdFrom != fields) {
+            final Map<String, Cached.Field> byId = new LinkedHashMap<>();
+            fields.forEach(f -> byId.put(f.id(), f));
+            byIdBuilt = byId;
+            byIdFrom = fields;
+        }
+        return byIdBuilt;
     }
 
     private static TrackerIssue.@Nullable Standing standing(final @Nullable String name) {

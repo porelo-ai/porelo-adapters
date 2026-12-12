@@ -1,6 +1,5 @@
 package org.fuin.porelo.issues.api;
 
-import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -143,6 +142,30 @@ public final class IssuesProtocol {
         return token.isEmpty() ? text : text.replace(token, "[token]");
     }
 
+    /** {@return the count of a text's UTF-8 bytes, counted without copying it} */
+    static long utf8Length(final String text) {
+        long bytes = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c < 0x80) {
+                bytes++;
+            } else if (c < 0x800) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(c)
+                    && i + 1 < text.length()
+                    && Character.isLowSurrogate(text.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                // An unpaired surrogate is written as one replacement byte.
+                bytes++;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
     /**
      * Tells whether texts together fit the contract's bound of one issue's or comment's text.
      *
@@ -153,7 +176,7 @@ public final class IssuesProtocol {
         long bytes = 0;
         for (final String text : texts) {
             if (text != null) {
-                bytes += text.getBytes(StandardCharsets.UTF_8).length;
+                bytes += utf8Length(text);
             }
         }
         return bytes <= MAX_TEXT_BYTES;

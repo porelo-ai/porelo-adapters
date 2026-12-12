@@ -276,7 +276,7 @@ check and an adapter started anew answers without reading the board again.
   variable is unset or not absolute). The file is named by a digest of the instance, the project and a digest of the credential,
   so another credential never finds it, and it holds no token. Its folder and the file are readable by their owner
   alone; the file is written whole under a temporary name and moved into place after each call that changed the
-  cache. A file that is no regular file, readable by others, of another format or too large is deleted and read as
+  cache's data. An issue read again as the cache holds it changes nothing, so a quiet poll writes no file. A file that is no regular file, readable by others, of another format or too large is deleted and read as
   none, one that cannot be read is read as none and kept, and why is logged in one line. At its first read the adapter
   deletes what the board copy of earlier versions left beside the caches, its files and folders, never following a
   link.
@@ -286,6 +286,11 @@ check and an adapter started anew answers without reading the board again.
   the cache after an answer always lies after that answer's token.
 - **`ChangedSince` answers the issues whose cache time lies after the token's.** A token from before the last hard
   refresh, of another cache or of another form is answered `whole`, never an error.
+- **An answer costs linear time in the board's issues.** The cache keeps an index of each issue's children and of
+  the issues by reference, built anew once after the issues changed, and finds no issue's neighbours by walking all
+  issues; only steps that run once per call walk them all. Each issue's answer is kept and answered again while the
+  issue, its item, the project's fields and the issues it names stay the same, so a whole board answered again builds
+  only what changed, and the issues service writes and measures such an issue for the wire once.
 
 #### The hard refresh
 

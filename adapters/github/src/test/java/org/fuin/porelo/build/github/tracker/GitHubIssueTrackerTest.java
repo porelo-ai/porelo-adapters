@@ -123,6 +123,8 @@ class GitHubIssueTrackerTest {
         scene.onBoard(one);
         scene.onBoard(two);
         scene.onBoard(three);
+        // Only a whole read fills the cache.
+        scene.tracker.read(new View.WholeBoard());
 
         final IssueSet set =
                 scene.tracker.read(new View.Issues(List.of(ref(1)), Set.of(Related.BLOCKERS)));
@@ -145,6 +147,8 @@ class GitHubIssueTrackerTest {
         scene.onBoard(parent);
         scene.onBoard(named);
         scene.onBoard(sibling);
+        // Only a whole read fills the cache.
+        scene.tracker.read(new View.WholeBoard());
 
         final IssueSet set =
                 scene.tracker.read(new View.Issues(List.of(ref(11)), Set.of(Related.SIBLINGS)));
@@ -159,6 +163,8 @@ class GitHubIssueTrackerTest {
         // Harm: one deleted or unseeable issue fails the read of every other one named with it.
         final TrackerScene scene = new TrackerScene(copies);
         scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        // Only a whole read fills the cache.
+        scene.tracker.read(new View.WholeBoard());
 
         final IssueSet set =
                 scene.tracker.read(new View.Issues(ref(1), ref(99), new IssueRef("PROJ-1")));
@@ -178,6 +184,8 @@ class GitHubIssueTrackerTest {
         final Built elsewhere = new Built(2);
         elsewhere.repository = ORG + "/site";
         scene.onBoard(elsewhere);
+        // Only a whole read fills the cache.
+        scene.tracker.read(new View.WholeBoard());
 
         final Schema schema = scene.tracker.read(new View.BoardSchema());
 
@@ -292,8 +300,8 @@ class GitHubIssueTrackerTest {
         scene.offBoard(new Built(5));
         scene.offBoard(new Built(6));
 
-        final UnlistedContent unlisted = scene.tracker.read(new View.Unlisted());
         final BoardContent whole = scene.tracker.read(new View.WholeBoard());
+        final UnlistedContent unlisted = scene.tracker.read(new View.Unlisted());
 
         assertThat(unlisted.issues())
                 .extracting(Issue::ref)
@@ -350,7 +358,7 @@ class GitHubIssueTrackerTest {
 
         final TrackerException thrown =
                 catchThrowableOfType(
-                        TrackerException.class, () -> scene.tracker.read(new View.Issues(ref(1))));
+                        TrackerException.class, () -> scene.tracker.read(new View.WholeBoard()));
 
         assertThat(thrown.failure()).as("the case").isInstanceOf(Failure.CredentialRefused.class);
         assertThat(thrown.getMessage())
@@ -372,7 +380,7 @@ class GitHubIssueTrackerTest {
 
         final TrackerException thrown =
                 catchThrowableOfType(
-                        TrackerException.class, () -> scene.tracker.read(new View.Issues(ref(1))));
+                        TrackerException.class, () -> scene.tracker.read(new View.WholeBoard()));
 
         assertThat(thrown.failure()).as("the case").isInstanceOf(Failure.RateLimited.class);
         assertThat(((Failure.RateLimited) thrown.failure()).retryAfter())

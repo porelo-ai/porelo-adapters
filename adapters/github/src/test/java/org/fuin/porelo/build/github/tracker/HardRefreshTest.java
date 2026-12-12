@@ -5,22 +5,28 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.Models;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.AuthorAssociation;
 import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueDependenciesSummary;
+import org.fuin.porelo.forge.github.model.IssuePullRequest;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.Progress;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.View;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,8 +39,24 @@ class HardRefreshTest {
     @TempDir Path copies;
 
     private static Issue rest(final TrackerScene.Built built, final int blockers) {
+        return rest(built, blockers, "open", TrackerScene.UPDATED, null);
+    }
+
+    /**
+     * An issue as GitHub's REST list shows it, of the state and time given.
+     *
+     * @param pull What marks it a pull request; null for an issue.
+     */
+    private static Issue rest(
+            final TrackerScene.Built built,
+            final int blockers,
+            final String state,
+            final Instant updated,
+            final @Nullable IssuePullRequest pull) {
         return Models.of(
                 Issue.class,
+                "pullRequest",
+                pull,
                 "nodeId",
                 built.id,
                 "id",
@@ -44,7 +66,7 @@ class HardRefreshTest {
                 "htmlUrl",
                 URI.create(TrackerScene.WEB + built.repository + "/issues/" + built.number),
                 "state",
-                "open",
+                state,
                 "title",
                 built.title,
                 "labels",
@@ -52,7 +74,7 @@ class HardRefreshTest {
                 "comments",
                 0,
                 "updatedAt",
-                OffsetDateTime.ofInstant(TrackerScene.UPDATED, ZoneOffset.UTC),
+                OffsetDateTime.ofInstant(updated, ZoneOffset.UTC),
                 "user",
                 Models.of(SimpleUser.class, "login", "alice"),
                 "authorAssociation",
@@ -301,9 +323,9 @@ class HardRefreshTest {
                 .isEmpty();
         assertThat(scene.requests())
                 .as(
-                        "the fields, a look before and after the items, the item pages, the"
+                        "the fields, one look before the items, the item pages, the"
                                 + " organization's issue fields and the repository's list")
-                .isEqualTo(1 + 1 + pages + 1 + 1 + pages);
+                .isEqualTo(1 + 1 + pages + 1 + pages);
         final IssueRef first = new IssueRef("porelo-ai/app#1");
         assertThat(
                         scene.tracker
@@ -424,5 +446,188 @@ class HardRefreshTest {
                                 .orElseThrow()
                                 .blockedBy())
                 .containsExactly(new IssueRef("porelo-ai/other#7"));
+    }
+
+    /** {@return the repositories' marks the board's cache file holds, as a new process reads it} */
+    private Map<String, Cached.Repository> heldMarks() {
+        return Caches.inFolder(copies.resolve("cache"), line -> {})
+                .cache(new Caches.Key(TrackerScene.WEB, TrackerScene.ORG, 1, TrackerScene.TOKEN))
+                .repositories();
+    }
+
+    /** {@return how many requests of a method the projects fake was asked} */
+    private static int asked(final TrackerScene scene, final String method) {
+        return scene.projects.calls(method).size();
+    }
+
+    @Test
+    void aFirstFillReadsTheFieldsForTheProjectsIdAndAsksOneLook() {
+        // Harm: every hard refresh spends a second quick check on what its lists already hold.
+        final TrackerScene scene = scene();
+        scene.quiet();
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(asked(scene, "projectFields"))
+                .as("the fields' read, which names the project's id")
+                .isEqualTo(1);
+        assertThat(asked(scene, "look")).as("one quick check").isEqualTo(1);
+    }
+
+    @Test
+    void aReloadAsksOneLookAndNoFieldsWhenTheLookHoldsEveryField() {
+        // Harm: a person's reload spends a fields' read and a second quick check on what one
+        // quick check already answers.
+        final TrackerScene scene = scene();
+        scene.quiet();
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final int fields = asked(scene, "projectFields");
+        final int looks = asked(scene, "look");
+
+        final BoardContent board = scene.tracker.read(new View.Reload(), Progress.NONE);
+
+        assertThat(asked(scene, "projectFields") - fields)
+                .as("no fields' read: the look holds every field")
+                .isZero();
+        assertThat(asked(scene, "look") - looks).as("one quick check").isEqualTo(1);
+        assertThat(scene.projects.calls("look").getLast().arguments().get(0))
+                .as("the look names the project's id the cache holds")
+                .isEqualTo(TrackerScene.PROJECT_ID);
+        assertThat(board.issues().get(0).column())
+                .as("the column, from the look's fields")
+                .isEqualTo("Todo");
+    }
+
+    @Test
+    void aReloadReadsTheFieldsWhenTheLookHoldsOnlyPartOfThem() {
+        // Harm: a project of more fields than the look holds loses the rest at a reload, and a
+        // value of one of them is no longer shown.
+        final TrackerScene scene = scene();
+        final List<GitHubGraphQl.ProjectField> all =
+                scene.projects.projects.get(TrackerScene.ORG + "/1").fields();
+        scene.projects.lookAnswers.clear();
+        for (int look = 0; look < 64; look++) {
+            scene.projects.lookAnswers.add(
+                    () ->
+                            new GitHubGraphQl.Look(
+                                    TrackerScene.UPDATED,
+                                    1,
+                                    all.subList(0, 1),
+                                    true,
+                                    Map.of(),
+                                    Map.of(),
+                                    FakeGitHubProjects.COST,
+                                    Instant.now()));
+        }
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final int fields = asked(scene, "projectFields");
+        final int looks = asked(scene, "look");
+
+        final BoardContent board = scene.tracker.read(new View.Reload(), Progress.NONE);
+
+        assertThat(asked(scene, "projectFields") - fields)
+                .as("the fields' read, for those the look does not hold")
+                .isEqualTo(1);
+        assertThat(asked(scene, "look") - looks).as("one quick check").isEqualTo(1);
+        assertThat(board.issues().get(0).column())
+                .as("the column, from a field past the look's")
+                .isEqualTo("Todo");
+    }
+
+    @Test
+    void aReloadOfAProjectMadeAnewReadsItsNewIdAndLooksOnceMore() {
+        // Harm: a project made anew under the same number can never be read again, since the
+        // reload asks only the id the cache holds.
+        final TrackerScene scene = scene();
+        scene.quiet();
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final GitHubGraphQl.ProjectFields old =
+                scene.projects.projects.get(TrackerScene.ORG + "/1");
+        scene.projects.projects.put(
+                TrackerScene.ORG + "/1",
+                new GitHubGraphQl.ProjectFields(
+                        "PVT_2",
+                        old.title(),
+                        old.updatedAt(),
+                        old.fields(),
+                        old.pageInfo(),
+                        old.cost()));
+        scene.projects.readFailingOnce.put(
+                "look",
+                GitHubException.of(FailureKind.NOT_FOUND, "Could not resolve to a node", null));
+        final int fields = asked(scene, "projectFields");
+        final int looks = asked(scene, "look");
+
+        final BoardContent board = scene.tracker.read(new View.Reload(), Progress.NONE);
+
+        assertThat(asked(scene, "projectFields") - fields)
+                .as("the fields' read, which names the new id")
+                .isEqualTo(1);
+        assertThat(asked(scene, "look") - looks)
+                .as("the look GitHub finds no project for, and one with the new id")
+                .isEqualTo(2);
+        assertThat(scene.projects.calls("look").getLast().arguments().get(0))
+                .as("the second look names the new id")
+                .isEqualTo("PVT_2");
+        assertThat(refs(board.issues()))
+                .as("the board read anew")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+    }
+
+    @Test
+    void aReloadWhoseLooksFindNoProjectFailsAfterTheSecondLook() {
+        // Harm: a project GitHub shows no more by its id is asked for again and again.
+        final TrackerScene scene = scene();
+        scene.quiet();
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        scene.projects.lookAnswers.clear();
+        for (int look = 0; look < 64; look++) {
+            scene.projects.lookAnswers.add(
+                    () -> {
+                        throw GitHubException.of(
+                                FailureKind.NOT_FOUND, "Could not resolve to a node", null);
+                    });
+        }
+        final int fields = asked(scene, "projectFields");
+        final int looks = asked(scene, "look");
+
+        assertThatThrownBy(() -> scene.tracker.read(new View.Reload(), Progress.NONE))
+                .as("the reload fails")
+                .isNotNull();
+        assertThat(asked(scene, "projectFields") - fields)
+                .as("one fields' read for the id")
+                .isEqualTo(1);
+        assertThat(asked(scene, "look") - looks)
+                .as("the look of the id held and one of the id read, no more")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void eachRepositorysMarkIsTheNewestTimeAndOpenCountOfItsList() {
+        // Harm: a hard refresh asks a second quick check for what its lists already hold, or keeps
+        // a mark that a pull request or a closed issue counts in, and every soft refresh after it
+        // reads the repository again.
+        final TrackerScene scene = scene();
+        final Instant later = TrackerScene.UPDATED.plusSeconds(3_600);
+        final List<Issue> listed = scene.rest.openIssues.get(TrackerScene.REPOSITORY);
+        listed.add(rest(new TrackerScene.Built(3), 0, "closed", later, null));
+        listed.add(
+                rest(
+                        new TrackerScene.Built(4),
+                        0,
+                        "open",
+                        later.plusSeconds(3_600),
+                        Models.of(IssuePullRequest.class)));
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(heldMarks())
+                .as("the list's newest issue time and its open issues, the pull request left out")
+                .containsExactly(
+                        Map.entry(
+                                TrackerScene.REPOSITORY,
+                                new Cached.Repository(
+                                        TrackerScene.REPOSITORY, 2, later.toString())));
+        assertThat(asked(scene, "look")).as("one quick check").isEqualTo(1);
     }
 }

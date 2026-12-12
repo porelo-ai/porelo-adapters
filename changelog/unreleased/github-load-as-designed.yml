@@ -1,0 +1,2 @@
+title: The GitHub adapter never waits for GitHub's item filter after its own write, asks one quick check in a hard refresh, and refuses every call but a whole read on an empty cache with the new failure notLoaded.
+type: changed

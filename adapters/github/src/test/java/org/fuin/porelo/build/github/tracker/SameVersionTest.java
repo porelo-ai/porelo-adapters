@@ -67,6 +67,8 @@ class SameVersionTest {
         final Built loose = new Built(7);
         loose.labels = List.of("idea");
         scene.offBoard(loose);
+        // Only a whole read fills the cache.
+        scene.tracker.read(new View.WholeBoard());
 
         final Version unlisted = versionOf(scene.tracker.read(new View.Unlisted()).issues(), 7);
         final Version named =

@@ -259,12 +259,15 @@ interface's plain issues, and a field's options in GitHub's own words.
   form names no part as unchanged.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
-  them apart. It answers from the cache alone and asks GitHub nothing, after a restart from the cache's file too.
+  them apart. It answers from the cache alone and asks GitHub nothing, after a restart from the cache's file too; on a cache that holds nothing it is the call that fills it, with a hard refresh.
   `Reload` answers the same after a hard refresh, for a reload a person asks for alone. `ChangedSince` answers what changed since a token across the same three, and the issues that left
   them. `Schema` answers the board's fields and `Unlisted` the open issues of the board's repositories that are no
   items. `Issues` answers named issues and the issues around them; one the cache does not hold, or one a write left
   unclear, is read from GitHub with the rest, a hundred a request. `Comments` reads an issue's comments and `Labels` a
   repository's labels from GitHub at each call, since the cache holds neither.
+- **A call on an empty cache.** Only `WholeBoard` and `Reload` fill a cache that holds nothing. `Schema`, `Issues`,
+  `Unlisted` and `ChangedSince` on it are refused with the failure `notLoaded`, and `execute` answers each batch
+  `NotWritten` with it, each asking GitHub nothing: the caller reads `WholeBoard` and asks again.
 
 #### The cache
 
@@ -294,15 +297,17 @@ check and an adapter started anew answers without reading the board again.
 
 #### The hard refresh
 
-`Reload`, and any call that finds the cache holding nothing, reads the project anew: its fields, every item with
-all its values, every issue of the repositories its items lie in, open and closed, by REST, the organization's issue
+`Reload`, and `WholeBoard` on a cache that holds nothing, read the project anew: one quick check for the project's
+time, its count of items and its fields, with the fields' own read only when the cache knows no project id yet or the
+quick check holds part of the fields; every item with all its values, every issue of the repositories its items lie in, open and closed, by REST, the organization's issue
 field definitions, the blockers of every issue that has any, and the parents and blockers that lie outside those
-repositories, at most four reads at once. The project's time is read before the items, so a change made during the
+repositories, at most four reads at once. Each repository's mark, its newest issue time and count of open issues, is
+taken from its list as read. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
 refresh is logged in one line with its project, its length and its cause. Once loaded, the cache is the source: every
-other view answers from it alone, `WholeBoard` and `Schema` included, so a caller that asks `Schema` and then
-`WholeBoard` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without
+other view answers from it alone, `WholeBoard` and `Schema` included, so a caller that asks `WholeBoard` and then
+`Schema` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without
 a request. GitHub is asked only by the soft refresh, which runs for `ChangedSince` and as one quick check before a
 batch is executed.
 
@@ -320,10 +325,13 @@ it asks in as many requests as GitHub's limits on repositories and issues need. 
 - **A repository whose count of open issues still differs** from the cache's has its open issues' ids read; an open
   issue the cache holds that is not among them leaves.
 - **A moved project time** reads the items GitHub's item filter finds changed since the day of the cache's project
-  time, asked once more after five seconds when it finds none, since the filter lags behind a change.
-- **Every item's time** is read instead, and the items whose time differs are read with their values, when the filter
-  still finds none, the count of items fell or does not add up with what the filter brought, or a week passed since
-  the items were last compared whole.
+  time; an item it shows at or after the moved time explains it, the adapter's own written item too. While the moved
+  time lies within a minute of GitHub's answer, the time held stays, so the next soft refresh asks the filter again,
+  since the filter lags behind a change and may not show another one yet. Past that minute, a filter that shows no
+  item never means nothing changed: every item's time is read once. No soft refresh waits for the filter.
+- **Every item's time** is read instead, and the items whose time differs are read with their values, when the count
+  of items fell or does not add up with what the filter brought, or a week passed since the items were last compared
+  whole.
 - **Fields read differently** read every item anew: setting a field's options anew gives every option a new id and
   empties every item's value of that field, and no change to a field moves the project's time.
 - **An issue outside the repositories whose time moved** is read again by its id, and so is every issue a write left
@@ -339,8 +347,8 @@ and leaves the cache as it was.
 
 `execute` carries out the batches of one call in this order:
 
-1. **The cache is brought up to date** with a soft refresh, or a hard refresh when it holds nothing, so each batch is
-   checked against the board as it is.
+1. **The cache is brought up to date** with a soft refresh, so each batch is checked against the board as it is; a
+   cache that holds nothing answers every batch `NotWritten` with `notLoaded` and sends nothing.
 2. **Each batch's expectations are checked against the cache.** A batch whose check fails is answered `Conflict` and
    nothing of it is sent. An issue whose parent, children or blockers a command sets, and every issue such a command
    names, is read from GitHub first, since a link moves no time GitHub shows; so is an issue the cache does not hold.

@@ -64,6 +64,9 @@ final class TrackerScene {
 
     private final Pace pace;
 
+    /** The lines the caches logged, such as each hard refresh with its cause. */
+    final List<String> logged = java.util.Collections.synchronizedList(new ArrayList<>());
+
     /** The folder of the board's cache. */
     private final Path cacheFolder;
 
@@ -78,18 +81,7 @@ final class TrackerScene {
     TrackerScene(final Path copies) {
         // A look that sees the board just changed, so every poll here reads the board and lists.
         for (int look = 0; look < 64; look++) {
-            projects.lookAnswers.add(
-                    () ->
-                            new GitHubGraphQl.Look(
-                                    java.time.Instant.now(),
-                                    0,
-                                    List.of(),
-                                    false,
-                                    Map.of(),
-                                    Map.of(),
-                                    new org.fuin.porelo.forge.github.GraphQlCost(
-                                            1, 5000, java.time.Instant.now()),
-                                    java.time.Instant.now()));
+            projects.lookAnswers.add(() -> look(java.time.Instant.now()));
         }
         projects.projects.put(
                 ORG + "/1",
@@ -134,7 +126,7 @@ final class TrackerScene {
                         pace,
                         new Access(URI.create(WEB), TOKEN),
                         BOARD,
-                        Caches.inFolder(cacheFolder, line -> {}));
+                        Caches.inFolder(cacheFolder, logged::add));
     }
 
     /**
@@ -147,7 +139,7 @@ final class TrackerScene {
                 pace,
                 new Access(URI.create(WEB), TOKEN),
                 BOARD,
-                Caches.inFolder(cacheFolder, line -> {}));
+                Caches.inFolder(cacheFolder, logged::add));
     }
 
     /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
@@ -204,6 +196,14 @@ final class TrackerScene {
     }
 
     private GitHubGraphQl.Look quietLook() {
+        return look(UPDATED);
+    }
+
+    /**
+     * {@return the quick check's answer with the project's time given, its item count and fields as
+     * the scene holds them, and each repository's newest issue time and open count}
+     */
+    private GitHubGraphQl.Look look(final java.time.Instant projectTime) {
         final Map<String, GitHubGraphQl.RepositoryMark> marks = new java.util.HashMap<>();
         rest.openIssues.forEach(
                 (repository, issues) ->
@@ -219,7 +219,7 @@ final class TrackerScene {
                                                         .filter(i -> "open".equals(i.state()))
                                                         .count())));
         return new GitHubGraphQl.Look(
-                UPDATED,
+                projectTime,
                 projects.items.get(ORG + "/1").size(),
                 projects.projects.get(ORG + "/1").fields(),
                 false,

@@ -1,5 +1,6 @@
 package org.fuin.porelo.build.github.tracker;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -28,11 +29,13 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The hard refresh: the GitHub project read anew into its cache, which it replaces whole only when
- * every read succeeded. It reads the project's fields, every item with its values, one look at the
- * project's repositories, every issue of those repositories by REST with every state, the
- * organization's issue field definitions, the blockers and sub-issues of the issues that have any,
- * and the parents and blockers that lie outside those repositories; at most four reads at once.
- * Issues read by id or number go a hundred a request, fewer while GitHub finds that too costly.
+ * every read succeeded. It reads one look at the project, whose fields it takes, and the fields'
+ * own read only when the cache holds no project id or the look holds part of the fields; every item
+ * with its values; every issue of the items' repositories by REST with every state, from which each
+ * repository's mark is taken; the organization's issue field definitions; the blockers and
+ * sub-issues of the issues that have any; and the parents and blockers that lie outside those
+ * repositories; at most four reads at once. Issues read by id or number go a hundred a request,
+ * fewer while GitHub finds that too costly.
  */
 final class HardRefresh {
 
@@ -73,27 +76,12 @@ final class HardRefresh {
             final References.Project project,
             final Cache cache,
             final IntConsumer progress) {
-        final ProjectFieldsRead fields = ProjectFieldsRead.read(call, project, pace);
-        // The project's time before the walk: a change during the walk then moves it past the
-        // cache's, and the next soft refresh reads that change.
-        final GitHubGraphQl.Look before =
-                read(
-                        call,
-                        pace,
-                        () ->
-                                call.projects()
-                                        .look(
-                                                call.token(),
-                                                fields.projectId(),
-                                                List.of(),
-                                                List.of()));
+        final Start start = start(call, pace, project, cache.projectId());
+        final String projectId = start.projectId();
         final List<Cached.Item> items = new ArrayList<>();
         final Set<String> repositories = new LinkedHashSet<>();
         final Map<String, GitHubGraphQl.BoardIssue> onItems = new HashMap<>();
         readItems(call, pace, project, items, repositories, null, LINKED_LIMITS, onItems);
-        final GitHubGraphQl.Look look =
-                SoftRefresh.look(
-                        call, pace, fields.projectId(), List.copyOf(repositories), List.of());
         final Map<String, List<Issue>> listed = Collections.synchronizedMap(new HashMap<>());
         final List<IssueField> definitions = Collections.synchronizedList(new ArrayList<>());
         final List<Runnable> reads = new ArrayList<>();
@@ -107,41 +95,120 @@ final class HardRefresh {
         final List<Cached.Field> issueFields = CacheParts.issueFields(definitions);
         final Map<String, Cached.Issue> issues = new LinkedHashMap<>();
         final Map<String, String> parentOf = new HashMap<>();
+        final List<Cached.Repository> marks = new ArrayList<>();
         for (final String repository : repositories) {
-            for (final Issue issue : listed.getOrDefault(repository, List.of())) {
+            final List<Issue> ofIt = listed.getOrDefault(repository, List.of());
+            for (final Issue issue : ofIt) {
                 issues.put(issue.nodeId(), CacheParts.of(issue, repository, issueFields));
                 final @Nullable String parent = CacheParts.reference(issue.parentIssueUrl());
                 if (parent != null) {
                     parentOf.put(issue.nodeId(), parent);
                 }
             }
+            marks.add(mark(repository, ofIt));
         }
         final Set<String> linked = linksOnItems(issues, onItems);
-        links(call, pace, fields.projectId(), issues, linked);
-        parents(call, pace, fields.projectId(), issues, parentOf);
-        outsideBlockers(call, pace, fields.projectId(), issues);
-        restOfChildren(call, pace, fields.projectId(), issues);
-        final List<Cached.Repository> marks = new ArrayList<>();
-        for (final String repository : repositories) {
-            final GitHubGraphQl.@Nullable RepositoryMark mark = look.repositories().get(repository);
-            if (mark != null) {
-                final var newest = mark.newestUpdated();
-                marks.add(
-                        new Cached.Repository(
-                                repository,
-                                mark.openCount(),
-                                newest == null ? null : CacheParts.time(newest)));
-            }
-        }
+        links(call, pace, projectId, issues, linked);
+        parents(call, pace, projectId, issues, parentOf);
+        outsideBlockers(call, pace, projectId, issues);
+        restOfChildren(call, pace, projectId, issues);
         return cache.hardRefresh(
-                fields.projectId(),
-                CacheParts.time(before.projectUpdatedAt()),
-                CacheParts.fields(fields),
+                projectId,
+                CacheParts.time(start.look().projectUpdatedAt()),
+                start.fields(),
                 issueFields,
                 marks,
                 List.copyOf(issues.values()),
                 items,
-                before.itemCount());
+                start.look().itemCount());
+    }
+
+    /**
+     * What the hard refresh starts from, read before the walk.
+     *
+     * @param projectId The project's node id.
+     * @param look The quick check before the walk: a change during the walk then moves the
+     *     project's time past the cache's, and the next soft refresh reads that change.
+     * @param fields The project's fields.
+     */
+    private record Start(String projectId, GitHubGraphQl.Look look, List<Cached.Field> fields) {}
+
+    /**
+     * Reads the project's id, its time and its fields in one look when the cache knows the
+     * project's id; the fields' own read follows only when the look holds part of them. Without an
+     * id, or when GitHub finds no project of the id held because the project was made anew, the
+     * fields' read names the id and one look follows, never more.
+     *
+     * @param held The project's node id the cache holds; blank for a cache that holds nothing.
+     */
+    private static Start start(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final String held) {
+        if (!held.isBlank()) {
+            final GitHubGraphQl.Look look;
+            try {
+                look =
+                        pace.read(
+                                call,
+                                () ->
+                                        call.projects()
+                                                .look(call.token(), held, List.of(), List.of()));
+            } catch (final GitHubException e) {
+                if (e.kind() != FailureKind.NOT_FOUND) {
+                    throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+                }
+                return byNumber(call, pace, project);
+            }
+            return new Start(
+                    held,
+                    look,
+                    look.moreFields()
+                            ? CacheParts.fields(ProjectFieldsRead.read(call, project, pace))
+                            : CacheParts.fields(look.fields()));
+        }
+        return byNumber(call, pace, project);
+    }
+
+    /** Reads the project's fields, which name its id, and then one look. */
+    private static Start byNumber(
+            final IssueCall call, final Pace pace, final References.Project project) {
+        final ProjectFieldsRead fields = ProjectFieldsRead.read(call, project, pace);
+        final GitHubGraphQl.Look look =
+                read(
+                        call,
+                        pace,
+                        () ->
+                                call.projects()
+                                        .look(
+                                                call.token(),
+                                                fields.projectId(),
+                                                List.of(),
+                                                List.of()));
+        return new Start(fields.projectId(), look, CacheParts.fields(fields));
+    }
+
+    /**
+     * Takes a repository's mark from its list as read: its newest issue time and its count of open
+     * issues, pull requests left out as the list leaves them out. An issue changed while the list
+     * was read can only leave the newest time older than GitHub's or the count off; the next soft
+     * refresh's look finds that difference and reads the repository again.
+     */
+    private static Cached.Repository mark(final String repository, final List<Issue> listed) {
+        @Nullable Instant newest = null;
+        int open = 0;
+        for (final Issue issue : listed) {
+            final Instant updated = issue.updatedAt().toInstant();
+            if (newest == null || updated.isAfter(newest)) {
+                newest = updated;
+            }
+            if ("open".equals(issue.state())) {
+                open++;
+            }
+        }
+        return new Cached.Repository(
+                repository, open, newest == null ? null : CacheParts.time(newest));
     }
 
     /** Reads every item of the project with all its values, in the project's order. */

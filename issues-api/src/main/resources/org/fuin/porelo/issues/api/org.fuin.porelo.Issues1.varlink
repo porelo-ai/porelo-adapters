@@ -109,7 +109,7 @@ type Command (
 # ---- results
 
 type Failure (
-    kind: (rateLimited, credentialRefused, notFound, notSupported, invalid, refused, unreachable, internal),
+    kind: (rateLimited, credentialRefused, notFound, notSupported, invalid, refused, unreachable, notLoaded, internal),
     message: string, retryAfter: ?int, what: ?string, capability: ?string, part: ?Part
 )
 type CommandResult (command: string, kind: (done, unchanged, partly, failed, unknown, notSent), why: ?Failure)
@@ -132,4 +132,5 @@ error NotSupported(capability: string, message: string)
 error Invalid(part: ?Part, message: string)
 error Refused(part: ?Part, message: string)
 error Unreachable(message: string)
+error NotLoaded(message: string)
 error Internal(message: string)

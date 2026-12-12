@@ -11,14 +11,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
+import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.issues.api.Progress;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.CommandId;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,8 +39,17 @@ class SoftRefreshTest {
     /** The project's time the quick check answers: never before any of its items' times. */
     private Instant projectTime = Instant.parse("2026-12-09T10:00:00Z");
 
-    /** The waits the soft refresh asked for, none of them real. */
-    private final List<Duration> waits = new ArrayList<>();
+    /** The time a set value moves its item and the project to. */
+    private static final Instant SET_AT = Instant.parse("2026-12-10T09:00:00Z");
+
+    /** A time before the day the filter asks from, so GitHub's lagging filter does not find it. */
+    private static final Instant LAGGING = Instant.parse("2026-12-08T00:00:00Z");
+
+    /** No soft refresh waits: a poll that takes longer waited for GitHub's filter. */
+    private static final Duration NO_WAIT = Duration.ofSeconds(1);
+
+    /** When GitHub answers the quick check; null for the moment it is asked. */
+    private @Nullable Instant answeredAt;
 
     private final TrackerScene.Built item = new TrackerScene.Built(1);
 
@@ -59,7 +74,6 @@ class SoftRefreshTest {
                 .items
                 .get(TrackerScene.ORG + "/1")
                 .forEach(i -> scene.projects.itemTimes.put(i.id(), i.updatedAt()));
-        scene.tracker.waitingWith(waits::add);
         return scene;
     }
 
@@ -87,7 +101,7 @@ class SoftRefreshTest {
                 marks,
                 Map.of(),
                 FakeGitHubProjects.COST,
-                Instant.now());
+                answeredAt == null ? Instant.now() : answeredAt);
     }
 
     private static ChangeToken whole(final TrackerScene scene) {
@@ -115,7 +129,7 @@ class SoftRefreshTest {
             final TrackerScene scene, final TrackerScene.Built built, final String status) {
         final List<GitHubGraphQl.ProjectItem> items =
                 scene.projects.items.get(TrackerScene.ORG + "/1");
-        final Instant at = Instant.parse("2026-12-10T09:00:00Z");
+        final Instant at = SET_AT;
         final GitHubGraphQl.ItemValue value =
                 new GitHubGraphQl.ItemValue("F_status", "O_" + status, status, null, null, at);
         for (int index = 0; index < items.size(); index++) {
@@ -271,31 +285,162 @@ class SoftRefreshTest {
         final TrackerScene scene = scene();
         final ChangeToken token = whole(scene);
         setStatus(scene, item, "Done");
+        final int asked = scene.requests();
 
         final Changes changes = poll(scene, token);
 
         assertThat(refs(changes)).as("the item moved").containsExactly("porelo-ai/app#1");
         assertThat(changes.changed().get(0).column()).as("its new column").isEqualTo("Done");
         assertThat(scene.projects.reads("projectItemStamps")).as("no times-only walk").isEmpty();
-        assertThat(waits).as("the filter found it at once").isEmpty();
+        assertThat(scene.requests() - asked)
+                .as("the quick check and one filtered read of the items")
+                .isEqualTo(2);
     }
 
     @Test
-    void aFilterThatStaysEmptyIsAskedOnceMoreThenEveryItemsTimeIsCompared() {
-        // Harm: GitHub's filter lags behind a change, and a soft refresh that trusts it misses it.
+    void thePollAfterTheAdaptersOwnWriteAsksTheQuickCheckAndTheFilterOnceWithoutWaiting() {
+        // Harm: every poll after the planner's own move waits for GitHub's filter and asks it
+        // again, holding the planner for seconds and spending the rate limit on a change it made.
         final TrackerScene scene = scene();
         final ChangeToken token = whole(scene);
-        projectTime = Instant.parse("2026-12-10T09:30:00Z");
+        // GitHub answers the move with the item as it now stands, its time the project's new one.
+        final GitHubGraphQl.ProjectItem moved =
+                new GitHubGraphQl.ProjectItem(
+                        "ITEM_I_1",
+                        false,
+                        SET_AT,
+                        item.issue(),
+                        List.of(
+                                new GitHubGraphQl.ItemValue(
+                                        "F_status", "O_Done", "Done", null, null, SET_AT)),
+                        TrackerScene.END,
+                        1);
+        scene.projects.readBackAnswers.add(
+                changes ->
+                        new GitHubGraphQl.Written(
+                                new Batch<>(
+                                        changes.stream()
+                                                .map(change -> Batch.Outcome.of(moved))
+                                                .toList(),
+                                        null,
+                                        Duration.ofSeconds(1)),
+                                null));
+        final List<BatchResult> written =
+                scene.tracker.execute(
+                        List.of(
+                                new org.fuin.porelo.issues.api.command.Batch(
+                                        new BatchId("move"),
+                                        List.of(
+                                                new Command.MoveTo(
+                                                        new CommandId("m"),
+                                                        new IssueRef(
+                                                                TrackerScene.REPOSITORY + "#1"),
+                                                        "Done")))));
+        assertThat(written)
+                .as("the move written")
+                .singleElement()
+                .isInstanceOf(BatchResult.Written.class);
+        // GitHub shows the move, the project's time it moved and the item in its filter, at the
+        // time the write's answer laid in the cache, so the item is no newer than the cache's.
+        setStatus(scene, item, "Done");
+        final int asked = scene.requests();
+        final long started = System.nanoTime();
 
-        final Changes changes = poll(scene, token);
+        poll(scene, token);
 
-        assertThat(waits)
-                .as("one wait for the filter's lag")
-                .containsExactly(SoftRefresh.FILTER_LAG);
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
+        assertThat(scene.requests() - asked)
+                .as("the quick check and one filtered read of the items")
+                .isEqualTo(2);
+        assertThat(took).as("no wait for the filter").isLessThan(NO_WAIT);
+        final int again = scene.requests();
+        poll(scene, token);
+        assertThat(scene.requests() - again)
+                .as("the moved time taken, so the next poll costs the quick check alone")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void
+            aPollWithinTheFiltersLagOfTheOwnWriteHoldsTheTimeForAnotherChangeTheFilterDoesNotShowYet() {
+        // Harm: someone else's change made in the seconds before the planner's own write, which
+        // GitHub's filter does not show yet, is missed for good once the written item's time is
+        // taken.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        setStatus(scene, item, "Done");
+        // Asked twenty seconds after the change: within the filter's lag.
+        answeredAt = SET_AT.plusSeconds(20);
+
+        final Changes first = poll(scene, token);
+        final int again = scene.requests();
+        poll(scene, first.token());
+
+        assertThat(refs(first)).as("the item the filter shows").containsExactly("porelo-ai/app#1");
+        assertThat(scene.requests() - again)
+                .as("the time held, so the next poll asks the filter again")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void aMovedProjectTimeTheFilterDoesNotExplainIsAskedAgainAtTheNextPollWithoutWaiting() {
+        // Harm: GitHub's filter lags behind a change: a soft refresh that takes the moved time
+        // misses the change for good, and one that waits for the filter holds the planner for
+        // seconds.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        setStatus(scene, item, "Done");
+        scene.projects.itemUpdatedAt.put("ITEM_I_1", LAGGING);
+        // Asked half a minute after the change: past settling, within the filter's lag.
+        answeredAt = SET_AT.plusSeconds(30);
+        final int asked = scene.requests();
+        final long started = System.nanoTime();
+
+        final Changes first = poll(scene, token);
+
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
+        assertThat(scene.requests() - asked)
+                .as("the quick check and one filtered read of the items")
+                .isEqualTo(2);
+        assertThat(took).as("no wait for the filter").isLessThan(NO_WAIT);
         assertThat(scene.projects.reads("projectItemStamps"))
-                .as("then the times of every item")
+                .as("no times-only walk for a filter that found nothing")
+                .isEmpty();
+        assertThat(first.changed()).as("nothing found yet").isEmpty();
+
+        // GitHub's filter catches up.
+        scene.projects.itemUpdatedAt.put("ITEM_I_1", SET_AT);
+        final int again = scene.requests();
+        final Changes second = poll(scene, first.token());
+
+        assertThat(scene.requests() - again)
+                .as("the time held, so the filter is asked again")
+                .isEqualTo(2);
+        assertThat(refs(second)).as("the item moved").containsExactly("porelo-ai/app#1");
+        assertThat(second.changed().get(0).column()).as("its new column").isEqualTo("Done");
+    }
+
+    @Test
+    void aMovedProjectTimeTheFilterShowsNoItemForPastItsLagReadsEveryItemsTimeOnce() {
+        // Harm: a change the filter never shows is lost for a week, or a project's title edited
+        // once costs a second request at every poll after.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        projectTime = SET_AT;
+        answeredAt = SET_AT.plus(SoftRefresh.FILTER_CATCH_UP).plusSeconds(1);
+
+        final Changes first = poll(scene, token);
+        final int asked = scene.requests();
+        final Changes second = poll(scene, first.token());
+
+        assertThat(scene.projects.reads("projectItemStamps"))
+                .as("an empty filter past its lag: every item's time, once")
                 .hasSize(1);
-        assertThat(changes.changed()).as("nothing differed").isEmpty();
+        assertThat(first.changed()).as("no item changed").isEmpty();
+        assertThat(scene.requests() - asked)
+                .as("the moved time taken, so the next poll is the quick check alone")
+                .isEqualTo(1);
+        assertThat(second.changed()).as("still nothing").isEmpty();
     }
 
     @Test
@@ -308,7 +453,11 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(waits).as("a fallen count needs no filter").isEmpty();
+        final long filtered =
+                scene.projects.reads("projectItems").stream()
+                        .filter(r -> r.arguments().toString().contains("updated:>="))
+                        .count();
+        assertThat(filtered).as("a fallen count needs no filter").isZero();
         assertThat(scene.projects.reads("projectItemStamps"))
                 .as("the times of every item")
                 .hasSize(1);

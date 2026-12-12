@@ -26,6 +26,7 @@ import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.Strictness;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.CommentPage;
+import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.IssueLabel;
 import org.fuin.porelo.issues.api.IssueTracker;
 import org.fuin.porelo.issues.api.Progress;
@@ -72,20 +73,6 @@ public final class GitHubIssueTracker implements IssueTracker {
     private final BoardRef board;
 
     private final Caches caches;
-
-    /** Waits for the soft refresh's second ask of GitHub's item filter. */
-    private SoftRefresh.Sleeper sleeper = SoftRefresh.THREAD;
-
-    /**
-     * Lets a test run the soft refresh's second ask of the item filter without waiting.
-     *
-     * @param sleeper Waits.
-     * @return This board.
-     */
-    GitHubIssueTracker waitingWith(final SoftRefresh.Sleeper sleeper) {
-        this.sleeper = sleeper;
-        return this;
-    }
 
     /**
      * Opens a board. Nothing is sent yet.
@@ -243,11 +230,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             call = calls.start(access);
             final References.Project project = References.project(board.value());
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "a write found no cache", Progress.NONE);
-            } else {
-                // The quick check, then what moved: expectations are checked on the board as it is.
-                SoftRefresh.run(call, pace, project, cache, sleeper);
+                // Only a whole read fills the cache; the caller reads the board whole and sends
+                // again.
+                throw notLoaded();
             }
+            // The quick check, then what moved: expectations are checked on the board as it is.
+            SoftRefresh.run(call, pace, project, cache);
             final ProjectFieldsRead held = cache.fieldsRead();
             // A field or option the cache does not name is looked for on GitHub before refusing.
             fields =
@@ -317,7 +305,10 @@ public final class GitHubIssueTracker implements IssueTracker {
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
             hardRefresh(access, key, cache, "a reload was asked", progress);
-            return cache.board();
+            final BoardContent answer = cache.board();
+            // The answer's token is the latest time handed out, which the file keeps too.
+            caches.save(key, cache);
+            return answer;
         }
     }
 
@@ -350,17 +341,29 @@ public final class GitHubIssueTracker implements IssueTracker {
                         + cause);
     }
 
-    /** {@return a call's cache, read whole from GitHub first when it holds nothing yet} */
-    private Cache loaded(final ForgeAccess access, final Caches.Key key) {
+    /**
+     * {@return a call's cache; refused as not loaded when it holds nothing yet, since only a whole
+     * read (WholeBoard or Reload) fills it}
+     */
+    private Cache loaded(final Caches.Key key) {
         final Cache cache = caches.cache(key);
         if (!cache.loaded()) {
-            hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
+            throw notLoaded();
         }
         return cache;
     }
 
+    /** {@return the refusal of a call that needs the cache while it holds nothing} */
+    private TrackerException notLoaded() {
+        return new TrackerException(
+                new Failure.NotLoaded(
+                        "The GitHub adapter holds no copy of "
+                                + board.value()
+                                + " yet: read the board whole first"));
+    }
+
     private org.fuin.porelo.issues.api.model.Schema schema(final ForgeAccess access) {
-        return loaded(access, key(access)).schema();
+        return loaded(key(access)).schema();
     }
 
     private Changes changedSince(final ForgeAccess access, final ChangeToken since) {
@@ -369,10 +372,8 @@ public final class GitHubIssueTracker implements IssueTracker {
         // One refresh of a board at a time, so a poll and a write never read the same change twice.
         synchronized (cache.refreshing()) {
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "no cache was held", Progress.NONE);
-                final Changes whole = cache.changedSince(since);
-                caches.save(key, cache);
-                return whole;
+                // A poll never reads the whole board: the caller does, by WholeBoard.
+                throw notLoaded();
             }
             final Map<org.fuin.porelo.issues.api.model.ScopeRef, org.fuin.porelo.issues.api.Failure>
                     failed =
@@ -380,8 +381,7 @@ public final class GitHubIssueTracker implements IssueTracker {
                                     calls.start(access),
                                     pace,
                                     References.project(board.value()),
-                                    cache,
-                                    sleeper);
+                                    cache);
             final Changes changes = cache.changedSince(since);
             caches.save(key, cache);
             return new Changes(
@@ -391,13 +391,13 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     private org.fuin.porelo.issues.api.view.UnlistedContent unlisted(
             final ForgeAccess access, final Progress progress) {
-        return loaded(access, key(access)).unlisted();
+        return loaded(key(access)).unlisted();
     }
 
     private org.fuin.porelo.issues.api.view.IssueSet named(
             final ForgeAccess access, final View.Issues view, final Progress progress) {
         final org.fuin.porelo.issues.api.view.@Nullable IssueSet cached =
-                loaded(access, key(access)).named(view.refs(), view.with());
+                loaded(key(access)).named(view.refs(), view.with());
         if (cached != null) {
             return cached;
         }

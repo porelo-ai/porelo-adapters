@@ -230,6 +230,7 @@ final class IssuesExamples {
                 new Failure.Refused(null, "Not allowed"),
                 new Failure.Refused(Part.Own.RANK, "No rank here"),
                 new Failure.Unreachable("Down"),
+                new Failure.NotLoaded("Read the board whole first"),
                 new Failure.Internal("Broken"));
     }
 

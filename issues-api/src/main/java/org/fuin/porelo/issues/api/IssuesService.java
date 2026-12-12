@@ -499,6 +499,7 @@ public final class IssuesService implements ExtraService {
             case Failure.Invalid invalid -> new Failure.Invalid(invalid.part(), shorter);
             case Failure.Refused refused -> new Failure.Refused(refused.part(), shorter);
             case Failure.Unreachable unreachable -> new Failure.Unreachable(shorter);
+            case Failure.NotLoaded notLoaded -> new Failure.NotLoaded(shorter);
             case Failure.Internal internal -> new Failure.Internal(shorter);
         };
     }

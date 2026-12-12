@@ -36,15 +36,14 @@ import org.jspecify.annotations.Nullable;
  * still differs from the cache's has its open issues' ids read, and an open issue the cache holds
  * that is not among them left. The project's fields read differently bring every item read anew
  * with its values; a project time that moved brings the items GitHub's filter finds changed since
- * the day the cache's project time falls on, asked once more after a few seconds when it finds
- * none, as GitHub's filter lags; when it still finds none, when the item count fell, or when the
- * items were last compared more than a week ago, every item's time is read and the items whose time
- * differs are read with their values.
+ * the day the cache's project time falls on; an item it shows at or after the moved time explains
+ * it, the adapter's own written item too. When it shows none, the time held stays for as long as
+ * GitHub's filter may lag, so the next soft refresh asks it again and none waits; past that, an
+ * empty filter never means nothing changed, and every item's time is read. Every item's time is
+ * read, and the items whose time differs with their values, also when the item count fell, when the
+ * counts do not add up, or when the items were last compared more than a week ago.
  */
 final class SoftRefresh {
-
-    /** How long GitHub's item filter lags behind a change, so an empty answer is asked again. */
-    static final Duration FILTER_LAG = Duration.ofSeconds(5);
 
     /** How long the items may go without a whole comparison of their times. */
     static final Duration COMPARE_EVERY = Duration.ofDays(7);
@@ -55,33 +54,19 @@ final class SoftRefresh {
      */
     static final Duration SETTLING = Duration.ofSeconds(10);
 
+    /**
+     * How long GitHub's item filter may lag behind the project's time: a moved time the filter
+     * shows no item for is held this long, so the filter is asked again; past it, every item's time
+     * is read once and the time taken, so a change of no item (a project's title, a view) costs no
+     * request at every poll after.
+     */
+    static final Duration FILTER_CATCH_UP = Duration.ofSeconds(60);
+
     /** The most items, issues or ids one request asks for. */
     private static final int PAGE = 100;
 
     /** The most pages of one list read. */
     private static final int MOST_PAGES = 1_000;
-
-    /** Waits, so a test runs the filter's second ask without waiting for real. */
-    interface Sleeper {
-
-        /**
-         * Waits.
-         *
-         * @param time How long.
-         */
-        void sleep(Duration time);
-    }
-
-    /** Waits on the thread. */
-    static final Sleeper THREAD =
-            time -> {
-                try {
-                    Thread.sleep(time);
-                } catch (final InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
-                }
-            };
 
     private SoftRefresh() {}
 
@@ -92,7 +77,6 @@ final class SoftRefresh {
      * @param pace The pace every request goes through.
      * @param project The project.
      * @param cache The cache, loaded.
-     * @param sleeper Waits for the filter's second ask.
      * @return The repositories whose read GitHub refused, each kept as it was for the next soft
      *     refresh.
      * @throws ForgeIssuesRefused When the quick check failed: nothing was taken.
@@ -101,8 +85,7 @@ final class SoftRefresh {
             final IssueCall call,
             final Pace pace,
             final References.Project project,
-            final Cache cache,
-            final Sleeper sleeper) {
+            final Cache cache) {
         final Map<String, Cached.Repository> held = cache.repositories();
         final List<String> outside = cache.outsideIds();
         final GitHubGraphQl.Look look =
@@ -119,7 +102,7 @@ final class SoftRefresh {
                 failed.put(new ScopeRef(scope), Failures.failure(e, scope, call.token()));
             }
         }
-        project(call, pace, project, cache, look, sleeper);
+        project(call, pace, project, cache, look);
         return failed;
     }
 
@@ -468,8 +451,7 @@ final class SoftRefresh {
             final Pace pace,
             final References.Project project,
             final Cache cache,
-            final GitHubGraphQl.Look look,
-            final Sleeper sleeper) {
+            final GitHubGraphQl.Look look) {
         final String updatedAt = CacheParts.time(look.projectUpdatedAt());
         final List<Cached.Field> fields =
                 look.moreFields()
@@ -500,24 +482,31 @@ final class SoftRefresh {
         }
         final boolean fell = look.itemCount() < cache.itemCount();
         final int heldBefore = cache.itemIssues().size();
-        boolean found = !fell && filtered(call, pace, project, cache);
-        if (!found && !fell) {
-            sleeper.sleep(FILTER_LAG);
-            found = filtered(call, pace, project, cache);
-        }
+        final boolean found = !fell && filtered(call, pace, project, cache);
         // An item swapped for another keeps the count, and the filter shows only the new one:
         // GitHub's count must have moved by as many items as the filter brought.
         final boolean counted =
                 look.itemCount() - cache.itemCount() == cache.itemIssues().size() - heldBefore;
-        if (!found || fell || !counted) {
+        if (!fell && counted && !found && lagging(look)) {
+            // GitHub's filter lags behind a change: the time held stays, so the next soft refresh
+            // asks the filter again instead of waiting for it now.
+            cache.project(cache.projectUpdatedAt(), look.itemCount(), null);
+            return;
+        }
+        if (fell || !counted || !found) {
+            // An empty filter past its lag never means nothing changed: every item's time.
             stamps(call, pace, project, cache);
         }
-        // A project time this close to the answer may hide a change the filter does not show yet:
-        // the time held stays, so the next soft refresh asks the filter again.
-        cache.project(
-                recent(look.projectUpdatedAt(), look) ? cache.projectUpdatedAt() : updatedAt,
-                look.itemCount(),
-                null);
+        // A project time within the filter's lag may hide another change the filter does not show
+        // yet, beside the one it showed: the time held stays, so the next soft refresh asks the
+        // filter again.
+        cache.project(lagging(look) ? cache.projectUpdatedAt() : updatedAt, look.itemCount(), null);
+    }
+
+    /** {@return whether the moved project time lies within the filter's lag of the answer} */
+    private static boolean lagging(final GitHubGraphQl.Look look) {
+        final Instant answered = look.answeredAt();
+        return answered != null && look.projectUpdatedAt().isAfter(answered.minus(FILTER_CATCH_UP));
     }
 
     /**

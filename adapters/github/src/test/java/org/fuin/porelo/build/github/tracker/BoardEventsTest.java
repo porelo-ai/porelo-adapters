@@ -414,15 +414,16 @@ class BoardEventsTest {
     }
 
     @Test
-    void aWholeReadAskedWithItsSchemaOnAnEmptyCacheReadsTheProjectOnce() {
-        // Harm: the planner's whole read, its schema first, reads a project of thousands of issues
-        // from GitHub twice, minutes each, and meets GitHub's limits.
+    void aWholeReadOnAnEmptyCacheReadsTheProjectOnceAndItsSchemaAfterReadsNothing() {
+        // Harm: the planner's whole read and its schema read a project of thousands of issues
+        // from GitHub twice, minutes each, and meet GitHub's limits.
         github.clearServed();
-        tracker.read(new View.BoardSchema());
+        tracker.read(new View.WholeBoard());
         assertThat(listsRead())
-                .as("the schema on an empty cache reads every repository")
+                .as("the whole read on an empty cache reads every repository")
                 .isNotEmpty();
         github.clearServed();
+        tracker.read(new View.BoardSchema());
         final BoardContent whole = tracker.read(new View.WholeBoard());
         assertThat(whole.issues()).as("the board answered").isNotEmpty();
         assertThat(listsRead())
@@ -441,8 +442,8 @@ class BoardEventsTest {
     void aTokenOfAWholeReadBeforeARestartIsAnsweredByTheQuickCheckAlone() {
         // Harm: a planner restarted with its token gets the whole board again, read from GitHub
         // for minutes, instead of what changed.
-        tracker.read(new View.BoardSchema());
         final BoardContent whole = tracker.read(new View.WholeBoard());
+        tracker.read(new View.BoardSchema());
         settle();
         tracker = opened();
         final Changes changes = poll(whole.token());

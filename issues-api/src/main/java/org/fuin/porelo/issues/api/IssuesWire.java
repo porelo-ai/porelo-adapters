@@ -734,6 +734,7 @@ final class IssuesWire {
             }
             case Failure.CredentialRefused refused -> {}
             case Failure.Unreachable unreachable -> {}
+            case Failure.NotLoaded notLoaded -> {}
             case Failure.Internal internal -> {}
         }
         return out;
@@ -754,6 +755,7 @@ final class IssuesWire {
             case Failure.Invalid invalid -> "invalid";
             case Failure.Refused refused -> "refused";
             case Failure.Unreachable unreachable -> "unreachable";
+            case Failure.NotLoaded notLoaded -> "notLoaded";
             case Failure.Internal internal -> "internal";
         };
     }
@@ -786,6 +788,7 @@ final class IssuesWire {
                             case "refused" ->
                                     new Failure.Refused(optionalPart(in, "part"), message);
                             case "unreachable" -> new Failure.Unreachable(message);
+                            case "notLoaded" -> new Failure.NotLoaded(message);
                             case "internal" -> new Failure.Internal(message);
                             default -> throw malformed("a failure of the kind " + shown(kind));
                         });
@@ -843,6 +846,7 @@ final class IssuesWire {
                         "invalid",
                         "refused",
                         "unreachable",
+                        "notLoaded",
                         "internal");
         if (!kinds.contains(kind)) {
             return null;
@@ -1501,6 +1505,7 @@ final class IssuesWire {
             case Failure.Invalid invalid -> new Failure.Invalid(invalid.part(), message);
             case Failure.Refused refused -> new Failure.Refused(refused.part(), message);
             case Failure.Unreachable unreachable -> new Failure.Unreachable(message);
+            case Failure.NotLoaded notLoaded -> new Failure.NotLoaded(message);
             case Failure.Internal internal -> new Failure.Internal(message);
         };
     }

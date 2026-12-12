@@ -70,6 +70,14 @@ public sealed interface Failure {
     record Unreachable(String message) implements Failure {}
 
     /**
+     * The implementation holds no copy of the board to answer from, and does not read the whole
+     * board for this call: the caller reads the board whole first and then asks again.
+     *
+     * @param message one sentence
+     */
+    record NotLoaded(String message) implements Failure {}
+
+    /**
      * The implementation failed.
      *
      * @param message one sentence

@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.fuin.porelo.build.github.issues.BoardIssueReads;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
@@ -37,6 +38,8 @@ final class RelatedReads {
 
     private final Progress progress;
 
+    private final UnaryOperator<TrackerIssue> links;
+
     private final Map<String, Issue> read = new LinkedHashMap<>();
 
     /** Asked and shown by GitHub as no issue, so no later round asks again. */
@@ -47,12 +50,14 @@ final class RelatedReads {
             final IssueCall call,
             final ProjectFieldsRead look,
             final IssueModel.Board board,
-            final Progress progress) {
+            final Progress progress,
+            final UnaryOperator<TrackerIssue> links) {
         this.issues = issues;
         this.call = call;
         this.look = look;
         this.board = board;
         this.progress = progress;
+        this.links = links;
     }
 
     /**
@@ -63,6 +68,8 @@ final class RelatedReads {
      * @param look The board's fields, read once for every round.
      * @param view The issues and what is read around them.
      * @param progress Told after every round.
+     * @param links Names in an issue read only the sub-issues and blockers an answer from the cache
+     *     names, so the issue has the version its answer from the cache has.
      * @return The issues read, the named that GitHub does not show among the missing.
      */
     static IssueSet read(
@@ -70,8 +77,10 @@ final class RelatedReads {
             final IssueCall call,
             final ProjectFieldsRead look,
             final View.Issues view,
-            final Progress progress) {
-        return new RelatedReads(issues, call, look, Schemas.board(look), progress).read(view);
+            final Progress progress,
+            final UnaryOperator<TrackerIssue> links) {
+        return new RelatedReads(issues, call, look, Schemas.board(look), progress, links)
+                .read(view);
     }
 
     private IssueSet read(final View.Issues view) {
@@ -159,7 +168,9 @@ final class RelatedReads {
                     absent.add(left.get(at));
                 } else {
                     // An issue's item on the board is told by its archived flag, null off it.
-                    read.put(left.get(at), IssueModel.of(one, one.archived() != null, board));
+                    read.put(
+                            left.get(at),
+                            IssueModel.of(links.apply(one), one.archived() != null, board));
                 }
             }
             left.subList(0, answered.size()).clear();

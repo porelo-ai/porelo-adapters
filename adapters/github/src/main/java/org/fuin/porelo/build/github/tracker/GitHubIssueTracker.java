@@ -405,7 +405,8 @@ public final class GitHubIssueTracker implements IssueTracker {
         final IssueCall call = calls.start(access);
         final ProjectFieldsRead look =
                 ProjectFieldsRead.read(call, References.project(board.value()), pace);
-        return RelatedReads.read(named, call, look, view, progress);
+        return RelatedReads.read(
+                named, call, look, view, progress, loaded(key(access))::linksAsHeld);
     }
 
     private List<Comment> comments(final ForgeAccess access, final View.Comments view) {

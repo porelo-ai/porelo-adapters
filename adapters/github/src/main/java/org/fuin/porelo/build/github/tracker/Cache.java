@@ -456,8 +456,9 @@ final class Cache {
         items.put(item.issue(), item);
         final long at = stamp();
         issues.put(issue.id(), issue.at(at));
-        if (held == null && !linkable(issue, null)) {
-            // A closed issue whose item came back is named by its parent and blocked ones again.
+        if (linkable(issue, held) != linkable(issue, item)) {
+            // A closed issue whose item came back, or went to the archive, is named by its parent
+            // and blocked ones again, or no more.
             touchNamers(issue.id(), issue.parent(), at);
         }
         return at;
@@ -1522,11 +1523,13 @@ final class Cache {
 
     /**
      * {@return whether an answer names an issue the cache holds among another's sub-issues or
-     * blockers: an issue outside, an open one and an item do, a closed issue that is no item does
-     * not, since no answer holds it}
+     * blockers: an issue outside, an open one and an item not archived do, a closed issue that is
+     * no item or whose item is archived does not, since no answer holds it}
      */
     private static boolean linkable(final Cached.Issue issue, final Cached.@Nullable Item item) {
-        return issue.outside() || "open".equals(issue.state()) || item != null;
+        return issue.outside()
+                || "open".equals(issue.state())
+                || (item != null && !item.archived());
     }
 
     private boolean unlisted(final Cached.Issue issue) {

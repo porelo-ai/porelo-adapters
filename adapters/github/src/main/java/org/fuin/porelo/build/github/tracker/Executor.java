@@ -498,7 +498,10 @@ final class Executor {
                         continue;
                     }
                     final String key = key(refs.get(at));
-                    now.put(key, IssueModel.of(one.issue(), one.itemId() != null, board));
+                    now.put(
+                            key,
+                            IssueModel.of(
+                                    cache.linksAsHeld(one.issue()), one.itemId() != null, board));
                     nodes.put(key, one.issueId());
                     final @Nullable String item = one.itemId();
                     if (item != null) {
@@ -1972,7 +1975,10 @@ final class Executor {
                         if (one != null) {
                             back.put(
                                     key(unheld.get(at)),
-                                    IssueModel.of(one.issue(), one.itemId() != null, board));
+                                    IssueModel.of(
+                                            cache.linksAsHeld(one.issue()),
+                                            one.itemId() != null,
+                                            board));
                         }
                     }
                 } catch (final RuntimeException e) {
@@ -2028,7 +2034,9 @@ final class Executor {
                 final BoardIssueReads.@Nullable Placed one = placed.get(at);
                 if (one != null) {
                     final String key = key(asked.get(at));
-                    final Issue read = IssueModel.of(one.issue(), one.itemId() != null, board);
+                    final Issue read =
+                            IssueModel.of(
+                                    cache.linksAsHeld(one.issue()), one.itemId() != null, board);
                     now.put(key, read);
                     reread.put(key, read);
                     final @Nullable String item = one.itemId();

@@ -377,6 +377,66 @@ class CacheTest {
     }
 
     @Test
+    void aClosedSubIssueThatIsNoItemIsLeftOutOfItsParentsSubIssues() {
+        // Harm: a story names a sub-issue whose item was archived, which no answer holds, and the
+        // planner warns that it lies outside the project.
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(),
+                List.of(
+                        issue("A", 1, "open"),
+                        withParent(issue("B", 2, "open"), "A"),
+                        withParent(issue("C", 3, "closed"), "A"),
+                        withParent(issue("D", 4, "closed"), "A"),
+                        withParent(issue("E", 5, "open"), "A")),
+                List.of(item("A", "Todo"), item("B", "Todo"), item("C", "Done")));
+        cache.layBlockers("A", List.of("B", "D"));
+
+        assertThat(childrenOf(cache, "acme/app#1"))
+                .as("the open item, the closed item and the open issue that is no item, not D")
+                .containsExactly(
+                        new IssueRef("acme/app#2"),
+                        new IssueRef("acme/app#3"),
+                        new IssueRef("acme/app#5"));
+        assertThat(
+                        cache.board().issues().stream()
+                                .filter(i -> i.ref().value().equals("acme/app#1"))
+                                .findFirst()
+                                .orElseThrow()
+                                .blockedBy())
+                .as("nor is D named among its blockers")
+                .containsExactly(new IssueRef("acme/app#2"));
+    }
+
+    @Test
+    void aSubIssueClosedThatIsNoItemChangesItsParentsAnswer() {
+        // Harm: the planner keeps a story naming a sub-issue that left every answer, and warns
+        // that it lies outside the project.
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(),
+                List.of(issue("A", 1, "open"), withParent(issue("B", 2, "open"), "A")),
+                List.of(item("A", "Todo")));
+        final ChangeToken token = cache.board().token();
+
+        cache.put(withParent(issue("B", 2, "closed"), "A"), null);
+        final Changes changes = cache.changedSince(token);
+
+        assertThat(changes.changed())
+                .as("the story, now without its sub-issue")
+                .singleElement()
+                .matches(i -> i.ref().value().equals("acme/app#1") && i.children().isEmpty());
+    }
+
+    @Test
     void aChangeOfTheProjectsFieldsChangesEveryItemsAnswer() {
         final Clock clock = new Clock();
         final Cache cache = filled(clock);

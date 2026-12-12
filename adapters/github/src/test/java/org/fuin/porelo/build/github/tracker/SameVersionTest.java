@@ -172,4 +172,44 @@ class SameVersionTest {
         assertThat(answered.onBoard()).as("an archived item counts as no item").isFalse();
         assertThat(answered.fields()).as("without the archived item's values").isEmpty();
     }
+
+    @Test
+    void anIssueBlockedByAClosedIssueThatIsNoItemHasOneVersionFromAReadByNameAndALinksWrite() {
+        // Harm: the cache leaves a closed blocker that is no item out, a read from GitHub names
+        // it, and every links save guarded on the blocked issue is refused as changed elsewhere.
+        final TrackerScene scene = new TrackerScene(copies);
+        final Built waiting = new Built(1);
+        waiting.blockedBy = List.of(TrackerScene.ref(3));
+        scene.onBoard(waiting, TrackerScene.option("F_status", "Todo"));
+        scene.onBoard(new Built(4), TrackerScene.option("F_status", "Todo"));
+        final Built done = new Built(3);
+        done.state = "CLOSED";
+        scene.offBoard(done);
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final Issue answered =
+                scene.tracker.read(new View.Issues(ref(1))).issue(ref(1)).orElseThrow();
+
+        final List<BatchResult> written =
+                scene.tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("b"),
+                                        List.of(
+                                                Expectation.unchanged(
+                                                        ref(1),
+                                                        answered.version(),
+                                                        Part.Own.BLOCKED_BY)),
+                                        List.of(
+                                                new Command.SetBlockers(
+                                                        new CommandId("s"),
+                                                        ref(1),
+                                                        new Members.Changed<IssueId>(
+                                                                List.of(ref(4)), List.of()))))));
+
+        assertThat(answered.blockedBy()).as("the closed blocker that is no item").isEmpty();
+        assertThat(written)
+                .as("the check reads the blocked issue at the version a read by name gave")
+                .singleElement()
+                .isInstanceOf(BatchResult.Written.class);
+    }
 }

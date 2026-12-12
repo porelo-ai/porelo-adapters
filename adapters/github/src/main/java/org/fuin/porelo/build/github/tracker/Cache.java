@@ -63,6 +63,10 @@ final class Cache {
 
     private long indexedAt = -1;
     private Map<String, List<Cached.Issue>> childrenOf = Map.of();
+
+    /** The node ids of the issues each issue blocks. */
+    private Map<String, List<String>> blocking = Map.of();
+
     private Map<String, String> idByReference = Map.of();
     private Map<String, String> idByLowerReference = Map.of();
 
@@ -274,6 +278,7 @@ final class Cache {
         final Cached.@Nullable Issue held = issues.get(issue.id());
         final long at = stamp();
         final Cached.@Nullable Issue before = held;
+        final boolean linkableBefore = before != null && linkable(before, items.get(before.id()));
         if (before != null) {
             touchAround(before, issue, at);
         } else if (issue.parent() != null) {
@@ -282,6 +287,10 @@ final class Cache {
         issues.put(issue.id(), made(issue, held).at(at));
         if (item != null) {
             items.put(item.issue(), item);
+        }
+        if (before != null && linkableBefore != linkable(issue, items.get(issue.id()))) {
+            // Closed while no item, or the reverse: its parent and blocked ones name it no more.
+            touchNamers(issue.id(), issue.parent(), at);
         }
         left.remove(issue.id());
         readAgain.remove(issue.id());
@@ -447,6 +456,10 @@ final class Cache {
         items.put(item.issue(), item);
         final long at = stamp();
         issues.put(issue.id(), issue.at(at));
+        if (held == null && !linkable(issue, null)) {
+            // A closed issue whose item came back is named by its parent and blocked ones again.
+            touchNamers(issue.id(), issue.parent(), at);
+        }
         return at;
     }
 
@@ -456,10 +469,17 @@ final class Cache {
      * @param issueId The issue's node id.
      */
     synchronized void dropItem(final String issueId) {
-        if (items.remove(issueId) != null) {
+        final Cached.@Nullable Item item = items.remove(issueId);
+        if (item != null) {
             final Cached.@Nullable Issue issue = issues.get(issueId);
             if (issue != null) {
-                issues.put(issueId, issue.at(stamp()));
+                final long at = stamp();
+                issues.put(issueId, issue.at(at));
+                if (!linkable(issue, null)) {
+                    // A closed issue archived or taken off leaves its parent's and blocked ones'
+                    // answers.
+                    touchNamers(issueId, issue.parent(), at);
+                }
             }
         }
     }
@@ -536,6 +556,62 @@ final class Cache {
             return id;
         }
         return before == null ? null : before.parent();
+    }
+
+    /**
+     * Names in an issue read from GitHub only the sub-issues and blockers an answer from the cache
+     * names: an issue the cache holds as closed and no item is left out, so the issue has the
+     * version its answer from the cache has.
+     *
+     * @param read The issue as read from GitHub.
+     * @return The issue, its links as the cache's answer names them.
+     */
+    synchronized TrackerIssue linksAsHeld(final TrackerIssue read) {
+        final List<String> children = linkableOf(read.children());
+        final List<String> blockedBy = linkableOf(read.blockedBy());
+        if (children.size() == read.children().size()
+                && blockedBy.size() == read.blockedBy().size()) {
+            return read;
+        }
+        return new TrackerIssue(
+                read.reference(),
+                read.url(),
+                read.title(),
+                read.body(),
+                read.state(),
+                read.transitions(),
+                read.type(),
+                read.labels(),
+                read.assignees(),
+                read.fields(),
+                read.parent(),
+                children,
+                blockedBy,
+                read.version(),
+                read.updated(),
+                read.created(),
+                read.author(),
+                read.authorStanding(),
+                read.archived(),
+                read.closed(),
+                read.fieldsSet(),
+                read.scope(),
+                read.number());
+    }
+
+    private List<String> linkableOf(final List<String> references) {
+        final List<String> kept = new ArrayList<>(references.size());
+        for (final String reference : references) {
+            @Nullable String id = index().idByReference.get(reference);
+            if (id == null) {
+                id = index().idByLowerReference.get(reference.toLowerCase(java.util.Locale.ROOT));
+            }
+            final Cached.@Nullable Issue held = id == null ? null : issues.get(id);
+            if (held == null || linkable(held, items.get(held.id()))) {
+                kept.add(reference);
+            }
+        }
+        return kept;
     }
 
     /** {@return the node ids of a repository's open issues the cache holds} */
@@ -1203,6 +1279,19 @@ final class Cache {
         }
     }
 
+    /**
+     * Moves the cache time of the issues whose answer names an issue: its parent, by its
+     * sub-issues, and the issues it blocks.
+     */
+    private void touchNamers(final String issueId, final @Nullable String parent, final long at) {
+        // Taken before the first touch, which moves the issues and so their index.
+        final List<String> blocked = index().blocking.getOrDefault(issueId, List.of());
+        touch(parent, at);
+        for (final String id : blocked) {
+            touch(id, at);
+        }
+    }
+
     private void touch(final @Nullable String issueId, final long at) {
         final Cached.@Nullable Issue issue = issueId == null ? null : issues.get(issueId);
         if (issue != null && issue.at() < at) {
@@ -1431,6 +1520,15 @@ final class Cache {
                 : -1;
     }
 
+    /**
+     * {@return whether an answer names an issue the cache holds among another's sub-issues or
+     * blockers: an issue outside, an open one and an item do, a closed issue that is no item does
+     * not, since no answer holds it}
+     */
+    private static boolean linkable(final Cached.Issue issue, final Cached.@Nullable Item item) {
+        return issue.outside() || "open".equals(issue.state()) || item != null;
+    }
+
     private boolean unlisted(final Cached.Issue issue) {
         return !issue.outside() && !items.containsKey(issue.id()) && "open".equals(issue.state());
     }
@@ -1479,19 +1577,24 @@ final class Cache {
     private Issue model(final Cached.Issue issue, final IssueModel.Board board) {
         final Cached.@Nullable Item item = items.get(issue.id());
         final List<Cached.Issue> around = around(issue);
+        final List<Cached.@Nullable Item> aroundItems = new ArrayList<>(around.size());
+        for (final Cached.Issue each : around) {
+            aroundItems.add(items.get(each.id()));
+        }
         final @Nullable Built was = built.get(issue.id());
         if (was != null
                 && was.issue == issue
                 && was.item == item
                 && was.board == board
-                && same(was.around, around)) {
+                && same(was.around, around)
+                && same(was.aroundItems, aroundItems)) {
             return was.model;
         }
         final Issue made = IssueModel.of(tracked(issue, item), item != null, board);
         if (built.size() > 2 * issues.size() + 64) {
             built.clear();
         }
-        built.put(issue.id(), new Built(issue, item, board, around, made));
+        built.put(issue.id(), new Built(issue, item, board, around, aroundItems, made));
         return made;
     }
 
@@ -1519,7 +1622,7 @@ final class Cache {
         return around;
     }
 
-    private static boolean same(final List<Cached.Issue> a, final List<Cached.Issue> b) {
+    private static <T extends @Nullable Object> boolean same(final List<T> a, final List<T> b) {
         if (a.size() != b.size()) {
             return false;
         }
@@ -1535,6 +1638,7 @@ final class Cache {
     private Cache index() {
         if (indexedAt != issuesChanged) {
             final Map<String, List<Cached.Issue>> children = new HashMap<>();
+            final Map<String, List<String>> blocks = new HashMap<>();
             final Map<String, String> byReference = new HashMap<>();
             final Map<String, String> byLower = new HashMap<>();
             for (final Cached.Issue each : issues.values()) {
@@ -1542,10 +1646,14 @@ final class Cache {
                 if (parent != null) {
                     children.computeIfAbsent(parent, k -> new ArrayList<>()).add(each);
                 }
+                for (final String blocker : each.blockedBy()) {
+                    blocks.computeIfAbsent(blocker, k -> new ArrayList<>()).add(each.id());
+                }
                 byReference.putIfAbsent(each.reference(), each.id());
                 byLower.putIfAbsent(each.reference().toLowerCase(java.util.Locale.ROOT), each.id());
             }
             childrenOf = children;
+            blocking = blocks;
             idByReference = byReference;
             idByLowerReference = byLower;
             indexedAt = issuesChanged;
@@ -1559,6 +1667,7 @@ final class Cache {
             Cached.@Nullable Item item,
             IssueModel.Board board,
             List<Cached.Issue> around,
+            List<Cached.@Nullable Item> aroundItems,
             Issue model) {}
 
     /** The issues by node id, counting each change so the indexes know when to be rebuilt. */
@@ -1612,7 +1721,9 @@ final class Cache {
         }
         final List<String> children = new ArrayList<>();
         for (final Cached.Issue other : index().childrenOf.getOrDefault(issue.id(), List.of())) {
-            children.add(other.reference());
+            if (linkable(other, items.get(other.id()))) {
+                children.add(other.reference());
+            }
         }
         // GitHub's order as last read or written; a child it does not name yet follows, by
         // reference, so one fixed order keeps answers alike.
@@ -1630,7 +1741,7 @@ final class Cache {
         final List<String> blockedBy = new ArrayList<>();
         for (final String id : issue.blockedBy()) {
             final Cached.@Nullable Issue blocker = issues.get(id);
-            if (blocker != null) {
+            if (blocker != null && linkable(blocker, items.get(blocker.id()))) {
                 blockedBy.add(blocker.reference());
             }
         }

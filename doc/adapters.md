@@ -257,7 +257,11 @@ interface's plain issues, and a field's options in GitHub's own words.
   version, and an issue outside the board's repositories, which only GraphQL reads, carries none. An issue's children are answered in GitHub's order
   of its sub-issues, as the last read or write gave it, a child that order does not name yet after them by reference;
   its version counts them in sorted order, as its assignees, labels and blockers, so a reorder alone moves no version
-  but is told as a change. A version of an earlier
+  but is told as a change. Its children and blockers name only issues an answer can hold: a closed issue in the
+  board's repositories that is no item, as one whose item was archived, is left out of both, while an open issue that
+  is no item and an issue outside those repositories stay, in an answer from the cache and in one a write reads from
+  GitHub alike, so the issue has one version. When such an issue's item goes or comes back, its parent
+  and the issues it blocks are told as changed, with their versions moved. A version of an earlier
   form names no part as unchanged.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells

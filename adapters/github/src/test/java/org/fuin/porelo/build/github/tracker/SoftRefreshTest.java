@@ -466,6 +466,29 @@ class SoftRefreshTest {
     }
 
     @Test
+    void anArchivedClosedSubIssueChangesItsParentSinceAToken() {
+        // Harm: a story keeps naming a closed sub-issue whose item was archived, which no answer
+        // holds any more, and the planner warns that it lies outside the project.
+        item.children = List.of(TrackerScene.ref(2));
+        other.parent = new GitHubGraphQl.IssueParent("I_1", 1, TrackerScene.REPOSITORY);
+        other.state = "CLOSED";
+        final TrackerScene scene = scene();
+        scene.projects.openIds.get(TrackerScene.REPOSITORY).remove("I_2");
+        final ChangeToken token = whole(scene);
+        scene.projects.items.get(TrackerScene.ORG + "/1").removeIf(i -> i.id().equals("ITEM_I_2"));
+        projectTime = Instant.parse("2026-12-10T09:30:00Z");
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(
+                        changes.changed().stream()
+                                .filter(i -> i.ref().value().equals("porelo-ai/app#1")))
+                .as("the story, without its archived sub-issue")
+                .singleElement()
+                .matches(i -> i.children().isEmpty(), "names no sub-issue");
+    }
+
+    @Test
     void anIssueClosedAndGoneFromTheOpenListIsAnsweredGone() {
         // Harm: an issue deleted or moved away on GitHub stays on the planner's board for good.
         final TrackerScene scene = scene();

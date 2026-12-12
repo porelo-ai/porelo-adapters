@@ -1,0 +1,2 @@
+title: Leave a closed issue that is no board item, such as one whose item was archived, out of its parent's sub-issues and out of the blockers an issue names.
+type: fixed

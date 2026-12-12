@@ -76,6 +76,25 @@ final class Cache {
     private final Map<String, Cached.Left> left = new LinkedHashMap<>();
     private final Set<String> readAgain = new LinkedHashSet<>();
 
+    /**
+     * How long after the adapter's own write a read that does not show it is taken to lag behind
+     * it: GitHub's reads are seen to catch up within the soft refresh's filter catch-up.
+     */
+    static final java.time.Duration WRITE_WINDOW = java.time.Duration.ofSeconds(60);
+
+    /** The adapter's own writes still in their window, by the issue's node id; never stored. */
+    private final Map<String, Written> written = new HashMap<>();
+
+    /**
+     * An issue as the adapter's own write left it: its parts that move a version, GitHub's time of
+     * it then, its item then, and the end of the window a read that differs is refused in.
+     */
+    private record Written(
+            Cached.Issue quiet,
+            String updatedAt,
+            Cached.@Nullable Item item,
+            java.time.Instant until) {}
+
     /** Held while GitHub is read for this cache, so the views it answers never wait on GitHub. */
     private final Object refreshing = new Object();
 
@@ -203,8 +222,8 @@ final class Cache {
         this.issueFields = List.copyOf(issueFields);
         this.repositories.clear();
         repositories.forEach(r -> this.repositories.put(r.repository(), r));
-        // A read that lags behind a copy the cache holds, such as the adapter's own answered write,
-        // never puts the older state back.
+        // A read that lags behind a copy the cache holds, or behind the adapter's own write in its
+        // window, keeps the copy held.
         final Map<String, Cached.Issue> heldIssues = new HashMap<>(issues);
         final Map<String, Cached.Item> heldItems = new HashMap<>(this.items);
         issues.clear();
@@ -212,17 +231,12 @@ final class Cache {
             final Cached.@Nullable Issue held = heldIssues.get(issue.id());
             issues.put(
                     issue.id(),
-                    (held != null && older(issue.updatedAt(), held.updatedAt())
-                                    ? held
-                                    : made(issue, held))
-                            .at(at));
+                    (held != null && lags(issue, held) ? held : made(issue, held)).at(at));
         }
         this.items.clear();
         for (final Cached.Item item : items) {
             final Cached.@Nullable Item held = heldItems.get(item.issue());
-            this.items.put(
-                    item.issue(),
-                    held != null && older(item.updatedAt(), held.updatedAt()) ? held : item);
+            this.items.put(item.issue(), held != null && lags(item, held) ? held : item);
         }
         this.itemCount = itemCount;
         itemsComparedAt = at;
@@ -243,13 +257,21 @@ final class Cache {
      */
     synchronized long put(final Cached.Issue issue, final Cached.@Nullable Item item) {
         final Cached.@Nullable Issue held = issues.get(issue.id());
-        if (held != null && older(issue.updatedAt(), held.updatedAt())) {
-            // A read that lags behind the copy held, such as the adapter's own answered write.
+        if (held != null && lags(issue, held)) {
             if (item != null) {
                 putItem(item);
             }
-            return held.at();
+            return java.util.Objects.requireNonNull(issues.get(issue.id())).at();
         }
+        return store(issue, item);
+    }
+
+    /**
+     * Takes one issue, and its item when given, under a fresh cache time, as {@link #put} does for
+     * a read, but with no read's check: the adapter's own write, or a read already checked.
+     */
+    private long store(final Cached.Issue issue, final Cached.@Nullable Item item) {
+        final Cached.@Nullable Issue held = issues.get(issue.id());
         final long at = stamp();
         final Cached.@Nullable Issue before = held;
         if (before != null) {
@@ -274,7 +296,7 @@ final class Cache {
      */
     synchronized void keep(final Cached.Issue issue) {
         final Cached.@Nullable Issue before = issues.get(issue.id());
-        if (before != null && older(issue.updatedAt(), before.updatedAt())) {
+        if (before != null && lags(issue, before)) {
             return;
         }
         final Cached.Issue kept = made(issue, before).at(before == null ? stamp() : before.at());
@@ -327,9 +349,84 @@ final class Cache {
      * the read lags behind it, and never replaces it}
      */
     private static boolean older(final @Nullable String read, final @Nullable String held) {
-        return read != null
-                && held != null
-                && java.time.Instant.parse(read).isBefore(java.time.Instant.parse(held));
+        return read != null && held != null && compared(read, held) < 0;
+    }
+
+    /** {@return whether GitHub's time of a copy read lies after that of a copy written} */
+    private static boolean newer(final @Nullable String read, final @Nullable String written) {
+        return read == null || written == null || compared(read, written) > 0;
+    }
+
+    /** Compares two of GitHub's times; one that is no time counts as the later, so it is taken. */
+    private static int compared(final String one, final String other) {
+        try {
+            return java.time.Instant.parse(one).compareTo(java.time.Instant.parse(other));
+        } catch (final java.time.format.DateTimeParseException e) {
+            return 1;
+        }
+    }
+
+    /**
+     * {@return whether an issue read lags behind the copy held: GitHub's time of it lies before the
+     * held one's, or the adapter's own write of it is in its window and the read neither shows it
+     * nor carries a later time; GitHub keeps whole seconds, and a write of a link or by REST leaves
+     * the copy's time as it was, so only the window tells such a read apart}
+     */
+    private boolean lags(final Cached.Issue read, final Cached.Issue held) {
+        if (older(read.updatedAt(), held.updatedAt())) {
+            return true;
+        }
+        final @Nullable Written own = writing(read.id());
+        if (own == null) {
+            return false;
+        }
+        if (newer(read.updatedAt(), own.updatedAt()) || read.quiet().equals(own.quiet())) {
+            written.remove(read.id());
+            return false;
+        }
+        // Read again by the next poll, until the window ends: a change of another's that moved no
+        // time on GitHub is then taken, never left unread.
+        if (readAgain.add(read.id())) {
+            dirty = true;
+        }
+        return true;
+    }
+
+    /**
+     * {@return whether an item read lags behind the item held, as {@link #lags} judges an issue}
+     */
+    private boolean lags(final Cached.Item read, final Cached.Item held) {
+        if (older(read.updatedAt(), held.updatedAt())) {
+            return true;
+        }
+        final @Nullable Written own = writing(read.issue());
+        final Cached.@Nullable Item item = own == null ? null : own.item();
+        return item != null && !newer(read.updatedAt(), item.updatedAt()) && !read.equals(item);
+    }
+
+    /** {@return the adapter's own write of an issue while its window lasts; null after it} */
+    private @Nullable Written writing(final String id) {
+        final @Nullable Written own = written.get(id);
+        if (own != null && !clock.instant().isBefore(own.until())) {
+            written.remove(id);
+            return null;
+        }
+        return own;
+    }
+
+    /** Marks issues as the adapter's own write left them, opening each one's window. */
+    private void wrote(final @Nullable String... ids) {
+        final java.time.Instant at = clock.instant();
+        written.values().removeIf(own -> !at.isBefore(own.until()));
+        final java.time.Instant until = at.plus(WRITE_WINDOW);
+        for (final @Nullable String id : ids) {
+            final Cached.@Nullable Issue now = id == null ? null : issues.get(id);
+            if (now != null) {
+                written.put(
+                        now.id(),
+                        new Written(now.quiet(), now.updatedAt(), items.get(now.id()), until));
+            }
+        }
     }
 
     /**
@@ -344,8 +441,7 @@ final class Cache {
             return 0;
         }
         final Cached.@Nullable Item held = items.get(item.issue());
-        if (held != null && older(item.updatedAt(), held.updatedAt())) {
-            // A read that lags behind the item held, such as the adapter's own answered write.
+        if (held != null && lags(item, held)) {
             return issue.at();
         }
         items.put(item.issue(), item);
@@ -527,6 +623,30 @@ final class Cache {
             final GitHubGraphQl.BoardIssue issue,
             final Cached.@Nullable Item item,
             final String web) {
+        return lay(issue, item, web, false);
+    }
+
+    /**
+     * Takes what the answer of the adapter's own write shows of an issue on the project, as {@link
+     * #lay(GitHubGraphQl.BoardIssue, Cached.Item, String)} takes a read, and opens its window.
+     *
+     * @param issue The issue as the answer shows it.
+     * @param item Its item; null to keep the item held.
+     * @param web The instance's web root.
+     * @return Whether it was taken; false when the cache holds no such issue.
+     */
+    synchronized boolean layWritten(
+            final GitHubGraphQl.BoardIssue issue,
+            final Cached.@Nullable Item item,
+            final String web) {
+        return lay(issue, item, web, true);
+    }
+
+    private boolean lay(
+            final GitHubGraphQl.BoardIssue issue,
+            final Cached.@Nullable Item item,
+            final String web,
+            final boolean own) {
         final Cached.@Nullable Issue held = issues.get(issue.id());
         if (held == null) {
             return false;
@@ -538,7 +658,7 @@ final class Cache {
         // So does a first page of sub-issues short of their count.
         final List<String> children =
                 read.children().size() < read.subIssues() ? held.children() : read.children();
-        put(
+        final Cached.Issue now =
                 new Cached.Issue(
                         held.id(),
                         held.repository(),
@@ -565,8 +685,13 @@ final class Cache {
                         read.subIssues(),
                         read.blockers(),
                         held.outside(),
-                        0),
-                item);
+                        0);
+        if (!own) {
+            put(now, item);
+            return true;
+        }
+        store(now, item);
+        wrote(now.id());
         return true;
     }
 
@@ -594,7 +719,7 @@ final class Cache {
             return false;
         }
         final boolean closing = "closed".equals(state) && !"closed".equals(held.state());
-        put(
+        store(
                 new Cached.Issue(
                         held.id(),
                         held.repository(),
@@ -625,6 +750,7 @@ final class Cache {
                         held.outside(),
                         0),
                 null);
+        wrote(id);
         return true;
     }
 
@@ -639,7 +765,7 @@ final class Cache {
             final String id, final @Nullable String title, final @Nullable String body) {
         final Cached.@Nullable Issue held = issues.get(id);
         if (held != null) {
-            put(
+            store(
                     with(
                             held,
                             title == null ? held.title() : title,
@@ -647,6 +773,7 @@ final class Cache {
                             held.parent(),
                             held.blockedBy()),
                     null);
+            wrote(id);
         }
     }
 
@@ -669,17 +796,33 @@ final class Cache {
             issues.put(parent, counted(now, 1, id));
         }
         // The issue's put moves the cache times of both parents as well.
-        put(with(held, held.title(), held.body(), parent, held.blockedBy()), null);
+        store(with(held, held.title(), held.body(), parent, held.blockedBy()), null);
+        wrote(id, before, parent);
     }
 
     /**
-     * Takes the order of an issue's sub-issues a write set or a read gave, under a fresh cache
-     * time; the parent links still say which issues are its children.
+     * Takes the order of an issue's sub-issues the adapter's own write set, under a fresh cache
+     * time, and opens its window; the parent links still say which issues are its children.
      *
      * @param id The issue's node id.
      * @param children Its sub-issues' node ids, in GitHub's order.
      */
     synchronized void layChildren(final String id, final List<String> children) {
+        final Cached.@Nullable Issue held = issues.get(id);
+        if (held != null && !held.children().equals(children)) {
+            store(withChildren(held, children), null);
+            wrote(id);
+        }
+    }
+
+    /**
+     * Takes the order of an issue's sub-issues as GitHub's read of it shows it, unless the read
+     * lags behind the adapter's own write of it.
+     *
+     * @param id The issue's node id.
+     * @param children Its sub-issues' node ids, in GitHub's order.
+     */
+    synchronized void takeChildren(final String id, final List<String> children) {
         final Cached.@Nullable Issue held = issues.get(id);
         if (held != null && !held.children().equals(children)) {
             put(withChildren(held, children), null);
@@ -726,7 +869,8 @@ final class Cache {
     synchronized void layBlockers(final String id, final List<String> blockedBy) {
         final Cached.@Nullable Issue held = issues.get(id);
         if (held != null) {
-            put(with(held, held.title(), held.body(), held.parent(), blockedBy), null);
+            store(with(held, held.title(), held.body(), held.parent(), blockedBy), null);
+            wrote(id);
         }
     }
 
@@ -905,7 +1049,7 @@ final class Cache {
         if (held == null) {
             return;
         }
-        put(
+        store(
                 new Cached.Issue(
                         held.id(),
                         held.repository(),
@@ -934,6 +1078,7 @@ final class Cache {
                         held.outside(),
                         0),
                 null);
+        wrote(id);
     }
 
     /**

@@ -362,7 +362,7 @@ final class SoftRefresh {
                     continue;
                 }
                 if (childrenMoved.contains(one.issue().id())) {
-                    cache.layChildren(
+                    cache.takeChildren(
                             one.issue().id(),
                             HardRefresh.children(
                                     call, pace, one.issue().id(), one.issue().subIssues()));

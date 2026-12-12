@@ -629,6 +629,93 @@ class CacheTest {
                 .isEqualTo("Later");
     }
 
+    /** A hard refresh that reads the board as {@link #filled} made it: GitHub before any write. */
+    private static void refreshedAsBefore(final Cache cache) {
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(issue("A", 1, "open"), issue("B", 2, "open")),
+                List.of(item("A", "Todo")));
+    }
+
+    @Test
+    void aReadThatLagsBehindTheAdaptersOwnRestWriteAtTheSameTimeIsRefusedUntilItsWindowEnds() {
+        // Harm: a REST write leaves GitHub's time as it was, so a lagging read carrying that time
+        // reopens an issue the planner closed.
+        final Clock clock = new Clock();
+        final Cache cache = filled(clock);
+        cache.layRest("A", "closed", "completed", null, null, null);
+
+        cache.put(issue("A", 1, "open"), null);
+        cache.keep(issue("A", 1, "open"));
+        refreshedAsBefore(cache);
+
+        assertThat(Objects.requireNonNull(cache.issue("A")).state())
+                .as("the written close stays through a soft and a hard read")
+                .isEqualTo("closed");
+        cache.put(issue("A", 1, "open"), null);
+        assertThat(cache.readAgain())
+                .as("a refused read is read again by the next poll, until the window ends")
+                .contains("A");
+        clock.millis.addAndGet(Cache.WRITE_WINDOW.toMillis() + 1);
+        cache.put(issue("A", 1, "open"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).state())
+                .as("after the window, GitHub's read is taken")
+                .isEqualTo("open");
+        assertThat(cache.readAgain()).as("and read again no more").doesNotContain("A");
+    }
+
+    @Test
+    void aReadOfTheAdaptersOwnTextWriteIsTakenAtOnceWhenItIsLaterOrShowsTheWrite() {
+        // Harm: a window that refused every read would hide another person's later change, or
+        // keep refusing once GitHub showed the write.
+        final Cache cache = filled(new Clock());
+        cache.layText("A", "Written", null);
+
+        cache.put(retitled(issue("A", 1, "open"), "Issue 1", "2026-12-09T10:00:00Z"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("a lagging read at the same time is refused")
+                .isEqualTo("Written");
+        cache.put(retitled(issue("A", 1, "open"), "Written", "2026-12-09T10:00:00Z"), null);
+        cache.put(retitled(issue("A", 1, "open"), "Issue 1", "2026-12-09T10:00:00Z"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("a read that showed the write ended its window")
+                .isEqualTo("Issue 1");
+        cache.layText("A", "Again", null);
+        cache.put(retitled(issue("A", 1, "open"), "Other", "2026-12-09T10:00:01Z"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).title())
+                .as("a read with a later time is taken at once")
+                .isEqualTo("Other");
+    }
+
+    @Test
+    void aReadThatLagsBehindTheAdaptersOwnLinkWritesKeepsTheWrittenLinks() {
+        // Harm: a link write moves no time on GitHub, so a lagging read drops a blocker or a
+        // parent the planner just set.
+        final Cache cache = filled(new Clock());
+        cache.layBlockers("A", List.of("B"));
+        cache.layParent("B", "A");
+
+        cache.put(issue("A", 1, "open"), null);
+        cache.put(issue("B", 2, "open"), null);
+        assertThat(Objects.requireNonNull(cache.issue("A")).blockedBy())
+                .as("the written blocker, after a soft read")
+                .containsExactly("B");
+        assertThat(Objects.requireNonNull(cache.issue("B")).parent())
+                .as("the written parent, after a soft read")
+                .isEqualTo("A");
+        refreshedAsBefore(cache);
+        assertThat(Objects.requireNonNull(cache.issue("A")).blockedBy())
+                .as("the written blocker, after a hard read")
+                .containsExactly("B");
+        assertThat(Objects.requireNonNull(cache.issue("B")).parent())
+                .as("the written parent, after a hard read")
+                .isEqualTo("A");
+    }
+
     @Test
     void aHardRefreshThatLagsBehindTheAdaptersOwnWriteKeepsTheWrittenCopies() {
         // Harm: a reload right after a write shows the state before it.

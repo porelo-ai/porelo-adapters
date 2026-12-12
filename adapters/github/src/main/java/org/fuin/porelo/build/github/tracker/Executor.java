@@ -2286,7 +2286,7 @@ final class Executor {
             }
             final List<GitHubGraphQl.ItemValue> values =
                     HardRefresh.values(call, pace, item.id(), item.values(), item.valuesPage());
-            held.lay(issue, CacheParts.item(item, values), call.web());
+            held.layWritten(issue, CacheParts.item(item, values), call.web());
         }
 
         /**

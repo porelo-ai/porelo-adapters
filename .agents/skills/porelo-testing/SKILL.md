@@ -3,9 +3,11 @@ name: porelo-testing
 description: Porelo test rules: the pyramid, red first, what a test guards, independence, flaky tests, reruns after a failure, document checks before a hand-over. Use when writing, running or judging tests.
 ---
 
-> **BEGIN Shared Skill porelo-testing** · sha256 `c28fbcf2f5c74b32` · changed 2026-12-05T20:41Z
+> **BEGIN Shared Skill porelo-testing** · sha256 `639ca7e90b77d7f8` · changed 2026-12-12T06:02Z
 
 # porelo-testing
+
+A bug is first proven fixed on its real case as `porelo-bugfixing` says; these rules apply from its step 5 on.
 
 ## Testing and machines
 
@@ -107,4 +109,4 @@ description: Porelo test rules: the pyramid, red first, what a test guards, inde
   skipped test by name and each rerun after a failure**; new tests follow the pyramid and name the harm they guard.
   Old tests are not rewritten for the pyramid alone.
 
-> **END Shared Skill porelo-testing** · sha256 `c28fbcf2f5c74b32`
+> **END Shared Skill porelo-testing** · sha256 `639ca7e90b77d7f8`

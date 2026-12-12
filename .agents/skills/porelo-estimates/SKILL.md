@@ -3,9 +3,11 @@ name: porelo-estimates
 description: Porelo rules for estimates, timing and the VELOCITY record. Use before analysis or implementation and in every push hand-over.
 ---
 
-> **BEGIN Shared Skill porelo-estimates** · sha256 `0ab012d2caff7bb8` · changed 2026-11-20T07:25Z
+> **BEGIN Shared Skill porelo-estimates** · sha256 `dd557c2cdd99d46a` · changed 2026-12-12T06:02Z
 
 # porelo-estimates
+
+A bug gets no estimate before it is proven fixed on its real case as `porelo-bugfixing` says.
 
 ## Estimates and handovers
 
@@ -23,4 +25,4 @@ description: Porelo rules for estimates, timing and the VELOCITY record. Use bef
   with `+`: estimates summed, the earliest start and the stack's readiness, VM time and tokens counted
   once.
 
-> **END Shared Skill porelo-estimates** · sha256 `0ab012d2caff7bb8`
+> **END Shared Skill porelo-estimates** · sha256 `dd557c2cdd99d46a`

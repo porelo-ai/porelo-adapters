@@ -28,7 +28,7 @@ log. It holds no secret: Porelo reads the forge token from the vault on the host
 
 ## Shared across the Porelo repositories
 
-> **BEGIN Shared Area** · sha256 `e9f242a328fb9719` · changed 2026-11-21T16:39Z
+> **BEGIN Shared Area** · sha256 `48e1d493449f9c8a` · changed 2026-12-12T06:02Z
 
 Identical in every repository `project.yml` names but `porelo-parent`; the markers carry the SHA-256 of the lines
 between them and the time they last changed. Change it in the channel first, never in one copy. The same holds for
@@ -84,6 +84,7 @@ into a shared skill or this block, one that concerns only this machine into `.AG
 |---|---|
 | start work inside a Porelo task (`/workspace`, user `agent`) | `porelo-task` |
 | start work anywhere else | `porelo-workstation` |
+| start on a reported bug or a bug issue | `porelo-bugfixing` |
 | commit, amend, rebase, hand over a push | `porelo-commits` |
 | file an issue or change its state | `porelo-issues` |
 | write, run or judge a test | `porelo-testing` |
@@ -94,4 +95,4 @@ into a shared skill or this block, one that concerns only this machine into `.AG
 | write documentation or a decision; hand over | `porelo-writing` |
 | start analysis or implementation; hand over a push | `porelo-estimates` |
 
-> **END Shared Area** · sha256 `e9f242a328fb9719`
+> **END Shared Area** · sha256 `48e1d493449f9c8a`

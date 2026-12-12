@@ -119,7 +119,7 @@ class GitHubStandInTest {
             builder.environment().put("XDG_CACHE_HOME", scratch.resolve("cache").toString());
             final Process adapter = builder.start();
             try {
-                awaitSocket(socket, adapter);
+                awaitListening(socket, scratch.resolve("adapter.out"), adapter);
                 try (VarlinkClient client = new VarlinkClient(socket)) {
                     final InstalledIssueTracker tracker =
                             new InstalledIssueTracker(
@@ -190,12 +190,17 @@ class GitHubStandInTest {
         assertThat(reloaded.issues()).as("the reload's issues").hasSameSizeAs(whole.issues());
     }
 
-    private static void awaitSocket(final Path socket, final Process adapter)
-            throws InterruptedException {
+    /**
+     * Waits until the adapter announces its listening socket, as Porelo does: the socket's file
+     * appears when it is bound, before it listens, and a connection then is refused.
+     */
+    private static void awaitListening(final Path socket, final Path out, final Process adapter)
+            throws InterruptedException, IOException {
+        final String ready = "ready " + socket;
         final Instant until = Instant.now().plus(PATIENCE);
-        while (!Files.exists(socket)) {
+        while (!Files.exists(out) || !Files.readAllLines(out).contains(ready)) {
             assertThat(adapter.isAlive()).as("the adapter runs").isTrue();
-            assertThat(Instant.now()).as("the adapter's socket appears").isBefore(until);
+            assertThat(Instant.now()).as("the adapter announces its socket").isBefore(until);
             Thread.sleep(50);
         }
     }

@@ -134,7 +134,7 @@ public final class ParallelReads {
                 free.acquire();
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
-                failures.add(e);
+                failures.add(new IllegalStateException("a read was interrupted", e));
                 stop.set(true);
                 return;
             }

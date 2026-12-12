@@ -314,19 +314,19 @@ check and an adapter started anew answers without reading the board again.
 
 `Reload`, and `WholeBoard` on a cache that holds nothing, read the project anew: one quick check for the project's
 time, its count of items and its fields, with the fields' own read only when the cache knows no project id yet or the
-quick check holds part of the fields; every item with its values alone and, beside the items, every issue of the
-repositories its items lie in, open and closed, by REST, each repository's list begun as soon as an item first names
-it, and the organization's issue field definitions; then the blockers and sub-issues of every issue whose REST counts
-name any, a hundred issues a request, and the parents and blockers that lie outside those repositories, at most four
-reads at once. Each repository's mark, its newest issue time and count of open issues, is
-taken from its list as read. The project's time is read before the items, so a change made during the
+quick check holds part of the fields; every item with its values alone, naming its issue by id and repository only,
+and, beside the items, every issue of the repositories its items lie in, open and closed, by REST, each repository's
+list begun as soon as an item first names it, and the organization's issue field definitions; then the blockers and
+sub-issues of every issue whose REST counts name any, a hundred issues a request, and the parents and blockers that
+lie outside those repositories, at most four reads at once. Each repository's mark, its newest issue time and count of
+open issues, is taken from its list as read. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
 refresh is logged in one line with its project, its length and its cause. Once loaded, the cache is the source: every
 other view answers from it alone, `WholeBoard` and `Schema` included, so a caller that asks `WholeBoard` and then
-`Schema` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without
-a request. GitHub is asked only by the soft refresh, which runs for `ChangedSince` and as one quick check before a
-batch is executed.
+`Schema` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without a
+request. GitHub is asked only by the soft refresh, which runs for `ChangedSince` and as one quick check before a batch
+is executed.
 
 A read GitHub gives no answer to, or answers with a server error, is sent again twice, 2 s and then 8 s later, as long as the
 call's deadline allows, and each time is logged in one line with GitHub's words; a refusal for the rate is never sent again early, and a write is never sent again blind.

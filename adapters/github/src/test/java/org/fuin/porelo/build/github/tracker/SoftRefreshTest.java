@@ -122,7 +122,7 @@ class SoftRefreshTest {
 
     /** {@return the item pages read with their values that GitHub's day filter selected} */
     private static long filteredValuePages(final TrackerScene scene) {
-        return scene.projects.reads("projectItems").stream()
+        return scene.projects.reads("projectItemValues").stream()
                 .filter(read -> String.valueOf(read.arguments()).contains("updated:>="))
                 .count();
     }
@@ -609,7 +609,7 @@ class SoftRefreshTest {
         final Changes changes = poll(scene, token);
 
         final long filtered =
-                scene.projects.reads("projectItems").stream()
+                scene.projects.reads("projectItemValues").stream()
                         .filter(r -> r.arguments().toString().contains("updated:>="))
                         .count();
         assertThat(filtered).as("a fallen count needs no filter").isZero();

@@ -364,13 +364,62 @@ public final class FakeGitHubProjects implements GitHubProjects {
             final int first,
             final GitHubGraphQl.ItemLimits limits,
             final @Nullable String query) {
-        synchronized (this) {
-            itemLimits.add(limits);
+        return itemPage("projectItems", token, org, number, after, first, limits, query);
+    }
+
+    /**
+     * Reads a page of the items as {@link #projectItems} does, each naming its issue by id and
+     * repository alone.
+     */
+    @Override
+    public GitHubGraphQl.ProjectItemValues projectItemValues(
+            final String token,
+            final String org,
+            final int number,
+            final @Nullable String after,
+            final int first,
+            final int fieldValues,
+            final @Nullable String query) {
+        final GitHubGraphQl.ProjectItems page =
+                itemPage(
+                        "projectItemValues",
+                        token,
+                        org,
+                        number,
+                        after,
+                        first,
+                        new GitHubGraphQl.ItemLimits(1, 1, 1, fieldValues),
+                        query);
+        final List<GitHubGraphQl.ItemValues> items = new ArrayList<>();
+        for (final GitHubGraphQl.ProjectItem item : page.items()) {
+            final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
+            items.add(
+                    new GitHubGraphQl.ItemValues(
+                            item.id(),
+                            item.archived(),
+                            item.updatedAt(),
+                            issue == null ? null : issue.id(),
+                            issue == null ? null : issue.repository(),
+                            item.values(),
+                            item.valuesPage()));
         }
+        return new GitHubGraphQl.ProjectItemValues(
+                items, page.pageInfo(), page.cost(), page.totalCount());
+    }
+
+    private GitHubGraphQl.ProjectItems itemPage(
+            final String method,
+            final String token,
+            final String org,
+            final int number,
+            final @Nullable String after,
+            final int first,
+            final GitHubGraphQl.ItemLimits limits,
+            final @Nullable String query) {
         if (query == null) {
-            asked("projectItems", token, org, number, after, first);
+            asked(method, token, org, number, after, first);
         } else {
-            asked("projectItems", token, org, number, after, first, query);
+            asked(method, token, org, number, after, first, query);
             final GitHubException refused = partRefusedOnce;
             if (refused != null) {
                 synchronized (this) {
@@ -459,9 +508,6 @@ public final class FakeGitHubProjects implements GitHubProjects {
                 new GitHubGraphQl.PageInfo(true, "r" + most),
                 refs.totalCount());
     }
-
-    /** The nested lists' sizes each item page asked, in order. */
-    public final List<GitHubGraphQl.ItemLimits> itemLimits = new ArrayList<>();
 
     /** Runs once an item page's answer stands, before it is returned; null for nothing. */
     public volatile @Nullable Runnable afterItemPage;

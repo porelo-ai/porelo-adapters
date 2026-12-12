@@ -56,11 +56,21 @@ class GitHubLoadDesignTest {
 
     /** The design's hard refresh of a board in one repository, its project's id not yet known. */
     private static final Map<String, Integer> FIRST_FILL =
-            Map.of("projectFields", 1, "look", 1, "projectItems", 1, "issueFields", 1, "issues", 1);
+            Map.of(
+                    "projectFields",
+                    1,
+                    "look",
+                    1,
+                    "projectItemValues",
+                    1,
+                    "issueFields",
+                    1,
+                    "issues",
+                    1);
 
     /** The design's hard refresh of the same board when the cache knows the project's id. */
     private static final Map<String, Integer> RELOAD =
-            Map.of("look", 1, "projectItems", 1, "issueFields", 1, "issues", 1);
+            Map.of("look", 1, "projectItemValues", 1, "issueFields", 1, "issues", 1);
 
     @Test
     void theWholeBoardOnAnEmptyCacheIsOneHardRefreshAsTheDesignCountsItLoggedWithItsCause() {

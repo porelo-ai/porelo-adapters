@@ -407,7 +407,7 @@ final class ScaleRig implements AutoCloseable {
                 }
             }
         }
-        if ("projectItems".equals(method.getName()) && types.length >= 6) {
+        if ("projectItemValues".equals(method.getName()) && types.length >= 6) {
             final int last = types.length - 1;
             if (types[last] == String.class
                     && given[last] instanceof String filter

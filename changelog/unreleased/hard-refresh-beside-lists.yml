@@ -1,2 +1,2 @@
-title: Read the GitHub board's items with their values alone and each repository's issue list beside them in a hard refresh, and the links of only the issues that have any, so a large board loads in about half the time.
+title: Read a GitHub board's items with their values alone, naming each issue by id and repository, with each repository's issue list read beside them and the links read only for issues that have any, so a hard refresh of a large board takes a fraction of the time it took.
 type: changed

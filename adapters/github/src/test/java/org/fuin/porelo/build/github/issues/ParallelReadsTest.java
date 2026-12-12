@@ -303,9 +303,11 @@ class ParallelReadsTest {
                     () -> {
                         throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
                     });
-            while (!lanes.failed()) {
+            final long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (!lanes.failed() && System.nanoTime() < until) {
                 Thread.onSpinWait();
             }
+            assertThat(lanes.failed()).as("the failed read seen").isTrue();
             lanes.add(ran::incrementAndGet);
             assertThatThrownBy(lanes::finish).isInstanceOf(ForgeIssuesRefused.class);
         }

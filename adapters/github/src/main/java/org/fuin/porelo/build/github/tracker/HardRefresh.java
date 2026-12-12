@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -46,9 +47,8 @@ final class HardRefresh {
     /** The most pages of one list read, far above any project or repository GitHub lets hold. */
     private static final int MOST_PAGES = 1_000;
 
-    /** An item's nested lists: its issue's own parts come from REST, so only its values count. */
-    private static final GitHubGraphQl.ItemLimits ITEM_LIMITS =
-            new GitHubGraphQl.ItemLimits(1, 1, 1, 50);
+    /** The most values an item page asks of each item; the rest are read item by item. */
+    private static final int FIELD_VALUES = 50;
 
     private HardRefresh() {}
 
@@ -88,7 +88,7 @@ final class HardRefresh {
                         items,
                         repositories,
                         null,
-                        ITEM_LIMITS,
+                        lanes::failed,
                         repository ->
                                 lanes.add(
                                         () ->
@@ -228,15 +228,18 @@ final class HardRefresh {
             final References.Project project,
             final List<Cached.Item> items,
             final Set<String> repositories) {
-        readItems(call, pace, project, items, repositories, null, ITEM_LIMITS, null);
+        readItems(call, pace, project, items, repositories, null, null, null);
     }
 
     /**
      * Reads the items GitHub's filter selects with all their values, in the project's order, a
-     * hundred a page; half as many a page from then on each time GitHub finds a page too costly.
+     * hundred a page; half as many a page from then on each time GitHub finds a page too costly. An
+     * item names its issue by id and repository alone: the issue's own parts come from the
+     * repositories' lists.
      *
      * @param query GitHub's item filter; null for every item.
-     * @param limits The sizes of each item's nested lists.
+     * @param stopped Whether a read beside this one failed, so no further page is read; null for
+     *     none.
      * @param found Told each repository the first time an item names it; null for none.
      */
     private static void readItems(
@@ -246,27 +249,27 @@ final class HardRefresh {
             final List<Cached.Item> items,
             final Set<String> repositories,
             final @Nullable String query,
-            final GitHubGraphQl.ItemLimits limits,
+            final @Nullable BooleanSupplier stopped,
             final @Nullable Consumer<String> found) {
         @Nullable String after = null;
         int size = PAGE;
         for (int page = 0; page < MOST_PAGES; ) {
             final @Nullable String cursor = after;
             final int first = size;
-            final GitHubGraphQl.ProjectItems answer;
+            final GitHubGraphQl.ProjectItemValues answer;
             try {
                 answer =
                         pace.read(
                                 call,
                                 () ->
                                         call.projects()
-                                                .projectItems(
+                                                .projectItemValues(
                                                         call.token(),
                                                         project.owner(),
                                                         project.number(),
                                                         cursor,
                                                         first,
-                                                        limits,
+                                                        FIELD_VALUES,
                                                         query));
             } catch (final GitHubException e) {
                 // A page GitHub finds too costly is asked again with half as many items.
@@ -277,22 +280,29 @@ final class HardRefresh {
                 throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
             }
             page++;
-            for (final GitHubGraphQl.ProjectItem item : answer.items()) {
-                final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
-                if (issue == null) {
+            for (final GitHubGraphQl.ItemValues item : answer.items()) {
+                final @Nullable String issue = item.issueId();
+                final @Nullable String repository = item.repository();
+                if (issue == null || repository == null) {
+                    // A draft or a pull request: no issue of the board's.
                     continue;
                 }
-                if (repositories.add(issue.repository()) && found != null) {
-                    found.accept(issue.repository());
+                if (repositories.add(repository) && found != null) {
+                    found.accept(repository);
                 }
                 final List<GitHubGraphQl.ItemValue> values =
                         values(call, pace, item.id(), item.values(), item.valuesPage());
-                final Cached.@Nullable Item kept = CacheParts.item(item, values);
-                if (kept != null) {
-                    items.add(kept);
-                }
+                items.add(
+                        new Cached.Item(
+                                item.id(),
+                                issue,
+                                item.archived(),
+                                CacheParts.time(item.updatedAt()),
+                                CacheParts.values(values)));
             }
-            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
+                    || (stopped != null && stopped.getAsBoolean())) {
+                // The last page, or a read beside it failed, whose failure the caller throws.
                 return;
             }
             after = answer.pageInfo().endCursor();

@@ -135,7 +135,7 @@ class HardRefreshTest {
         final TrackerScene scene = scene();
         scene.quiet();
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
-        final int pages = scene.projects.calls("projectItems").size();
+        final int pages = scene.projects.calls("projectItemValues").size();
 
         final int asked = scene.requests();
         final BoardContent again = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
@@ -149,7 +149,7 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.Reload(), Progress.NONE);
 
-        assertThat(scene.projects.calls("projectItems"))
+        assertThat(scene.projects.calls("projectItemValues"))
                 .as("a person's reload reads the pages anew")
                 .hasSize(2 * pages);
     }
@@ -161,7 +161,7 @@ class HardRefreshTest {
         final TrackerScene scene = scene();
         scene.quiet();
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
-        final int pages = scene.projects.calls("projectItems").size();
+        final int pages = scene.projects.calls("projectItemValues").size();
         assertThat(pages).as("the first read reads the pages").isPositive();
 
         final int asked = scene.requests();
@@ -636,8 +636,9 @@ class HardRefreshTest {
 
     @Test
     void aColdRefreshReadsItemsWithValuesOnly() {
-        // Harm: every item page carries each issue's first hundred sub-issues and blockers, and the
-        // hard refresh of a large board takes more than twice the cache design's time.
+        // Harm: every item page carries its issue's title, body, labels and links, which the
+        // repositories' lists bring anyway, and the hard refresh of a large board takes more than
+        // twice the cache design's time.
         final TrackerScene scene = new TrackerScene(copies);
         final TrackerScene.Built story = new TrackerScene.Built(1);
         story.children = List.of(TrackerScene.ref(2));
@@ -650,14 +651,12 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
-        assertThat(scene.projects.itemLimits)
-                .as("no item page asks for sub-issues or blockers past one")
-                .isNotEmpty()
-                .allSatisfy(
-                        limits -> {
-                            assertThat(limits.subIssues()).isLessThanOrEqualTo(1);
-                            assertThat(limits.blockedBy()).isLessThanOrEqualTo(1);
-                        });
+        assertThat(scene.projects.calls("projectItems"))
+                .as("no item page that carries its issue's parts")
+                .isEmpty();
+        assertThat(scene.projects.calls("projectItemValues"))
+                .as("the items with their values alone")
+                .isNotEmpty();
         final IssueRef parent = new IssueRef("porelo-ai/app#1");
         final org.fuin.porelo.issues.api.model.Issue read =
                 scene.tracker
@@ -702,11 +701,83 @@ class HardRefreshTest {
                     }
                 };
 
-        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        // The fakes as they are, not taken in turn, so the list may run while an item page waits.
+        final org.fuin.porelo.build.github.issues.IssueCall call =
+                new org.fuin.porelo.build.github.issues.IssueCall(
+                        TrackerScene.WEB,
+                        TrackerScene.TOKEN,
+                        scene.rest,
+                        scene.projects,
+                        Instant.now().plus(java.time.Duration.ofMinutes(5)));
+
+        HardRefresh.run(
+                call,
+                new org.fuin.porelo.build.github.issues.Pace(),
+                org.fuin.porelo.build.github.issues.References.project(TrackerScene.BOARD.value()),
+                new Cache(Cached.State.empty(), java.time.Clock.systemUTC()),
+                read -> {});
 
         assertThat(pages.get()).as("two item pages").isEqualTo(2);
         assertThat(listedDuringItems)
                 .as("the repository's list begun before the last item page ended")
                 .isTrue();
+    }
+
+    @Test
+    void aReadBesideTheItemsThatFailsEndsTheItemRead() {
+        // Harm: a list GitHub refuses for the rate leaves the item read going page after page,
+        // sending requests GitHub already refuses and answering the failure only at its end.
+        final TrackerScene scene = new TrackerScene(copies);
+        for (int number = 1; number <= 201; number++) {
+            scene.onBoard(new TrackerScene.Built(number));
+        }
+        scene.rest.failing.put(
+                "issueFields",
+                GitHubException.of(FailureKind.REFUSED, "refused by the fake", null));
+        final java.util.concurrent.atomic.AtomicInteger pages =
+                new java.util.concurrent.atomic.AtomicInteger();
+        scene.projects.afterItemPage =
+                () -> {
+                    if (pages.incrementAndGet() > 1) {
+                        return;
+                    }
+                    // The first page waits until the read beside it has failed.
+                    final long until =
+                            System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
+                    while (System.nanoTime() < until) {
+                        synchronized (scene.rest.calls) {
+                            if (scene.rest.calls.stream()
+                                    .anyMatch(call -> call.method().equals("issueFields"))) {
+                                break;
+                            }
+                        }
+                        Thread.onSpinWait();
+                    }
+                    try {
+                        Thread.sleep(500);
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                };
+        final org.fuin.porelo.build.github.issues.IssueCall call =
+                new org.fuin.porelo.build.github.issues.IssueCall(
+                        TrackerScene.WEB,
+                        TrackerScene.TOKEN,
+                        scene.rest,
+                        scene.projects,
+                        Instant.now().plus(java.time.Duration.ofMinutes(5)));
+
+        assertThatThrownBy(
+                        () ->
+                                HardRefresh.run(
+                                        call,
+                                        new org.fuin.porelo.build.github.issues.Pace(),
+                                        org.fuin.porelo.build.github.issues.References.project(
+                                                TrackerScene.BOARD.value()),
+                                        new Cache(
+                                                Cached.State.empty(), java.time.Clock.systemUTC()),
+                                        read -> {}))
+                .as("the failure beside the items is answered");
+        assertThat(pages.get()).as("no item page after the failure").isEqualTo(1);
     }
 }

@@ -102,7 +102,7 @@ class BoardEventsTest {
     private static final String REST_ITEMS = "GET /orgs/{org}/projectsV2/{number}/items";
 
     /** GitHub's GraphQL item pages, filtered or whole. */
-    private static final String ITEM_PAGES = "GraphQL ProjectItems";
+    private static final String ITEM_PAGES = "GraphQL ProjectItemValues";
 
     /** GitHub's GraphQL pages of every item's time alone. */
     private static final String STAMP_PAGES = "GraphQL ProjectItemStamps";

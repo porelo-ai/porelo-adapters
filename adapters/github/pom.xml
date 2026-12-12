@@ -15,6 +15,11 @@
     <name>Porelo GitHub Adapter</name>
     <description>Porelo - Reads what the build of a task's push did on GitHub Actions</description>
 
+    <properties>
+        <!-- The GitHub stand-in's arguments, when the standin profile starts it. -->
+        <standin.args>--issues 2000 --port 8443 --ca ${project.build.directory}/standin/ca-certificates.pem</standin.args>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.fuin.porelo</groupId>
@@ -461,6 +466,34 @@
                                 <version>${porelo.buildtools.version}</version>
                             </dependency>
                         </dependencies>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!-- The GitHub stand-in, test support for driving the built adapter without a forge: started with
+                 -pl adapters/github -am -Pstandin process-test-classes, with standin.args as its class says, and runs until
+                 stopped. -->
+            <id>standin</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>github-standin</id>
+                                <phase>process-test-classes</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>${java.home}/bin/java</executable>
+                                    <classpathScope>test</classpathScope>
+                                    <commandlineArgs>-classpath %classpath org.fuin.porelo.build.github.standin.GitHubStandIn ${standin.args}</commandlineArgs>
+                                </configuration>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>

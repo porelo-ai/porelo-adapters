@@ -1,0 +1,158 @@
+package org.fuin.porelo.build.github;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.build.github.standin.GitHubStandIn;
+import org.fuin.porelo.issues.api.Access;
+import org.fuin.porelo.issues.api.InstalledIssueTracker;
+import org.fuin.porelo.issues.api.command.Batch;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.model.BatchId;
+import org.fuin.porelo.issues.api.model.BoardRef;
+import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.view.BoardContent;
+import org.fuin.porelo.issues.api.view.Changes;
+import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.wire.varlink.VarlinkClient;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The GitHub stand-in the end-to-end profiler test drives the shipped adapter against: the adapter,
+ * started as Porelo starts it and trusting the stand-in's certificate as an account's own
+ * authority, reads, writes and reloads the board it serves over Issues1.
+ */
+class GitHubStandInTest {
+
+    /** The native image's path, when it is built: the same calls then run against what ships. */
+    private static final String NATIVE = "porelo.adapter.native";
+
+    private static final Duration PATIENCE = Duration.ofMinutes(1);
+
+    @TempDir Path scratch;
+
+    @Test
+    void theAdapterReadsMovesAndReloadsTheBoardTheStandInServesOverHttps() throws Exception {
+        // Harm: the profiler test measures a chain that never reached the board, or one whose
+        // writes and reloads the stand-in refused.
+        final Path config = scratch.resolve("config");
+        try (GitHubStandIn standIn =
+                GitHubStandIn.start(
+                        "standin-org", 250, 7, 0, config.resolve("porelo/ca-certificates.pem"))) {
+            final Path socket = scratch.resolve("issues.sock");
+            final ProcessBuilder builder =
+                    new ProcessBuilder(executable().toString(), "serve", socket.toString())
+                            .redirectErrorStream(true)
+                            .redirectOutput(scratch.resolve("adapter.out").toFile());
+            builder.environment().clear();
+            builder.environment().put("PATH", "/usr/bin:/bin");
+            builder.environment().put("HOME", scratch.toString());
+            builder.environment().put("XDG_CONFIG_HOME", config.toString());
+            builder.environment().put("XDG_CACHE_HOME", scratch.resolve("cache").toString());
+            final Process adapter = builder.start();
+            try {
+                awaitSocket(socket, adapter);
+                try (VarlinkClient client = new VarlinkClient(socket)) {
+                    final InstalledIssueTracker tracker =
+                            new InstalledIssueTracker(
+                                    client,
+                                    new Access(URI.create(standIn.web()), "stand-in-token"),
+                                    new BoardRef(standIn.board()),
+                                    PATIENCE);
+                    movesAndReloads(standIn, tracker);
+                }
+            } finally {
+                adapter.destroy();
+                adapter.waitFor(30, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static void movesAndReloads(
+            final GitHubStandIn standIn, final InstalledIssueTracker tracker) {
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        assertThat(whole.issues()).as("the board's issues").hasSizeGreaterThan(100);
+        assertThat(whole.issues())
+                .as("every issue named at the stand-in, never at github.com")
+                .allMatch(each -> each.url().toString().startsWith(standIn.web()));
+        final Issue issue =
+                whole.issues().stream()
+                        .filter(each -> each.column() != null)
+                        .findFirst()
+                        .orElseThrow();
+        final String column =
+                whole.issues().stream()
+                        .map(Issue::column)
+                        .filter(each -> each != null && !each.equals(issue.column()))
+                        .findFirst()
+                        .orElseThrow();
+
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("move"),
+                                        List.of(
+                                                new Command.MoveTo(
+                                                        new CommandId("m1"),
+                                                        issue.ref(),
+                                                        column)))));
+        final Changes changes = tracker.read(new View.ChangedSince(whole.token()));
+        final BoardContent reloaded = tracker.read(new View.Reload());
+
+        assertThat(written)
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        BatchResult.Written.class,
+                        each ->
+                                assertThat(each.commands())
+                                        .as("the move done")
+                                        .singleElement()
+                                        .isInstanceOf(CommandResult.Done.class));
+        assertThat(changes.changed())
+                .as("the change since the whole read: the moved issue")
+                .extracting(Issue::ref)
+                .containsExactly(issue.ref());
+        assertThat(reloaded.issues())
+                .as("the reload reads the move from the stand-in")
+                .filteredOn(each -> each.ref().equals(issue.ref()))
+                .singleElement()
+                .extracting(Issue::column)
+                .isEqualTo(column);
+        assertThat(reloaded.issues()).as("the reload's issues").hasSameSizeAs(whole.issues());
+    }
+
+    private static void awaitSocket(final Path socket, final Process adapter)
+            throws InterruptedException {
+        final Instant until = Instant.now().plus(PATIENCE);
+        while (!Files.exists(socket)) {
+            assertThat(adapter.isAlive()).as("the adapter runs").isTrue();
+            assertThat(Instant.now()).as("the adapter's socket appears").isBefore(until);
+            Thread.sleep(50);
+        }
+    }
+
+    /** The adapter on the test class path, or the native image {@value #NATIVE} names. */
+    private Path executable() throws IOException {
+        final String named = System.getProperty(NATIVE, "");
+        if (named.isEmpty()) {
+            return JavaExecutable.write(scratch, GitHubReader.class);
+        }
+        final Path image = Path.of(named).toAbsolutePath();
+        assumeTrue(Files.isExecutable(image), "the native image is not built yet");
+        return image;
+    }
+}

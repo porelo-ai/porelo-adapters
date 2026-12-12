@@ -107,7 +107,8 @@ class BoardEventsTest {
     /** GitHub's GraphQL pages of every item's time alone. */
     private static final String STAMP_PAGES = "GraphQL ProjectItemStamps";
 
-    private static final Set<String> WALKS = Set.of("GraphQL ProjectItems");
+    /** The pages GitHub's item filter answers: the day's times, or items with their values. */
+    private static final Set<String> WALKS = Set.of(ITEM_PAGES, STAMP_PAGES);
 
     @TempDir Path files;
 
@@ -322,7 +323,7 @@ class BoardEventsTest {
         assertThat(polled.getOrDefault(FIELDS_READ, 0)).as("reads of the board's fields").isZero();
         assertThat(polled.keySet())
                 .as("the kinds of request of the poll")
-                .isSubsetOf(LOOK_ALL, REPOSITORY_LIST, ITEM_PAGES, BY_NUMBER, BY_ID);
+                .isSubsetOf(LOOK_ALL, REPOSITORY_LIST, ITEM_PAGES, STAMP_PAGES, BY_NUMBER, BY_ID);
     }
 
     /** Reads one issue by name, the record emptied after. */
@@ -355,9 +356,7 @@ class BoardEventsTest {
         assertThat(walked())
                 .as("item pages read by the filter after the restart")
                 .isLessThanOrEqualTo(2);
-        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
-                .as("no walk of every item's time")
-                .isZero();
+        assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
         // Every poll reads the board's fields once, a restarted adapter's first poll too.
         assertThat(kinds().getOrDefault(FIELDS_READ, 0))
                 .as("reads of the board's fields by the poll after the restart")
@@ -554,9 +553,7 @@ class BoardEventsTest {
         assertThat(walked())
                 .as("item pages read by the filter after both writes")
                 .isLessThanOrEqualTo(2);
-        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
-                .as("no walk of every item's time")
-                .isZero();
+        assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
         assertThat(pagesAnew())
                 .as("REST item pages answered anew: at most the one holding the moved issue")
                 .isLessThanOrEqualTo(1);
@@ -591,9 +588,7 @@ class BoardEventsTest {
                 .containsExactly(new IssueRef(added));
         // An add moves the project and the new item: the filter finds it, asked at most twice.
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
-        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
-                .as("no walk of every item's time")
-                .isZero();
+        assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
     }
 
     @Test
@@ -613,9 +608,7 @@ class BoardEventsTest {
                 .as("pages of the repository's list since its newest time")
                 .isEqualTo(1);
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
-        assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
-                .as("no walk of every item's time")
-                .isZero();
+        assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
     }
 
     @Test
@@ -640,7 +633,7 @@ class BoardEventsTest {
         assertThat(kinds().getOrDefault(STAMP_PAGES, 0))
                 .as("pages of every item's time")
                 .isBetween(1, pagesOf(whole().issues().size()));
-        assertThat(walked()).as("item pages with their values").isZero();
+        assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("item pages with their values").isZero();
     }
 
     /**
@@ -1092,6 +1085,8 @@ class BoardEventsTest {
                         LOOK_ALL,
                         FIELDS_READ,
                         ITEM_PAGES,
+                        STAMP_PAGES,
+                        BY_ID,
                         REPOSITORY_LIST,
                         REPOSITORY_LIST + " 304");
         assertThat(kinds().getOrDefault(FIELDS_READ, 0))

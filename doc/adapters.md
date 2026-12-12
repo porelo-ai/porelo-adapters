@@ -341,8 +341,11 @@ it asks in as many requests as GitHub's limits on repositories and issues need. 
   newest time the cache saw.
 - **A repository whose count of open issues still differs** from the cache's has its open issues' ids read; an open
   issue the cache holds that is not among them leaves.
-- **A moved project time** reads the items GitHub's item filter finds changed since the day of the cache's project
-  time; an item it shows at or after the moved time explains it, the adapter's own written item too. While the moved
+- **A moved project time** reads only the times of the items GitHub's item filter finds changed since the day of the
+  cache's project time, then by id, a hundred a request, the values of those newer than the cache's or not held; every
+  other item of the day costs only its line among the times. Since the cache keeps no time from a write's answer, the
+  adapter's own written item is among the newer ones and costs one small read by id. An item the filter shows at or
+  after the moved time explains it, the adapter's own written item too. While the moved
   time lies within a minute of GitHub's answer, the time held stays, so the next soft refresh asks the filter again,
   since the filter lags behind a change and may not show another one yet. Past that minute, a filter that shows no
   item never means nothing changed: every item's time is read once. No soft refresh waits for the filter.

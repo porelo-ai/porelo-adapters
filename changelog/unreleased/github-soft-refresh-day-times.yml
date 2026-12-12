@@ -1,0 +1,2 @@
+title: Read only the times of the items changed that day when a GitHub project's time moves, and the values of only those newer than the board copy, so a write after the adapter's own write no longer reads the day's items whole first.
+type: changed

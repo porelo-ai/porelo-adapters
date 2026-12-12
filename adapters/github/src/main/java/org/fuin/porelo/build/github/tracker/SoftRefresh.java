@@ -35,13 +35,14 @@ import org.jspecify.annotations.Nullable;
  * <p>A repository whose newest issue moved is read with {@code since=}; one whose open count then
  * still differs from the cache's has its open issues' ids read, and an open issue the cache holds
  * that is not among them left. The project's fields read differently bring every item read anew
- * with its values; a project time that moved brings the items GitHub's filter finds changed since
- * the day the cache's project time falls on; an item it shows at or after the moved time explains
- * it, the adapter's own written item too. When it shows none, the time held stays for as long as
- * GitHub's filter may lag, so the next soft refresh asks it again and none waits; past that, an
- * empty filter never means nothing changed, and every item's time is read. Every item's time is
- * read, and the items whose time differs with their values, also when the item count fell, when the
- * counts do not add up, or when the items were last compared more than a week ago.
+ * with its values; a project time that moved brings the times of the items GitHub's filter finds
+ * changed since the day the cache's project time falls on, and by id the values of those newer than
+ * the cache's or not held; an item it shows at or after the moved time explains it, the adapter's
+ * own written item too. When it shows none, the time held stays for as long as GitHub's filter may
+ * lag, so the next soft refresh asks it again and none waits; past that, an empty filter never
+ * means nothing changed, and every item's time is read. Every item's time is read, and the items
+ * whose time differs with their values, also when the item count fell, when the counts do not add
+ * up, or when the items were last compared more than a week ago.
  */
 final class SoftRefresh {
 
@@ -510,10 +511,11 @@ final class SoftRefresh {
     }
 
     /**
-     * Reads the items GitHub's filter finds changed since the day the cache's project time falls
-     * on, and takes those newer than the cache's.
+     * Reads the times of the items GitHub's filter finds changed since the day the cache's project
+     * time falls on, then by id the values of those newer than the cache's or not held, and takes
+     * them; every other item of the day costs only its line in the times.
      *
-     * @return Whether one was newer.
+     * @return Whether one was newer, or at or after the project time held.
      */
     private static boolean filtered(
             final IssueCall call,
@@ -522,23 +524,30 @@ final class SoftRefresh {
             final Cache cache) {
         final LocalDate day =
                 Instant.parse(cache.projectUpdatedAt()).atZone(ZoneOffset.UTC).toLocalDate();
-        final List<Cached.Item> items = new ArrayList<>();
-        HardRefresh.readItems(
-                call, pace, project, items, new java.util.LinkedHashSet<>(), "updated:>=" + day);
         final Instant since = Instant.parse(cache.projectUpdatedAt());
+        final Map<String, Instant> times = new HashMap<>();
+        final List<String> newer = new ArrayList<>();
         boolean found = false;
-        for (final Cached.Item item : items) {
-            final Cached.@Nullable Item held = cache.item(item.issue());
-            final Instant time = Instant.parse(item.updatedAt());
+        for (final GitHubGraphQl.ItemStamp stamp :
+                stampPages(call, pace, project, "updated:>=" + day)) {
+            final @Nullable String issue = stamp.issueId();
+            if (issue == null) {
+                continue;
+            }
+            // Compared to the second, as the cache keeps a time.
+            final Instant time = Instant.parse(CacheParts.time(stamp.updatedAt()));
+            final Cached.@Nullable Item held = cache.item(issue);
             // An item at or after the project time held is what moved the project, taken or not.
             found |= time.isAfter(since);
             if (held == null || time.isAfter(Instant.parse(held.updatedAt()))) {
                 found = true;
-                if (held == null || !held.equals(item)) {
-                    takeItem(call, pace, cache, item);
+                if (!times.containsKey(issue)) {
+                    newer.add(issue);
                 }
+                times.put(issue, time);
             }
         }
+        readById(call, pace, cache, newer, times);
         return found;
     }
 
@@ -572,39 +581,10 @@ final class SoftRefresh {
             final References.Project project,
             final Cache cache) {
         final Map<String, Instant> times = new HashMap<>();
-        @Nullable String after = null;
-        for (int page = 0; page < MOST_PAGES; page++) {
-            final @Nullable String cursor = after;
-            final GitHubGraphQl.ItemStamps answer =
-                    read(
-                            call,
-                            pace,
-                            () ->
-                                    call.projects()
-                                            .projectItemStamps(
-                                                    call.token(),
-                                                    project.owner(),
-                                                    project.number(),
-                                                    cursor,
-                                                    PAGE,
-                                                    null,
-                                                    false));
-            for (final GitHubGraphQl.ItemStamp stamp : answer.items()) {
-                final @Nullable String issue = stamp.issueId();
-                if (issue != null && !stamp.archived()) {
-                    times.put(issue, stamp.updatedAt());
-                }
-            }
-            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
-                break;
-            }
-            if (page == MOST_PAGES - 1) {
-                // A walk cut short would drop every item it did not reach.
-                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
-            }
-            after = answer.pageInfo().endCursor();
-            if (after == null || after.isBlank()) {
-                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+        for (final GitHubGraphQl.ItemStamp stamp : stampPages(call, pace, project, null)) {
+            final @Nullable String issue = stamp.issueId();
+            if (issue != null && !stamp.archived()) {
+                times.put(issue, stamp.updatedAt());
             }
         }
         final List<String> differ = new ArrayList<>();
@@ -623,36 +603,83 @@ final class SoftRefresh {
                 cache.dropItem(issue);
             }
         }
-        for (int from = 0; from < differ.size(); from += PAGE) {
-            final List<String> some = differ.subList(from, Math.min(differ.size(), from + PAGE));
-            final GitHubGraphQl.IssueBoard answer =
+        readById(call, pace, cache, differ, times);
+        cache.itemsCompared();
+    }
+
+    /**
+     * Reads every page of the items' times GitHub's filter selects.
+     *
+     * @param query GitHub's item filter; null for every item.
+     * @return Each item's time, in the project's order.
+     */
+    private static List<GitHubGraphQl.ItemStamp> stampPages(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final @Nullable String query) {
+        final List<GitHubGraphQl.ItemStamp> stamps = new ArrayList<>();
+        @Nullable String after = null;
+        for (int page = 0; page < MOST_PAGES; page++) {
+            final @Nullable String cursor = after;
+            final GitHubGraphQl.ItemStamps answer =
                     read(
                             call,
                             pace,
                             () ->
                                     call.projects()
-                                            .issueBoard(call.token(), some, cache.projectId()));
-            for (final GitHubGraphQl.@Nullable IssueOnBoard one : answer.issues()) {
-                final @Nullable String itemId = one == null ? null : one.itemId();
-                if (one == null || itemId == null) {
-                    continue;
-                }
-                final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
-                final List<GitHubGraphQl.ItemValue> values =
-                        HardRefresh.values(call, pace, itemId, one.values(), one.valuesPage());
-                takeItem(
-                        call,
-                        pace,
-                        cache,
-                        new Cached.Item(
-                                itemId,
-                                one.issue().id(),
-                                one.archived(),
-                                CacheParts.time(time),
-                                CacheParts.values(values)));
+                                            .projectItemStamps(
+                                                    call.token(),
+                                                    project.owner(),
+                                                    project.number(),
+                                                    cursor,
+                                                    PAGE,
+                                                    query,
+                                                    false));
+            stamps.addAll(answer.items());
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
+                return stamps;
+            }
+            after = answer.pageInfo().endCursor();
+            if (after == null || after.isBlank()) {
+                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
             }
         }
-        cache.itemsCompared();
+        // A walk cut short would drop every item it did not reach.
+        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /**
+     * Reads issues' items with their values by the issues' ids, a hundred a request, and takes each
+     * at the time given for its issue; an issue no item of the project holds is passed over.
+     */
+    private static void readById(
+            final IssueCall call,
+            final Pace pace,
+            final Cache cache,
+            final List<String> issues,
+            final Map<String, Instant> times) {
+        // A hundred a request, fewer while GitHub finds that too costly.
+        for (final GitHubGraphQl.IssueOnBoard one :
+                HardRefresh.byId(call, pace, cache.projectId(), issues)) {
+            final @Nullable String itemId = one.itemId();
+            if (itemId == null) {
+                continue;
+            }
+            final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
+            final List<GitHubGraphQl.ItemValue> values =
+                    HardRefresh.values(call, pace, itemId, one.values(), one.valuesPage());
+            takeItem(
+                    call,
+                    pace,
+                    cache,
+                    new Cached.Item(
+                            itemId,
+                            one.issue().id(),
+                            one.archived(),
+                            CacheParts.time(time),
+                            CacheParts.values(values)));
+        }
     }
 
     /** Takes a whole read of the items in place of the cache's. */

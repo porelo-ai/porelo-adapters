@@ -228,22 +228,7 @@ final class HardRefresh {
             final References.Project project,
             final List<Cached.Item> items,
             final Set<String> repositories) {
-        readItems(call, pace, project, items, repositories, null);
-    }
-
-    /**
-     * Reads the items GitHub's filter selects with all their values, in the project's order.
-     *
-     * @param query GitHub's item filter; null for every item.
-     */
-    static void readItems(
-            final IssueCall call,
-            final Pace pace,
-            final References.Project project,
-            final List<Cached.Item> items,
-            final Set<String> repositories,
-            final @Nullable String query) {
-        readItems(call, pace, project, items, repositories, query, ITEM_LIMITS, null);
+        readItems(call, pace, project, items, repositories, null, ITEM_LIMITS, null);
     }
 
     /**
@@ -581,7 +566,7 @@ final class HardRefresh {
     }
 
     /** {@return the issues of the ids GitHub answers, read as {@link #board} reads them} */
-    private static List<GitHubGraphQl.IssueOnBoard> byId(
+    static List<GitHubGraphQl.IssueOnBoard> byId(
             final IssueCall call, final Pace pace, final String projectId, final List<String> ids) {
         return board(
                 call, pace, ids, some -> call.projects().issueBoard(call.token(), some, projectId));

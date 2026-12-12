@@ -113,6 +113,20 @@ class SoftRefreshTest {
         return scene.tracker.read(new View.ChangedSince(since), Progress.NONE);
     }
 
+    /** {@return the walks of every item's time, the reads of times without GitHub's filter} */
+    private static List<FakeGitHubProjects.Read> walks(final TrackerScene scene) {
+        return scene.projects.reads("projectItemStamps").stream()
+                .filter(read -> read.arguments().get(4) == null)
+                .toList();
+    }
+
+    /** {@return the item pages read with their values that GitHub's day filter selected} */
+    private static long filteredValuePages(final TrackerScene scene) {
+        return scene.projects.reads("projectItems").stream()
+                .filter(read -> String.valueOf(read.arguments()).contains("updated:>="))
+                .count();
+    }
+
     private static List<String> refs(final Changes changes) {
         return changes.changed().stream().map(i -> i.ref().value()).toList();
     }
@@ -291,10 +305,152 @@ class SoftRefreshTest {
 
         assertThat(refs(changes)).as("the item moved").containsExactly("porelo-ai/app#1");
         assertThat(changes.changed().get(0).column()).as("its new column").isEqualTo("Done");
-        assertThat(scene.projects.reads("projectItemStamps")).as("no times-only walk").isEmpty();
+        assertThat(walks(scene)).as("no walk of every item's time").isEmpty();
         assertThat(scene.requests() - asked)
-                .as("the quick check and one filtered read of the items")
-                .isEqualTo(2);
+                .as("the quick check, the day's times and the one newer item read by id")
+                .isEqualTo(3);
+    }
+
+    @Test
+    void aMovedProjectTimeReadsTheDaysTimesAndOnlyTheNewerItemsValues() {
+        // Harm: every write after the adapter's own write first reads every item changed that day
+        // with all its values, seconds before each write on a busy board.
+        final TrackerScene scene = scene();
+        final Instant held = Instant.parse("2026-12-09T10:00:00Z");
+        for (int number = 10; number < 160; number++) {
+            scene.onBoard(new TrackerScene.Built(number), TrackerScene.option("F_status", "Todo"));
+            scene.projects.itemTimes.put("ITEM_I_" + number, held);
+            // GitHub's filter finds each changed on the day the cache's project time falls on.
+            scene.projects.itemUpdatedAt.put("ITEM_I_" + number, held);
+        }
+        final ChangeToken token = whole(scene);
+        setStatus(scene, item, "Done");
+        final int asked = scene.requests();
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(refs(changes)).as("the newer item").containsExactly("porelo-ai/app#1");
+        assertThat(changes.changed().get(0).column()).as("its new column").isEqualTo("Done");
+        assertThat(scene.projects.reads("projectItemStamps"))
+                .as("two pages of the day's times")
+                .hasSize(2)
+                .allMatch(
+                        read -> String.valueOf(read.arguments()).contains("updated:>=2026-12-09"));
+        assertThat(scene.projects.reads("issueBoard"))
+                .as("one read by id, of the newer item alone")
+                .singleElement()
+                .extracting(read -> read.arguments().get(0))
+                .isEqualTo(List.of("I_1"));
+        assertThat(filteredValuePages(scene)).as("no item page with values").isZero();
+        assertThat(scene.requests() - asked)
+                .as("the quick check, two pages of times and one read by id")
+                .isEqualTo(4);
+    }
+
+    @Test
+    void theNewerItemsReadByIdGitHubFindsTooCostlyAreReadInSmallerRequests() {
+        // Harm: on a busy day GitHub finds a read of the newer items with their values too
+        // costly, and every soft refresh, and so every write, fails.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        setStatus(scene, item, "Done");
+        setStatus(scene, other, "Done");
+        scene.projects.mostIssuesPerRead = 1;
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(refs(changes))
+                .as("both newer items, read one a request")
+                .containsExactlyInAnyOrder("porelo-ai/app#1", "porelo-ai/app#2");
+    }
+
+    @Test
+    void anotherPersonsChangeBetweenTwoOwnWritesIsInTheCacheBeforeTheSecondWriteIsChecked() {
+        // Harm: the second of two writes goes over a change someone else made after the first.
+        final TrackerScene scene = scene();
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final org.fuin.porelo.issues.api.model.Issue seen =
+                board.issues().stream()
+                        .filter(i -> i.ref().value().equals("porelo-ai/app#2"))
+                        .findFirst()
+                        .orElseThrow();
+        answerMove(scene);
+        assertThat(scene.tracker.execute(List.of(move("first", 1, "Done"))))
+                .as("the first own write")
+                .singleElement()
+                .isInstanceOf(BatchResult.Written.class);
+        // GitHub shows the own write, and someone else then moves the other item.
+        setStatus(scene, item, "Done");
+        setStatus(scene, other, "Done");
+
+        final List<BatchResult> second =
+                scene.tracker.execute(
+                        List.of(
+                                new org.fuin.porelo.issues.api.command.Batch(
+                                        new BatchId("second"),
+                                        List.of(
+                                                org.fuin.porelo.issues.api.command.Expectation
+                                                        .unchanged(
+                                                                seen.ref(),
+                                                                seen.version(),
+                                                                org.fuin.porelo.issues.api.model
+                                                                        .Part.Own.COLUMN)),
+                                        List.of(
+                                                new Command.MoveTo(
+                                                        new CommandId("m2"),
+                                                        new IssueRef(
+                                                                TrackerScene.REPOSITORY + "#1"),
+                                                        "Todo")))));
+
+        assertThat(second)
+                .as("the other person's move seen before the second write")
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        BatchResult.Conflict.class,
+                        conflict ->
+                                assertThat(conflict.issues())
+                                        .as("the other item as it now stands")
+                                        .singleElement()
+                                        .extracting(org.fuin.porelo.issues.api.model.Issue::column)
+                                        .isEqualTo("Done"));
+        assertThat(filteredValuePages(scene)).as("no item page with values").isZero();
+    }
+
+    /** Makes GitHub answer a move with the first item as it stands after the move. */
+    private void answerMove(final TrackerScene scene) {
+        final GitHubGraphQl.ProjectItem moved =
+                new GitHubGraphQl.ProjectItem(
+                        "ITEM_I_1",
+                        false,
+                        SET_AT,
+                        item.issue(),
+                        List.of(
+                                new GitHubGraphQl.ItemValue(
+                                        "F_status", "O_Done", "Done", null, null, SET_AT)),
+                        TrackerScene.END,
+                        1);
+        scene.projects.readBackAnswers.add(
+                changes ->
+                        new GitHubGraphQl.Written(
+                                new Batch<>(
+                                        changes.stream()
+                                                .map(change -> Batch.Outcome.of(moved))
+                                                .toList(),
+                                        null,
+                                        Duration.ofSeconds(1)),
+                                null));
+    }
+
+    /** {@return a batch moving one issue of the repository to a column} */
+    private static org.fuin.porelo.issues.api.command.Batch move(
+            final String id, final int number, final String column) {
+        return new org.fuin.porelo.issues.api.command.Batch(
+                new BatchId(id),
+                List.of(
+                        new Command.MoveTo(
+                                new CommandId(id),
+                                new IssueRef(TrackerScene.REPOSITORY + "#" + number),
+                                column)));
     }
 
     @Test
@@ -350,8 +506,9 @@ class SoftRefreshTest {
 
         final Duration took = Duration.ofNanos(System.nanoTime() - started);
         assertThat(scene.requests() - asked)
-                .as("the quick check and one filtered read of the items")
+                .as("the quick check and the day's times, the written item no newer")
                 .isEqualTo(2);
+        assertThat(filteredValuePages(scene)).as("no item page with values").isZero();
         assertThat(took).as("no wait for the filter").isLessThan(NO_WAIT);
         final int again = scene.requests();
         poll(scene, token);
@@ -399,12 +556,10 @@ class SoftRefreshTest {
         final Changes first = poll(scene, token);
 
         final Duration took = Duration.ofNanos(System.nanoTime() - started);
-        assertThat(scene.requests() - asked)
-                .as("the quick check and one filtered read of the items")
-                .isEqualTo(2);
+        assertThat(scene.requests() - asked).as("the quick check and the day's times").isEqualTo(2);
         assertThat(took).as("no wait for the filter").isLessThan(NO_WAIT);
-        assertThat(scene.projects.reads("projectItemStamps"))
-                .as("no times-only walk for a filter that found nothing")
+        assertThat(walks(scene))
+                .as("no walk of every item's time for a filter that found nothing")
                 .isEmpty();
         assertThat(first.changed()).as("nothing found yet").isEmpty();
 
@@ -414,8 +569,8 @@ class SoftRefreshTest {
         final Changes second = poll(scene, first.token());
 
         assertThat(scene.requests() - again)
-                .as("the time held, so the filter is asked again")
-                .isEqualTo(2);
+                .as("the time held, so the filter is asked again, and the newer item read by id")
+                .isEqualTo(3);
         assertThat(refs(second)).as("the item moved").containsExactly("porelo-ai/app#1");
         assertThat(second.changed().get(0).column()).as("its new column").isEqualTo("Done");
     }
@@ -433,7 +588,7 @@ class SoftRefreshTest {
         final int asked = scene.requests();
         final Changes second = poll(scene, first.token());
 
-        assertThat(scene.projects.reads("projectItemStamps"))
+        assertThat(walks(scene))
                 .as("an empty filter past its lag: every item's time, once")
                 .hasSize(1);
         assertThat(first.changed()).as("no item changed").isEmpty();
@@ -458,9 +613,7 @@ class SoftRefreshTest {
                         .filter(r -> r.arguments().toString().contains("updated:>="))
                         .count();
         assertThat(filtered).as("a fallen count needs no filter").isZero();
-        assertThat(scene.projects.reads("projectItemStamps"))
-                .as("the times of every item")
-                .hasSize(1);
+        assertThat(walks(scene)).as("the times of every item").hasSize(1);
         assertThat(refs(changes)).as("the issue, now no item").containsExactly("porelo-ai/app#2");
         assertThat(changes.changed().get(0).column()).as("no column any more").isNull();
     }
@@ -559,9 +712,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(scene.projects.reads("projectItemStamps"))
-                .as("the count stood, so every item's time is compared")
-                .hasSize(1);
+        assertThat(walks(scene)).as("the count stood, so every item's time is compared").hasSize(1);
         assertThat(
                         changes.changed().stream()
                                 .filter(i -> i.ref().value().equals("porelo-ai/app#2")))
@@ -604,9 +755,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(scene.projects.reads("projectItemStamps"))
-                .as("the count adds up, so no item's time is compared")
-                .isEmpty();
+        assertThat(walks(scene)).as("the count adds up, so no item's time is compared").isEmpty();
         assertThat(changes.gone())
                 .as("the old reference gone")
                 .extracting(org.fuin.porelo.issues.api.model.IssueRef::value)

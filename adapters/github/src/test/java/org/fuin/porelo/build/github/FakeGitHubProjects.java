@@ -229,8 +229,8 @@ public final class FakeGitHubProjects implements GitHubProjects {
     public final Map<String, Instant> itemTimes = new HashMap<>();
 
     /**
-     * Reads a page of the stamps of the items of {@link #items}, those of one repository when the
-     * query is {@code repo:<owner>/<name>}; each cursor counts places in the items asked for.
+     * Reads a page of the stamps of the items of {@link #items} GitHub's filter selects, as {@link
+     * #selected} tells; each cursor counts places in the items asked for.
      */
     @Override
     public GitHubGraphQl.ItemStamps projectItemStamps(
@@ -250,18 +250,7 @@ public final class FakeGitHubProjects implements GitHubProjects {
         if (board == null) {
             throw missing();
         }
-        final List<GitHubGraphQl.ProjectItem> all =
-                query == null
-                        ? board
-                        : board.stream()
-                                .filter(
-                                        item ->
-                                                item.issue() != null
-                                                        && query.equals(
-                                                                "repo:"
-                                                                        + item.issue()
-                                                                                .repository()))
-                                .toList();
+        final List<GitHubGraphQl.ProjectItem> all = selected(board, query);
         final int from =
                 after == null || !after.startsWith("i") ? 0 : Integer.parseInt(after.substring(1));
         final int to = Math.min(all.size(), from + first);
@@ -308,6 +297,32 @@ public final class FakeGitHubProjects implements GitHubProjects {
     }
 
     /**
+     * {@return the items GitHub's filter selects: every item for none, those changed since a day
+     * for {@code updated:>=<day>}, those of one repository for {@code repo:<owner>/<name>}}
+     */
+    private List<GitHubGraphQl.ProjectItem> selected(
+            final List<GitHubGraphQl.ProjectItem> board, final @Nullable String query) {
+        final String since = "updated:>=";
+        if (query == null) {
+            return board;
+        }
+        if (query.startsWith(since)) {
+            final Instant day =
+                    java.time.LocalDate.parse(query.substring(since.length()))
+                            .atStartOfDay(java.time.ZoneOffset.UTC)
+                            .toInstant();
+            return board.stream().filter(item -> !updatedAt(item).isBefore(day)).toList();
+        }
+        // GitHub refuses no filter; one it does not understand selects nothing.
+        return board.stream()
+                .filter(
+                        item ->
+                                item.issue() != null
+                                        && query.equals("repo:" + item.issue().repository()))
+                .toList();
+    }
+
+    /**
      * A refusal the next page asked by a {@code repo:} query throws once, as GitHub's secondary
      * rate limit; null for none.
      */
@@ -337,8 +352,8 @@ public final class FakeGitHubProjects implements GitHubProjects {
     }
 
     /**
-     * Reads a page of items, those of one repository when the query is {@code repo:<owner>/<name>};
-     * each cursor counts places in the items asked for.
+     * Reads a page of the items GitHub's filter selects, as {@link #selected} tells; each cursor
+     * counts places in the items asked for.
      */
     @Override
     public GitHubGraphQl.ProjectItems projectItems(
@@ -374,27 +389,7 @@ public final class FakeGitHubProjects implements GitHubProjects {
         if (board == null) {
             throw missing();
         }
-        final List<GitHubGraphQl.ProjectItem> all;
-        final String since = "updated:>=";
-        if (query == null) {
-            all = board;
-        } else if (query.startsWith(since)) {
-            final Instant day =
-                    java.time.LocalDate.parse(query.substring(since.length()))
-                            .atStartOfDay(java.time.ZoneOffset.UTC)
-                            .toInstant();
-            all = board.stream().filter(item -> !updatedAt(item).isBefore(day)).toList();
-        } else {
-            // GitHub refuses no filter; one it does not understand selects nothing.
-            all =
-                    board.stream()
-                            .filter(
-                                    item ->
-                                            item.issue() != null
-                                                    && query.equals(
-                                                            "repo:" + item.issue().repository()))
-                            .toList();
-        }
+        final List<GitHubGraphQl.ProjectItem> all = selected(board, query);
         final int from =
                 after == null || !after.startsWith("i") ? 0 : Integer.parseInt(after.substring(1));
         final int to = Math.min(all.size(), from + first);

@@ -194,12 +194,21 @@ public final class GitHubStandIn implements AutoCloseable {
                                                     .add(header.getKey(), fromGitHub(v)));
                 }
             }
-            final byte[] body = fromGitHub(answer.body());
+            // An encoded answer, such as a compressed one, is passed on as it came: its bytes are
+            // no text to name the stand-in in.
+            final byte[] body =
+                    answer.headers().firstValue("Content-Encoding").isPresent()
+                            ? answer.body()
+                            : fromGitHub(answer.body());
             exchange.sendResponseHeaders(answer.statusCode(), body.length == 0 ? -1 : body.length);
             if (body.length > 0) {
                 exchange.getResponseBody().write(body);
             }
-        } catch (final IOException | RuntimeException e) {
+        } catch (final RuntimeException e) {
+            // A fault of the stand-in answers as a gateway's would, never as a dropped line.
+            System.err.println("stand-in: " + exchange.getRequestURI() + ": " + e);
+            answer(exchange, 502, "{\"message\":\"Bad Gateway\"}");
+        } catch (final IOException e) {
             System.err.println("stand-in: " + exchange.getRequestURI() + ": " + e);
             throw e;
         }

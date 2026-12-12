@@ -1204,6 +1204,9 @@ public final class FakeGitHub implements GitHub {
                         number,
                         "title",
                         body.title(),
+                        "htmlUrl",
+                        URI.create(
+                                "https://github.com/" + owner + "/" + repo + "/issues/" + number),
                         "createdAt",
                         createdAt);
         issuesHeld.put(owner + "/" + repo + "#" + number, made);

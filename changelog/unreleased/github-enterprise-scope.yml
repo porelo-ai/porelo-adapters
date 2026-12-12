@@ -1,0 +1,2 @@
+title: The GitHub adapter names each issue's repository on the instance its board lies on, so a GitHub Enterprise Server board no longer shows its items outside the project.
+type: fixed

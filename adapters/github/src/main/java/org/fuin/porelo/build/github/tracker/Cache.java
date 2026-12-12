@@ -1666,8 +1666,35 @@ final class Cache {
                 item == null ? null : item.archived(),
                 open ? null : issue.closedAt(),
                 set,
-                "https://github.com/" + issue.repository(),
+                scopeOf(issue),
                 (long) issue.number());
+    }
+
+    /**
+     * {@return the repository an issue lies in, on the instance its address names: on an Enterprise
+     * Server as on github.com, so the board's own repositories are named as the board is}
+     *
+     * @throws IllegalStateException When the issue's address is no address of an issue of that
+     *     number in a repository: a scope guessed on another host would put the issue outside its
+     *     project.
+     */
+    static String scopeOf(final Cached.Issue issue) {
+        final String suffix = "/issues/" + issue.number();
+        final String url = issue.url();
+        // The address names the repository as GitHub does now: in its own case, and after a
+        // transfer the new one.
+        final String scope =
+                url.endsWith(suffix) ? url.substring(0, url.length() - suffix.length()) : "";
+        final int repo = scope.lastIndexOf('/');
+        final int owner = repo < 0 ? -1 : scope.lastIndexOf('/', repo - 1);
+        if (owner < 0
+                || owner + 1 == repo
+                || repo + 1 == scope.length()
+                || !scope.contains("://")) {
+            throw new IllegalStateException(
+                    "Issue " + issue.repository() + "#" + issue.number() + " has no issue address");
+        }
+        return scope;
     }
 
     private @Nullable List<Cached.Field> byIdFrom;

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.IssueSet;
@@ -739,6 +740,88 @@ class CacheTest {
         assertThat(Objects.requireNonNull(cache.issue("B")).title())
                 .as("the others as read")
                 .isEqualTo("Issue 2");
+    }
+
+    /** An issue as {@link #issue} makes it, on an Enterprise Server's host. */
+    private static Cached.Issue onEnterprise(final String id, final int number) {
+        return onEnterprise(id, number, "acme/app");
+    }
+
+    /** As {@link #onEnterprise(String, int)}, its repository named as a caller wrote it. */
+    private static Cached.Issue onEnterprise(
+            final String id, final int number, final String repository) {
+        final Cached.Issue on = issue(id, number, "open");
+        return new Cached.Issue(
+                on.id(),
+                repository,
+                on.number(),
+                on.databaseId(),
+                "https://ghe.example.org/acme/app/issues/" + number,
+                on.title(),
+                on.body(),
+                on.state(),
+                on.stateReason(),
+                on.type(),
+                on.labels(),
+                on.assignees(),
+                on.author(),
+                on.authorStanding(),
+                on.updatedAt(),
+                on.createdAt(),
+                on.closedAt(),
+                on.comments(),
+                on.own(),
+                on.parent(),
+                on.blockedBy(),
+                on.children(),
+                on.subIssues(),
+                on.blockers(),
+                on.outside(),
+                on.at());
+    }
+
+    @Test
+    void aBoardOnAnEnterpriseServerNamesItsIssuesScopesOnThatServer() {
+        // Harm: scopes named on github.com put every item of an Enterprise Server's board outside
+        // its project, so the planner shows none of them.
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(onEnterprise("A", 1), onEnterprise("B", 2)),
+                List.of(item("A", "Todo")));
+
+        assertThat(cache.board().issues())
+                .as("each issue's scope, on the board's own server")
+                .extracting(each -> each.scope().value())
+                .containsOnly("https://ghe.example.org/acme/app");
+        assertThat(cache.schema().scopes())
+                .as("the board's scopes")
+                .extracting(ScopeRef::value)
+                .containsExactly("https://ghe.example.org/acme/app");
+    }
+
+    @Test
+    void anIssueKeptUnderAnotherCaseOfItsRepositoryIsAnsweredOnGitHubsOwnName() {
+        // Harm: an issue created through a scope typed in another case than GitHub's name would
+        // fail every later read of the whole board.
+        final Cache cache = new Cache(Cached.State.empty(), new Clock());
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                List.of(onEnterprise("A", 1), onEnterprise("B", 2, "Acme/App")),
+                List.of(item("A", "Todo"), item("B", "Todo")));
+
+        assertThat(cache.board().issues())
+                .as("each issue's scope, as GitHub names its repository")
+                .extracting(each -> each.scope().value())
+                .containsOnly("https://ghe.example.org/acme/app");
     }
 
     @Test

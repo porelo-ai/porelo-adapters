@@ -274,6 +274,24 @@ class IssuesWireTest {
     }
 
     @Test
+    void aSchemaOfNoCapabilityIsWrittenAsAnEmptyListAndReadBackEmpty() {
+        // Harm: a tracker that offers no capability cannot answer its board's schema at all.
+        final org.fuin.porelo.issues.api.model.Schema none =
+                new org.fuin.porelo.issues.api.model.Schema(
+                        IssuesExamples.SCHEMA.columns(),
+                        IssuesExamples.SCHEMA.fields(),
+                        IssuesExamples.SCHEMA.types(),
+                        IssuesExamples.SCHEMA.scopes(),
+                        Set.of(),
+                        IssuesExamples.SCHEMA.limits());
+
+        final Map<String, Object> written = struct(IssuesWire.schema(none));
+
+        assertThat(written.get("capabilities")).as("an empty list").isEqualTo(List.of());
+        assertThat(IssuesWire.schema(written).capabilities()).as("read back empty").isEmpty();
+    }
+
+    @Test
     void everySealedTypeOfTheModelViewAndCommandPackagesIsMappedOrServedByAMethod()
             throws IOException, URISyntaxException, ClassNotFoundException {
         // Harm: a new sealed type is added to the interface and nobody writes its wire mapping.

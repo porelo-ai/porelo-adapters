@@ -1,0 +1,2 @@
+title: The issues service answers the schema of a tracker that offers no capability with an empty list of capabilities instead of failing.
+type: fixed

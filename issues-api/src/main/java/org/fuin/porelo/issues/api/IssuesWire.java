@@ -529,7 +529,10 @@ final class IssuesWire {
         out.put("types", schema.types());
         out.put("scopes", all(schema.scopes(), ScopeRef::value));
         final List<Object> capabilities = new ArrayList<>();
-        for (final Capability each : EnumSet.copyOf(schema.capabilities())) {
+        // In the enum's order; an empty set that is no EnumSet cannot be copied into one.
+        final EnumSet<Capability> offered = EnumSet.noneOf(Capability.class);
+        offered.addAll(schema.capabilities());
+        for (final Capability each : offered) {
             capabilities.add(wire(each));
         }
         out.put("capabilities", capabilities);

@@ -23,6 +23,7 @@ import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.CommandId;
 import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
@@ -48,10 +49,56 @@ class GitHubStandInTest {
     void theAdapterReadsMovesAndReloadsTheBoardTheStandInServesOverHttps() throws Exception {
         // Harm: the profiler test measures a chain that never reached the board, or one whose
         // writes and reloads the stand-in refused.
+        throughTheAdapter(false, GitHubStandInTest::movesAndReloads);
+    }
+
+    @Test
+    void aPlanningBoardCarriesTheProjectsOwnColumnsAndFieldsOnTheStandInsHost() throws Exception {
+        // Harm: the planner leaves every item of the fixture out, as its scopes lie on another
+        // host or its board lacks the planner's columns and fields.
+        throughTheAdapter(
+                true,
+                (standIn, tracker) -> {
+                    final BoardContent whole = tracker.read(new View.WholeBoard());
+                    final Schema schema = tracker.read(new View.BoardSchema());
+                    assertThat(schema.columns())
+                            .as("Status's options, as the project's own board has them")
+                            .containsExactlyElementsOf(GitHubStandIn.STATUS);
+                    assertThat(schema.fields())
+                            .as("the planner's fields")
+                            .extracting(each -> each.name().value())
+                            .contains(
+                                    "Size",
+                                    "Risk",
+                                    "Worker",
+                                    "Rank",
+                                    "Estimate",
+                                    "Minutes",
+                                    "VM minutes",
+                                    "Tokens",
+                                    "Stages");
+                    assertThat(schema.scopes())
+                            .as("the board's repositories, on the stand-in's host")
+                            .isNotEmpty()
+                            .allMatch(each -> each.value().startsWith(standIn.web()));
+                    assertThat(whole.issues()).as("the board's items").isNotEmpty();
+                });
+    }
+
+    /** Starts the stand-in and the adapter as Porelo starts it, and hands both to a check. */
+    private void throughTheAdapter(
+            final boolean planning,
+            final java.util.function.BiConsumer<GitHubStandIn, InstalledIssueTracker> check)
+            throws Exception {
         final Path config = scratch.resolve("config");
         try (GitHubStandIn standIn =
                 GitHubStandIn.start(
-                        "standin-org", 250, 7, 0, config.resolve("porelo/ca-certificates.pem"))) {
+                        "standin-org",
+                        250,
+                        7,
+                        0,
+                        config.resolve("porelo/ca-certificates.pem"),
+                        planning)) {
             final Path socket = scratch.resolve("issues.sock");
             final ProcessBuilder builder =
                     new ProcessBuilder(executable().toString(), "serve", socket.toString())
@@ -72,7 +119,7 @@ class GitHubStandInTest {
                                     new Access(URI.create(standIn.web()), "stand-in-token"),
                                     new BoardRef(standIn.board()),
                                     PATIENCE);
-                    movesAndReloads(standIn, tracker);
+                    check.accept(standIn, tracker);
                 }
             } finally {
                 adapter.destroy();

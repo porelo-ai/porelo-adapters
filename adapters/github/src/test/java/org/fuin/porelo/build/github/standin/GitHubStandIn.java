@@ -33,6 +33,7 @@ import org.fuin.porelo.forge.github.fake.BoardGenerator;
 import org.fuin.porelo.forge.github.fake.BoardShape;
 import org.fuin.porelo.forge.github.fake.CostModel;
 import org.fuin.porelo.forge.github.fake.FakeGitHub;
+import org.fuin.porelo.forge.github.fake.FieldSpec;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -45,8 +46,10 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Arguments: {@code --issues <n>} (the board's items, default 2000), {@code --port <p>} (0, the
  * default, takes a free one), {@code --ca <file>} (where the certificate goes, required), {@code
- * --org <name>} (default {@code standin-org}), {@code --seed <n>} (default 7). It prints one line
- * {@code ready board=<address> ca=<file> issues=<n>} once it answers, and runs until stopped.
+ * --org <name>} (default {@code standin-org}), {@code --seed <n>} (default 7), {@code --planning}
+ * (the project fields of the project's own planning board: Status, Size, Risk, Worker and its
+ * numbers). It prints one line {@code ready board=<address> ca=<file> issues=<n>} once it answers,
+ * and runs until stopped.
  */
 public final class GitHubStandIn implements AutoCloseable {
 
@@ -98,15 +101,79 @@ public final class GitHubStandIn implements AutoCloseable {
     public static GitHubStandIn start(
             final String org, final int issues, final long seed, final int port, final Path ca)
             throws IOException {
+        return start(org, issues, seed, port, ca, false);
+    }
+
+    /** Status options of a planning board, as the project's own board holds them. */
+    public static final List<String> STATUS =
+            List.of(
+                    "New",
+                    "Accepted",
+                    "In analysis",
+                    "Analyzed",
+                    "Under estimation",
+                    "Estimated",
+                    "Backlog check",
+                    "Backlog",
+                    "Implementing",
+                    "Reading",
+                    "Reworking",
+                    "Review",
+                    "Rework",
+                    "Finished",
+                    "Rejected");
+
+    /**
+     * The project fields of a planning board beside Status, as the project's own board has them.
+     */
+    static List<FieldSpec> planningFields() {
+        return List.of(
+                FieldSpec.singleSelect("Status", STATUS.toArray(String[]::new)),
+                FieldSpec.singleSelect("Size", "XS", "S", "M", "L", "XL"),
+                FieldSpec.singleSelect("Risk", "harm", "ordinary", "small"),
+                FieldSpec.singleSelect("Worker", "Agent", "Manual"),
+                FieldSpec.number("Rank"),
+                FieldSpec.number("Estimate"),
+                FieldSpec.number("Minutes"),
+                FieldSpec.number("VM minutes"),
+                FieldSpec.number("Tokens"),
+                FieldSpec.number("Stages"));
+    }
+
+    /**
+     * Generates a board and starts the fake GitHub and its https front.
+     *
+     * @param org The organization the board belongs to.
+     * @param issues The board's items.
+     * @param seed The generator's seed: the same seed makes the same board.
+     * @param port The front's port on the loopback interface, 0 for a free one.
+     * @param ca Where the front's certificate is written, as PEM.
+     * @param planning Whether the board carries a planning board's project fields.
+     * @return The stand-in, answering.
+     * @throws IOException When a port, the certificate or its file cannot be had.
+     */
+    public static GitHubStandIn start(
+            final String org,
+            final int issues,
+            final long seed,
+            final int port,
+            final Path ca,
+            final boolean planning)
+            throws IOException {
         // Made an hour ago, so every item is older than a poll's settling, then on real time,
         // so a write and a poll see the time move as on GitHub.
+        final Clock made = Clock.offset(Clock.systemUTC(), Duration.ofHours(1).negated());
         final Board board =
-                BoardGenerator.generate(
-                        org,
-                        1,
-                        BoardShape.real().scaled(REPOSITORIES, issues),
-                        seed,
-                        Clock.offset(Clock.systemUTC(), Duration.ofHours(1).negated()));
+                planning
+                        ? BoardGenerator.generate(
+                                org,
+                                1,
+                                BoardShape.real().scaled(REPOSITORIES, issues),
+                                seed,
+                                made,
+                                planningFields())
+                        : BoardGenerator.generate(
+                                org, 1, BoardShape.real().scaled(REPOSITORIES, issues), seed, made);
         board.clock(Clock.systemUTC());
         final FakeGitHub github = FakeGitHub.start(board, CostModel.measured().waiting(0.0));
         try {
@@ -266,6 +333,7 @@ public final class GitHubStandIn implements AutoCloseable {
         int issues = 2000;
         int port = 0;
         long seed = 7;
+        boolean planning = false;
         @Nullable Path ca = null;
         for (int i = 0; i < args.length; i++) {
             final String value = i + 1 < args.length ? args[i + 1] : "";
@@ -274,6 +342,10 @@ public final class GitHubStandIn implements AutoCloseable {
                 case "--issues" -> issues = Integer.parseInt(value);
                 case "--port" -> port = Integer.parseInt(value);
                 case "--seed" -> seed = Long.parseLong(value);
+                case "--planning" -> {
+                    planning = true;
+                    i--;
+                }
                 case "--ca" -> ca = Path.of(value).toAbsolutePath();
                 default -> throw new IllegalArgumentException("Unknown argument: " + args[i]);
             }
@@ -282,7 +354,7 @@ public final class GitHubStandIn implements AutoCloseable {
         if (ca == null) {
             throw new IllegalArgumentException("--ca <file> names where the certificate goes");
         }
-        final GitHubStandIn standIn = start(org, issues, seed, port, ca);
+        final GitHubStandIn standIn = start(org, issues, seed, port, ca, planning);
         final CountDownLatch stopped = new CountDownLatch(1);
         Runtime.getRuntime()
                 .addShutdownHook(

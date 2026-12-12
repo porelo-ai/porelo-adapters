@@ -265,8 +265,10 @@ interface's plain issues, and a field's options in GitHub's own words.
   `Reload` answers the same after a hard refresh, for a reload a person asks for alone. `ChangedSince` answers what changed since a token across the same three, and the issues that left
   them. `Schema` answers the board's fields and `Unlisted` the open issues of the board's repositories that are no
   items. `Issues` answers named issues and the issues around them; one the cache does not hold, or one a write left
-  unclear, is read from GitHub with the rest, a hundred a request. `Comments` reads an issue's comments and `Labels` a
-  repository's labels from GitHub at each call, since the cache holds neither.
+  unclear, is read from GitHub with the rest, a hundred a request. An issue whose item on the board is archived is
+  answered as one with no item, whether the cache or a read from GitHub gives it, so it has one version; a move or a
+  field write adds it to the board again, and GitHub answers that with its archived item restored. `Comments` reads an
+  issue's comments and `Labels` a repository's labels from GitHub at each call, since the cache holds neither.
 - **A call on an empty cache.** Only `WholeBoard` and `Reload` fill a cache that holds nothing. `Schema`, `Issues`,
   `Unlisted` and `ChangedSince` on it are refused with the failure `notLoaded`, and `execute` answers each batch
   `NotWritten` with it, each asking GitHub nothing: the caller reads `WholeBoard` and asks again.

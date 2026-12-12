@@ -99,7 +99,7 @@ public final class BoardIssueReads {
                 }
                 int at = 0;
                 for (final GitHubGraphQl.@Nullable IssueNumber each : chunk) {
-                    placed.add(each == null ? null : read.get(at++));
+                    placed.add(each == null ? null : unarchived(read.get(at++)));
                 }
             } catch (final GitHubException e) {
                 if (chunk.size() > 1 && IssueFailures.tooCostly(e)) {
@@ -218,7 +218,7 @@ public final class BoardIssueReads {
             final List<GitHubGraphQl.@Nullable IssueOnBoard> placed = new ArrayList<>();
             int at = 0;
             for (final String reference : chunk) {
-                placed.add(numberOf(reference) == null ? null : read.get(at++));
+                placed.add(numberOf(reference) == null ? null : unarchived(read.get(at++)));
             }
             final List<@Nullable TrackerIssue> answered = answered(call, placed, fields);
             for (int one = 0; one < placed.size(); one++) {
@@ -288,6 +288,25 @@ public final class BoardIssueReads {
         return answer;
     }
 
+    /**
+     * Answers an issue whose item on the board is archived as one with no item, without the item's
+     * values, as the cache answers it: GitHub's items list leaves an archived item out, and a read
+     * by number names it, so without this one issue would have two versions.
+     */
+    private static GitHubGraphQl.@Nullable IssueOnBoard unarchived(
+            final GitHubGraphQl.@Nullable IssueOnBoard on) {
+        if (on == null || on.itemId() == null || !on.archived()) {
+            return on;
+        }
+        return withoutItem(on);
+    }
+
+    /** {@return an issue as read, without its item on the board and the item's values} */
+    private static GitHubGraphQl.IssueOnBoard withoutItem(final GitHubGraphQl.IssueOnBoard on) {
+        return new GitHubGraphQl.IssueOnBoard(
+                on.issue(), null, List.of(), new GitHubGraphQl.PageInfo(false, null), 0, false);
+    }
+
     private static Map<String, String> links(final GitHubGraphQl.BoardIssue issue) {
         final Map<String, String> ids = new java.util.HashMap<>();
         final GitHubGraphQl.@Nullable IssueParent parent = issue.parent();
@@ -340,7 +359,14 @@ public final class BoardIssueReads {
             if (one != null && again.containsKey(one.issue().id())) {
                 // The lists a read cut come whole from a read by id; one gone meanwhile is null.
                 final GitHubGraphQl.@Nullable IssueOnBoard on = again.get(one.issue().id());
-                reads.set(at, on == null ? null : IssueLists.Read.of(on, one.archived()));
+                // An issue answered with no item stays so, its archived item read by id too.
+                reads.set(
+                        at,
+                        on == null
+                                ? null
+                                : IssueLists.Read.of(
+                                        one.itemId() == null ? withoutItem(on) : on,
+                                        one.archived()));
             }
         }
         for (final IssueLists.@Nullable Read one : reads) {

@@ -1,0 +1,2 @@
+title: Answer an issue whose board item is archived as one with no item in every read of the GitHub adapter, so a save that names it is no longer refused as changed elsewhere.
+type: fixed

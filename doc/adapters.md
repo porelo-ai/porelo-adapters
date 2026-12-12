@@ -310,9 +310,11 @@ check and an adapter started anew answers without reading the board again.
 
 `Reload`, and `WholeBoard` on a cache that holds nothing, read the project anew: one quick check for the project's
 time, its count of items and its fields, with the fields' own read only when the cache knows no project id yet or the
-quick check holds part of the fields; every item with all its values, every issue of the repositories its items lie in, open and closed, by REST, the organization's issue
-field definitions, the blockers of every issue that has any, and the parents and blockers that lie outside those
-repositories, at most four reads at once. Each repository's mark, its newest issue time and count of open issues, is
+quick check holds part of the fields; every item with its values alone and, beside the items, every issue of the
+repositories its items lie in, open and closed, by REST, each repository's list begun as soon as an item first names
+it, and the organization's issue field definitions; then the blockers and sub-issues of every issue whose REST counts
+name any, a hundred issues a request, and the parents and blockers that lie outside those repositories, at most four
+reads at once. Each repository's mark, its newest issue time and count of open issues, is
 taken from its list as read. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard

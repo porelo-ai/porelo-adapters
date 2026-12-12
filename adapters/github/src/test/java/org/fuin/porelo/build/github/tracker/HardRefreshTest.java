@@ -288,7 +288,7 @@ class HardRefreshTest {
     }
 
     @Test
-    void aWholeReadOfABoardOfStoriesWithSubIssuesSendsOnlyItsPagesAndLists() {
+    void aWholeReadOfABoardOfStoriesWithSubIssuesSendsItsPagesListsAndOneLinksReadAHundred() {
         // Harm: a whole read of a large board reads every story's links again, a hundred issues a
         // request in turn, and takes several times as long as its pages and lists alone.
         final TrackerScene scene = new TrackerScene(copies);
@@ -318,14 +318,17 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
+        // Every story has sub-issues, and the second sub-issue of each waits for the first.
+        final int linked = stories * 2;
         assertThat(scene.projects.calls("issueBoard"))
-                .as("the links come with the items, none is read by id")
-                .isEmpty();
+                .as("the links of the issues whose counts name any, a hundred a request")
+                .hasSize((linked + 99) / 100);
         assertThat(scene.requests())
                 .as(
                         "the fields, one look before the items, the item pages, the"
-                                + " organization's issue fields and the repository's list")
-                .isEqualTo(1 + 1 + pages + 1 + pages);
+                                + " organization's issue fields, the repository's list and the"
+                                + " links")
+                .isEqualTo(1 + 1 + pages + 1 + pages + (linked + 99) / 100);
         final IssueRef first = new IssueRef("porelo-ai/app#1");
         assertThat(
                         scene.tracker
@@ -629,5 +632,81 @@ class HardRefreshTest {
                                 new Cached.Repository(
                                         TrackerScene.REPOSITORY, 2, later.toString())));
         assertThat(asked(scene, "look")).as("one quick check").isEqualTo(1);
+    }
+
+    @Test
+    void aColdRefreshReadsItemsWithValuesOnly() {
+        // Harm: every item page carries each issue's first hundred sub-issues and blockers, and the
+        // hard refresh of a large board takes more than twice the cache design's time.
+        final TrackerScene scene = new TrackerScene(copies);
+        final TrackerScene.Built story = new TrackerScene.Built(1);
+        story.children = List.of(TrackerScene.ref(2));
+        story.blockedBy = List.of(TrackerScene.ref(3));
+        scene.onBoard(story, TrackerScene.option("F_status", "Todo"));
+        final TrackerScene.Built child = new TrackerScene.Built(2);
+        child.parent = new GitHubGraphQl.IssueParent(story.id, 1, TrackerScene.REPOSITORY);
+        scene.onBoard(child);
+        scene.onBoard(new TrackerScene.Built(3));
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(scene.projects.itemLimits)
+                .as("no item page asks for sub-issues or blockers past one")
+                .isNotEmpty()
+                .allSatisfy(
+                        limits -> {
+                            assertThat(limits.subIssues()).isLessThanOrEqualTo(1);
+                            assertThat(limits.blockedBy()).isLessThanOrEqualTo(1);
+                        });
+        final IssueRef parent = new IssueRef("porelo-ai/app#1");
+        final org.fuin.porelo.issues.api.model.Issue read =
+                scene.tracker
+                        .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
+                        .issues()
+                        .get(parent);
+        assertThat(read.children())
+                .as("the links read by id")
+                .containsExactly(new IssueRef("porelo-ai/app#2"));
+        assertThat(read.blockedBy()).containsExactly(new IssueRef("porelo-ai/app#3"));
+    }
+
+    @Test
+    void aColdRefreshReadsTheListsBesideTheItems() {
+        // Harm: the repositories' lists wait for the last item page, and the hard refresh takes the
+        // items' time and the lists' time one after the other.
+        final TrackerScene scene = new TrackerScene(copies);
+        for (int number = 1; number <= 101; number++) {
+            scene.onBoard(new TrackerScene.Built(number));
+        }
+        final java.util.concurrent.atomic.AtomicInteger pages =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicBoolean listedDuringItems =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        scene.projects.afterItemPage =
+                () -> {
+                    if (pages.incrementAndGet() < 2) {
+                        return;
+                    }
+                    // The last item page waits a while for the list the first page's items named.
+                    final long until =
+                            System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
+                    while (System.nanoTime() < until) {
+                        synchronized (scene.rest.calls) {
+                            if (scene.rest.calls.stream()
+                                    .anyMatch(call -> call.method().equals("issues"))) {
+                                listedDuringItems.set(true);
+                                return;
+                            }
+                        }
+                        Thread.onSpinWait();
+                    }
+                };
+
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(pages.get()).as("two item pages").isEqualTo(2);
+        assertThat(listedDuringItems)
+                .as("the repository's list begun before the last item page ended")
+                .isTrue();
     }
 }

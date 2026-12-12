@@ -6,7 +6,9 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -71,6 +73,115 @@ public final class ParallelReads {
             throw thrown(new ArrayList<>(failures));
         }
         return waiting.isEmpty();
+    }
+
+    /**
+     * Opens lanes that take reads while the caller makes reads of its own, each read begun as soon
+     * as a lane is free: the caller's own reads count as one of the {@link #AT_ONCE}, so the lanes
+     * are one fewer.
+     *
+     * @param call The call, whose meter counts every request the reads make.
+     * @param until When no read is begun any more.
+     * @return The lanes, which the caller ends with {@link Lanes#close()}.
+     */
+    public Lanes open(final IssueCall call, final Instant until) {
+        return new Lanes(call, until, Math.max(1, atOnce - 1));
+    }
+
+    /**
+     * Reads queued while the caller still reads, at most a set number at once. A failure of any
+     * read ends the lanes as {@link #run} ends its tasks: none is begun after it, and {@link
+     * #close()} throws it.
+     */
+    public final class Lanes implements AutoCloseable {
+
+        private final IssueCall call;
+
+        private final Instant until;
+
+        private final Semaphore free;
+
+        private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
+
+        private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
+
+        private final AtomicBoolean stop = new AtomicBoolean();
+
+        private final AtomicInteger unbegun = new AtomicInteger();
+
+        private Lanes(final IssueCall call, final Instant until, final int lanes) {
+            this.call = call;
+            this.until = until;
+            this.free = new Semaphore(lanes, true);
+        }
+
+        /**
+         * Queues a read, begun when a lane is free.
+         *
+         * @param read The read.
+         */
+        public void add(final Runnable read) {
+            workers.execute(() -> lane(read));
+        }
+
+        /** {@return whether a read failed, so the caller may stop its own reads early} */
+        public boolean failed() {
+            return stop.get();
+        }
+
+        private void lane(final Runnable read) {
+            try {
+                free.acquire();
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failures.add(e);
+                stop.set(true);
+                return;
+            }
+            try {
+                if (stop.get() || !pace.clock().instant().isBefore(until)) {
+                    unbegun.incrementAndGet();
+                    return;
+                }
+                // The meter is a thread's own, so each lane is told of its call's bytes.
+                call.meter()
+                        .during(
+                                () -> {
+                                    read.run();
+                                    return Boolean.TRUE;
+                                });
+            } catch (final RuntimeException | Error e) {
+                failures.add(e);
+                stop.set(true);
+            } finally {
+                free.release();
+            }
+        }
+
+        /** Stops beginning reads; the reads running end. */
+        public void stop() {
+            stop.set(true);
+        }
+
+        /**
+         * Waits for every read queued to end.
+         *
+         * @return Whether every read has run to its end, none left unbegun for the time.
+         * @throws RuntimeException The first failure of a read, the others added as suppressed.
+         */
+        public boolean finish() {
+            workers.close();
+            if (!failures.isEmpty()) {
+                throw thrown(new ArrayList<>(failures));
+            }
+            return unbegun.get() == 0;
+        }
+
+        /** Waits for the reads running to end, without throwing their failures. */
+        @Override
+        public void close() {
+            workers.close();
+        }
     }
 
     private void work(

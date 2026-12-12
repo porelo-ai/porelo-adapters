@@ -1,0 +1,2 @@
+title: Read the GitHub board's items with their values alone and each repository's issue list beside them in a hard refresh, and the links of only the issues that have any, so a large board loads in about half the time.
+type: changed

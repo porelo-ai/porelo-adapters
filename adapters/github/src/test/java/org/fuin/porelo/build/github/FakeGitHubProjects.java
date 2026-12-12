@@ -349,6 +349,9 @@ public final class FakeGitHubProjects implements GitHubProjects {
             final int first,
             final GitHubGraphQl.ItemLimits limits,
             final @Nullable String query) {
+        synchronized (this) {
+            itemLimits.add(limits);
+        }
         if (query == null) {
             asked("projectItems", token, org, number, after, first);
         } else {
@@ -461,6 +464,9 @@ public final class FakeGitHubProjects implements GitHubProjects {
                 new GitHubGraphQl.PageInfo(true, "r" + most),
                 refs.totalCount());
     }
+
+    /** The nested lists' sizes each item page asked, in order. */
+    public final List<GitHubGraphQl.ItemLimits> itemLimits = new ArrayList<>();
 
     /** Runs once an item page's answer stands, before it is returned; null for nothing. */
     public volatile @Nullable Runnable afterItemPage;

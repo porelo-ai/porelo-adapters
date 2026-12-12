@@ -264,4 +264,52 @@ class ParallelReadsTest {
         assertThat(call.meter().requests()).as("every request counted").isEqualTo(8);
         assertThat(call.meter().bytes()).as("every answer's bytes counted").isEqualTo(800);
     }
+
+    @Test
+    void lanesBeginAReadAddedWhileTheCallerStillReadsAndKeepOneLaneForIt()
+            throws InterruptedException {
+        // Harm: the lists wait for the caller's own reads to end, or the lanes and the caller
+        // together open more requests at once than GitHub advises.
+        final AtomicInteger running = new AtomicInteger();
+        final AtomicInteger most = new AtomicInteger();
+        final CountDownLatch begun = new CountDownLatch(1);
+        final boolean complete;
+        try (ParallelReads.Lanes lanes = reads.open(call, FAR)) {
+            for (int read = 0; read < 9; read++) {
+                lanes.add(
+                        () -> {
+                            most.accumulateAndGet(running.incrementAndGet(), Math::max);
+                            begun.countDown();
+                            nap();
+                            running.decrementAndGet();
+                        });
+            }
+            assertThat(begun.await(5, TimeUnit.SECONDS))
+                    .as("a read begun while the caller still reads")
+                    .isTrue();
+            complete = lanes.finish();
+        }
+
+        assertThat(complete).as("every read ran").isTrue();
+        assertThat(most.get()).as("three lanes, the caller's own reads the fourth").isEqualTo(3);
+    }
+
+    @Test
+    void aFailedLaneFailsTheFinishAndBeginsNoFurtherRead() {
+        // Harm: a list that failed leaves the cache filled from part of the board.
+        final AtomicInteger ran = new AtomicInteger();
+        try (ParallelReads.Lanes lanes = reads.open(call, FAR)) {
+            lanes.add(
+                    () -> {
+                        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+                    });
+            while (!lanes.failed()) {
+                Thread.onSpinWait();
+            }
+            lanes.add(ran::incrementAndGet);
+            assertThatThrownBy(lanes::finish).isInstanceOf(ForgeIssuesRefused.class);
+        }
+
+        assertThat(ran.get()).as("no read begun after the failure").isZero();
+    }
 }

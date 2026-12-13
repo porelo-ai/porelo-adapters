@@ -58,8 +58,9 @@ jobs:
             # A pull request's own commits held to the shared rule on commit messages. One from outside - from another
             # repository, or opened by someone not a member - also carries its author's Signed-off-by: on each commit,
             # the Developer Certificate of Origin; Dependabot's and GitHub's own commits are exempt by the author and
-            # committer they record. The repository's own workflow opens its pull requests from a branch only a holder
-            # of write access can push, so those are from inside, though GitHub names their author a contributor. The
+            # committer they record. The repository's own workflow and Dependabot open their pull requests from a branch
+            # only a holder of write access can push, so those are from inside, though GitHub names their author a
+            # contributor; GitHub sets those two logins, so nobody outside can claim them. The
             # host's forge names no author association at all; there too only write access pushes a branch of the same
             # repository, and only the person's approval merges it, so such a pull request is from inside.
             - name: The pull request's commit messages
@@ -78,9 +79,7 @@ jobs:
                   outside=--outside
                   if [ "$PR_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then
                       case "$PR_ASSOCIATION" in OWNER | MEMBER) outside= ;; esac
-                      if [ "$PR_AUTHOR" = 'github-actions[bot]' ]; then
-                          outside=
-                      fi
+                      case "$PR_AUTHOR" in 'github-actions[bot]' | 'dependabot[bot]') outside= ;; esac
                       if [ "$PR_SERVER" != 'https://github.com' ]; then
                           outside=
                       fi

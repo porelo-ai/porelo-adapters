@@ -376,7 +376,8 @@ and leaves the cache as it was.
    labels, type or organization issue fields change; the GraphQL item changes of all batches (texts, board values,
    column, rank, links, comments), several mutations side by side; one REST request per other comment and per label
    change. Labels are created, updated and deleted by the commands `CreateLabel`, `UpdateLabel` and `DeleteLabel`.
-4. **What GitHub saved is laid into the cache** from the commands and GitHub's answers, with no read back.
+4. **What GitHub saved is laid into the cache** from the commands and GitHub's answers, with no read back. Each
+   written batch answers every issue it changed as the cache then holds it, the parent a moved child left included.
 
 An answer that leaves unclear whether a change stands reads the issues concerned once, together: a change that stands
 is saved, one that is missing is sent once more, and what stays unclear is answered `Unknown` and its issue read again

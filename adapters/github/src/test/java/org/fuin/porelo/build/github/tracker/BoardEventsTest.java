@@ -15,6 +15,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -937,6 +938,99 @@ class BoardEventsTest {
         assertThat(after.get(story.ref()).children())
                 .as("the old parent no longer lists the issue")
                 .doesNotContain(other.ref());
+    }
+
+    @Test
+    void theStoryAChildLeftForAWholeListIsInTheAnswerAsTheWriteLeftIt() {
+        // Harm: the answer holds the list that took the child, never the story the child left, so
+        // the planner keeps that story's children at its old version, and its next save that
+        // takes another of them is refused as changed elsewhere.
+        final Story story = story();
+        final Issue taker = story.free();
+        assertLeftAnswered(
+                story,
+                new Command.SetChildren(
+                        new CommandId("e1"),
+                        taker.ref(),
+                        new Members.Exactly<IssueId>(List.of(story.first().ref()))),
+                List.of(story.second().ref()));
+    }
+
+    @Test
+    void theStoryAChildLeftForAnAddedChildIsInTheAnswerAsTheWriteLeftIt() {
+        // Harm: as for a whole list, the story a child added elsewhere left stays at its old
+        // version in the planner, which refuses the story's next save.
+        final Story story = story();
+        final Issue taker = story.free();
+        assertLeftAnswered(
+                story,
+                new Command.SetChildren(
+                        new CommandId("a1"), taker.ref(), Members.add(story.second().ref())),
+                List.of(story.first().ref()));
+    }
+
+    /** A story of two children as the planner writes it, and one free issue beside it. */
+    private record Story(Issue story, Issue first, Issue second, Issue free) {}
+
+    private Story story() {
+        final List<Issue> top =
+                whole().issues().stream()
+                        .filter(each -> each.onBoard() && each.open() && each.parent() == null)
+                        .filter(each -> each.children().isEmpty())
+                        .limit(4)
+                        .toList();
+        assertThat(top).as("four open items without parent or children").hasSize(4);
+        // The story's list as the planner writes it, through the adapter, so the cache holds it.
+        final List<BatchResult> set =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("story"),
+                                        List.of(
+                                                new Command.SetChildren(
+                                                        new CommandId("s1"),
+                                                        top.get(0).ref(),
+                                                        new Members.Exactly<IssueId>(
+                                                                List.of(
+                                                                        top.get(1).ref(),
+                                                                        top.get(2).ref())))))));
+        assertThat(commands(set))
+                .as("the story's list set")
+                .allMatch(CommandResult.Done.class::isInstance);
+        settle();
+        return new Story(
+                Objects.requireNonNull(answered(set).get(top.get(0).ref())),
+                top.get(1),
+                top.get(2),
+                top.get(3));
+    }
+
+    private void assertLeftAnswered(
+            final Story story, final Command.SetChildren take, final List<IssueRef> stays) {
+        final List<BatchResult> taken =
+                tracker.execute(List.of(new Batch(new BatchId("take"), List.of(take))));
+        assertThat(commands(taken))
+                .as("the list set")
+                .allMatch(CommandResult.Done.class::isInstance);
+        final Map<IssueRef, Issue> answered = answered(taken);
+        assertThat(answered)
+                .as("the answer holds the story the child left")
+                .containsKey(story.story().ref());
+        final Issue left = answered.get(story.story().ref());
+        assertThat(left.children()).as("the story as the write left it").isEqualTo(stays);
+        assertThat(left.version())
+                .as("the story's version moved with the write")
+                .isNotEqualTo(story.story().version());
+        settle();
+        // Read anew: whole() keeps the board it read first.
+        final Issue read =
+                tracker.read(new View.WholeBoard()).issues().stream()
+                        .filter(each -> each.ref().equals(story.story().ref()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(left.version())
+                .as("the story's version as a read after the write gives it")
+                .isEqualTo(read.version());
     }
 
     private static Map<IssueRef, Issue> answered(final List<BatchResult> results) {

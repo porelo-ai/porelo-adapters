@@ -31,9 +31,9 @@ public sealed interface BatchResult {
      * @param created the issue each {@code CreateIssue} made, by its local id; one whose creation
      *     failed or is unknown is left out
      * @param comments the comment each {@code AddComment} made, by its command's id
-     * @param issues every issue a command of the batch named, as the tracker holds it afterwards;
-     *     one that could not be read is left out, and the caller reads it by name, as the one
-     *     further read a failure costs
+     * @param issues every issue the batch changed, the parent a moved child left included, as the
+     *     tracker holds it afterwards; one that could not be read is left out, and the caller reads
+     *     it by name, as the one further read a failure costs
      */
     record Written(
             BatchId batch,

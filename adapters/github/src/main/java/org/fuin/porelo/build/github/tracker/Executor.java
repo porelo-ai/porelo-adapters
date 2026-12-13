@@ -1948,6 +1948,7 @@ final class Executor {
                         }
                     });
             final List<IssueRef> unheld = new ArrayList<>();
+            final Set<String> onlyLeft = onlyParentsLeft();
             for (int b = 0; b < batches.size(); b++) {
                 for (final IssueRef ref : touched(b)) {
                     final String key = key(ref);
@@ -1958,7 +1959,7 @@ final class Executor {
                     final @Nullable Issue issue = node == null ? null : held.answer(node);
                     if (issue != null) {
                         back.put(key, issue);
-                    } else if (!back.containsKey(key)) {
+                    } else if (!back.containsKey(key) && !onlyLeft.contains(key)) {
                         unheld.add(ref);
                     }
                 }
@@ -2335,17 +2336,29 @@ final class Executor {
                     }
                     continue;
                 }
-                for (final IssueId id : mentioned(job.command)) {
-                    final @Nullable IssueRef ref = ref(b, id);
-                    if (ref != null) {
+                for (final IssueRef ref : named(b, job.command)) {
+                    named.putIfAbsent(key(ref), ref);
+                }
+                if (job.command instanceof Command.SetChildren set) {
+                    for (final IssueRef ref : parentsLeft(b, set)) {
                         named.putIfAbsent(key(ref), ref);
                     }
                 }
-                for (final IssueRef ref : left(b, job.command)) {
-                    named.putIfAbsent(key(ref), ref);
-                }
             }
             return List.copyOf(named.values());
+        }
+
+        /** The issues a command names, and those it took a link from. */
+        private List<IssueRef> named(final int b, final Command command) {
+            final List<IssueRef> named = new ArrayList<>();
+            for (final IssueId id : mentioned(command)) {
+                final @Nullable IssueRef ref = ref(b, id);
+                if (ref != null) {
+                    named.add(ref);
+                }
+            }
+            named.addAll(left(b, command));
+            return named;
         }
 
         /**
@@ -2375,6 +2388,50 @@ final class Executor {
                 }
                 default -> List.of();
             };
+        }
+
+        /**
+         * The parent each child a list takes left, as read before the write for the whole call, so
+         * a child two batches move names the parent it had before the first; the list itself is
+         * none. Its version moves with the write, and it is answered from the cache alone: one the
+         * cache does not hold is left out, never read.
+         */
+        private List<IssueRef> parentsLeft(final int b, final Command.SetChildren set) {
+            final @Nullable IssueRef self = ref(b, set.issue());
+            final List<IssueId> joining =
+                    switch (set.children()) {
+                        case Members.Exactly<IssueId> exactly -> exactly.all();
+                        case Members.Changed<IssueId> changed -> changed.added();
+                    };
+            final List<IssueRef> left = new ArrayList<>();
+            for (final IssueId id : joining) {
+                final @Nullable IssueRef child = ref(b, id);
+                final @Nullable Issue before = child == null ? null : now.get(key(child));
+                final @Nullable IssueRef parent = before == null ? null : before.parent();
+                if (parent != null && (self == null || !key(parent).equals(key(self)))) {
+                    left.add(parent);
+                }
+            }
+            return left;
+        }
+
+        /**
+         * {@return the keys of the parents the batches' lists took children from that no command
+         * names nor took a link from: those are answered from the cache alone}
+         */
+        private Set<String> onlyParentsLeft() {
+            final Set<String> left = new HashSet<>();
+            final Set<String> otherwise = new HashSet<>();
+            for (int b = 0; b < batches.size(); b++) {
+                for (final Job job : jobs.get(b)) {
+                    if (job.command instanceof Command.SetChildren set) {
+                        parentsLeft(b, set).forEach(ref -> left.add(key(ref)));
+                    }
+                    named(b, job.command).forEach(ref -> otherwise.add(key(ref)));
+                }
+            }
+            left.removeAll(otherwise);
+            return left;
         }
 
         private List<BatchResult> answer(final Map<String, Issue> back) {

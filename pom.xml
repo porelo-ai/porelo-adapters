@@ -76,6 +76,7 @@
         <module>adapters</module>
         <module>providers</module>
         <module>acceptance</module>
+        <module>architecture</module>
     </modules>
 
     <dependencyManagement>

@@ -1,0 +1,2 @@
+title: "Each module with main code fails the build when a class uses a Porelo package outside the modules its pom declares."
+type: added

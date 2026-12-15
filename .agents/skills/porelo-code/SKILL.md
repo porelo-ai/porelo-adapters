@@ -3,7 +3,7 @@ name: porelo-code
 description: Porelo rules for code and builds: downloads, input, comments, dot files, Maven, modules, READMEs, publishing, parent pom, NullAway, Javadoc, pins, snapshots, native images, licenses. Use when changing code, a pom, a workflow or a release.
 ---
 
-> **BEGIN Shared Skill porelo-code** · sha256 `862c3e40e631267d` · changed 2026-12-06T18:06Z
+> **BEGIN Shared Skill porelo-code** · sha256 `a0131aa30c6f220b` · changed 2026-12-15T19:56Z
 
 # porelo-code
 
@@ -72,8 +72,9 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
   parent.
 - **Every Porelo Maven repository takes `org.fuin.porelo:porelo-parent` as its parent** and declares only what
   is its own; one that publishes declares `flatten-maven-plugin` by name in its root, and the parent's
-  management flattens every module. `porelo-parent` names no parent and uses nothing of another Porelo
-  repository.
+  management flattens every module. `porelo-parent` names no parent; its own build uses nothing of another
+  Porelo repository, and it pins `porelo-machines` and `porelo-release` for its children, which their workflows
+  run through its `ci-tools` profile.
 - **Every Java package with main code is `@NullMarked` and checked by NullAway as an error when it
   compiles**, with a test that fails on an unmarked package.
 - **`Files.move` with `ATOMIC_MOVE` replaces a file that already has the target name**; where the
@@ -146,4 +147,199 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **A change to a shell script runs `./mvnw spotless:check` before Push ready** in every repository whose build
   checks shell scripts with shfmt through spotless, as `porelo-parent` does; CI fails on it.
 
-> **END Shared Skill porelo-code** · sha256 `862c3e40e631267d`
+## Package relations
+
+- **Every Java module that depends on a Porelo artifact has one ArchUnit rule that holds it to the Porelo packages of
+  the modules its `pom.xml` declares directly**, test and provided scope left out. A package outside
+  `org.fuin.porelo` is free; a Porelo package that only reaches the module through another dependency is refused, so
+  each used module is declared. A repository that uses nothing of Porelo writes no rule, and neither does
+  `porelo-buildtools`, whose modules use only each other and serve every repository's build.
+- **The rule names its allowed packages in an explicit map, artifact to package**, beside the module's own
+  packages, and a second test checks that the map's artifacts equal the pom's direct non-test Porelo dependencies, so
+  neither drifts from the other: a dependency added to the pom fails until its packages are named, and one named
+  without being declared fails too.
+- **A package that nests another module's package is named exactly, never with `..`**: `org.fuin.porelo.organization`,
+  `org.fuin.porelo.app` and `org.fuin.porelo.planner.store` are parents of other modules' packages, and a prefix would
+  allow all of them. Packages stand for modules, not for repositories: porelo-adapters shares
+  `org.fuin.porelo.build` and `org.fuin.porelo.agent` with porelo, so no rule names a repository by prefix.
+- **The rule reads main classes only** (`ImportOption.Predefined.DO_NOT_INCLUDE_TESTS`), since test code shares
+  packages across modules, and it reads bytecode, so a fully qualified name without an import is seen; a constant
+  that javac inlines is not, which is the only use a rule cannot see.
+- **The rule runs where the classes it judges are on the test class path**: in the module itself, or in a module that
+  declares every judged module in test scope (porelo's `architecture-tests`). ArchUnit judges only the classes it
+  imports; a rule elsewhere finds nothing and passes.
+- **A planted test class that breaks the rule is seen to fail first**, and a test checks that the import holds classes
+  of the module and of every listed package: an empty import, or a package renamed away, passes silently otherwise.
+- **The rule is held in each module's own test code, from the example below**: its class name, the map and the own
+  package are the only lines that differ. ArchUnit comes in test scope without a version, as porelo-parent manages it.
+
+```java
+package org.fuin.porelo.agent.impl.example;
+
+import static com.tngtech.archunit.base.DescribedPredicate.not;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchRule;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.fuin.porelo.planted.Unlisted;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+
+/**
+ * Holds this module to the Porelo packages of the modules its pom declares directly. Harm: a class
+ * that reaches a Porelo module only through another dependency, or one the module may not use.
+ */
+class PackageRelationsTest {
+
+    /** This module's own packages. */
+    private static final String OWN = "org.fuin.porelo.agent.impl.example..";
+
+    /**
+     * Each Porelo artifact the pom declares outside test scope, with its packages, nested ones
+     * exact.
+     */
+    private static final Map<String, String> ALLOWED =
+            Map.of(
+                    "porelo-agent-api", "org.fuin.porelo.agent.api",
+                    "porelo-agent-support", "org.fuin.porelo.agent.support",
+                    "porelo-agent-wire", "org.fuin.porelo.agent.wire",
+                    "porelo-wire", "org.fuin.porelo.wire..");
+
+    @Test
+    void usesOnlyThePackagesOfWhatItsPomDeclares() {
+        rule().check(imported());
+    }
+
+    @Test
+    void theListIsThePomsDirectPoreloDependencies() throws Exception {
+        assertThat(declared(Path.of("pom.xml")))
+                .as("the Porelo artifacts pom.xml declares outside test scope")
+                .isEqualTo(new TreeSet<>(ALLOWED.keySet()));
+    }
+
+    @Test
+    void theImportHoldsThisModuleAndEveryListedPackage() {
+        final JavaClasses classes = imported();
+        Stream.concat(Stream.of(OWN), ALLOWED.values().stream())
+                .forEach(
+                        pkg ->
+                                assertThat(classes.stream().anyMatch(resideInAPackage(pkg)::test))
+                                        .as("the import holds classes of %s", pkg)
+                                        .isTrue());
+    }
+
+    @Test
+    void aClassThatReachesAnUnlistedPackageBreaksTheRule() {
+        assertThatThrownBy(() -> rule().check(imported(PlantedReach.class, Unlisted.class)))
+                .as("the rule with a planted class that uses a package no module lists")
+                .hasMessageContaining(PlantedReach.class.getName());
+    }
+
+    private static ArchRule rule() {
+        final List<String> allowed = new ArrayList<>(ALLOWED.values());
+        allowed.add(OWN);
+        return noClasses()
+                .that()
+                .resideInAPackage(OWN)
+                .should()
+                .dependOnClassesThat(
+                        resideInAPackage("org.fuin.porelo..")
+                                .and(not(resideInAnyPackage(allowed.toArray(String[]::new)))))
+                .because("a module uses only the Porelo packages of the modules its pom declares");
+    }
+
+    /** The main classes, and the planted test classes named. */
+    private static JavaClasses imported(final Class<?>... planted) {
+        final List<String> files =
+                Stream.of(planted)
+                        .map(type -> type.getName().replace('.', '/') + ".class")
+                        .toList();
+        return new ClassFileImporter()
+                .withImportOption(
+                        location ->
+                                ImportOption.Predefined.DO_NOT_INCLUDE_TESTS.includes(location)
+                                        || files.stream().anyMatch(location::contains))
+                .importPackages("org.fuin.porelo");
+    }
+
+    /**
+     * The Porelo artifacts a pom's own {@code dependencies} name outside test and provided scope.
+     */
+    static Set<String> declared(final Path pom) throws Exception {
+        final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        final Element project =
+                factory.newDocumentBuilder().parse(pom.toFile()).getDocumentElement();
+        final Set<String> found = new TreeSet<>();
+        for (final Element dependencies : children(project, "dependencies")) {
+            for (final Element dependency : children(dependencies, "dependency")) {
+                final String group = text(dependency, "groupId");
+                final String scope = text(dependency, "scope");
+                if ((group.equals("org.fuin.porelo") || group.equals("${project.groupId}"))
+                        && !scope.equals("test")
+                        && !scope.equals("provided")) {
+                    found.add(text(dependency, "artifactId"));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static List<Element> children(final Element parent, final String name) {
+        final List<Element> found = new ArrayList<>();
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element && element.getTagName().equals(name)) {
+                found.add(element);
+            }
+        }
+        return found;
+    }
+
+    private static String text(final Element parent, final String name) {
+        final List<Element> found = children(parent, name);
+        return found.isEmpty() ? "" : found.getFirst().getTextContent().strip();
+    }
+}
+```
+
+The planted classes lie in the test sources, one in the module's package and one in a package no module lists:
+
+```java
+package org.fuin.porelo.agent.impl.example;
+
+/** Breaks the package rule on purpose; only its test imports it. */
+final class PlantedReach {
+    private PlantedReach() {}
+
+    static Object reach() {
+        return new org.fuin.porelo.planted.Unlisted();
+    }
+}
+```
+
+```java
+package org.fuin.porelo.planted;
+
+/** A class in a package no module lists, which the planted reach uses. */
+public final class Unlisted {}
+```
+
+A module with several modules' rules in one place (porelo's `architecture-tests`) keeps one map per module, keyed by
+the module's directory, reads each `<module>/pom.xml`, and checks each rule on the classes of that module's packages.
+
+> **END Shared Skill porelo-code** · sha256 `a0131aa30c6f220b`

@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.jar.JarFile;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.xml.XMLConstants;
@@ -66,12 +67,9 @@ class ModuleRelationsTest {
                     Map.entry(
                             "porelo-build-api",
                             List.of(PORELO + ".build.api", PORELO + ".build.api.review")),
-                    Map.entry(
-                            "porelo-wire",
-                            List.of(
-                                    PORELO + ".wire",
-                                    PORELO + ".wire.adapter",
-                                    PORELO + ".wire.varlink")),
+                    Map.entry("porelo-wire", List.of(PORELO + ".wire")),
+                    Map.entry("porelo-wire-adapter", List.of(PORELO + ".wire.adapter")),
+                    Map.entry("porelo-wire-varlink", List.of(PORELO + ".wire.varlink")),
                     Map.entry("porelo-agent-api", List.of(PORELO + ".agent.api")),
                     Map.entry(
                             "porelo-forge-client-github",
@@ -104,15 +102,24 @@ class ModuleRelationsTest {
                 new Module(
                         "contract",
                         "porelo-build-contract",
-                        Set.of("porelo-issues-api", "porelo-build-api", "porelo-wire")),
+                        Set.of(
+                                "porelo-issues-api",
+                                "porelo-build-api",
+                                "porelo-wire",
+                                "porelo-wire-adapter",
+                                "porelo-wire-varlink")),
                 new Module(
                         "issues-api",
                         "porelo-issues-api",
-                        Set.of("porelo-build-api", "porelo-wire")),
+                        Set.of(
+                                "porelo-build-api",
+                                "porelo-wire",
+                                "porelo-wire-adapter",
+                                "porelo-wire-varlink")),
                 new Module(
                         "adapters/http",
                         "porelo-adapter-http",
-                        Set.of("porelo-build-api", "porelo-wire")),
+                        Set.of("porelo-build-api", "porelo-wire", "porelo-wire-adapter")),
                 new Module("adapters/review", "porelo-adapter-review", Set.of("porelo-build-api")),
                 new Module(
                         "adapters/github",
@@ -122,6 +129,7 @@ class ModuleRelationsTest {
                                 "porelo-adapter-http",
                                 "porelo-build-api",
                                 "porelo-wire",
+                                "porelo-wire-adapter",
                                 "porelo-adapter-review",
                                 "porelo-forge-client-github")),
                 new Module(
@@ -131,6 +139,7 @@ class ModuleRelationsTest {
                                 "porelo-adapter-http",
                                 "porelo-build-api",
                                 "porelo-wire",
+                                "porelo-wire-adapter",
                                 "porelo-adapter-review",
                                 "porelo-forge-client-forgejo")));
     }
@@ -183,6 +192,29 @@ class ModuleRelationsTest {
         softly.assertAll();
     }
 
+    /**
+     * Harm: Porelo moves a package into another artifact, the map keeps naming the old one, and a
+     * module's pom names the artifact the package left while it compiles through another one.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("otherArtifacts")
+    void theJarOfAnotherRepositorysArtifactHoldsThePackagesNamedForIt(final String artifact)
+            throws IOException {
+        final Set<String> held;
+        try (JarFile jar = new JarFile(jarOf(artifact).toFile())) {
+            held =
+                    jar.stream()
+                            .map(entry -> entry.getName())
+                            .filter(name -> name.endsWith(".class") && name.contains("/"))
+                            .map(name -> name.substring(0, name.lastIndexOf('/')).replace('/', '.'))
+                            .collect(Collectors.toCollection(TreeSet::new));
+        }
+
+        assertThat(held)
+                .as("the packages with classes in the jar of %s", artifact)
+                .containsAll(packagesOf(artifact));
+    }
+
     @Test
     void aClassThatReachesAnUnlistedPackageBreaksTheRule() {
         final Module review =
@@ -218,6 +250,27 @@ class ModuleRelationsTest {
         assertThat(withMainCode)
                 .as("the directories holding src/main/java, each held to its packages here")
                 .isEqualTo(listed);
+    }
+
+    /** The artifacts of the map that another repository publishes. */
+    static Stream<String> otherArtifacts() {
+        final Set<String> own = modules().map(Module::artifact).collect(Collectors.toSet());
+        return PACKAGES.keySet().stream().filter(artifact -> !own.contains(artifact)).sorted();
+    }
+
+    /** The one jar of the artifact on this test's class path, its test jar left out. */
+    private static Path jarOf(final String artifact) {
+        final Pattern named = Pattern.compile(Pattern.quote(artifact) + "-\\d[^/]*\\.jar");
+        final List<Path> found = new ArrayList<>();
+        for (final String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+            final Path path = Path.of(entry);
+            final String name = path.getFileName().toString();
+            if (named.matcher(name).matches() && !name.endsWith("-tests.jar")) {
+                found.add(path);
+            }
+        }
+        assertThat(found).as("the class path entries of %s", artifact).hasSize(1);
+        return found.getFirst();
     }
 
     private static List<String> packagesOf(final String artifact) {

@@ -7,7 +7,8 @@ Porelo's build adapters and their published contract suite. Porelo finds the Git
 build of a commit did - the verdict across its workflow runs, the failing job, and the last 64 KiB of that job's
 log. It holds no secret: Porelo reads the forge token from the vault on the host and passes it in each call.
 
-- **It is built against `porelo-build-api`, `porelo-agent-api` and `porelo-wire`, and nothing else of `porelo`'s**,
+- **It is built against `porelo-build-api`, `porelo-agent-api`, `porelo-wire`, `porelo-wire-adapter` and
+  `porelo-wire-varlink`, and nothing else of `porelo`'s**,
   but for the acceptance module's tests, which also take `porelo-acceptance-kit`. Each comes only from `porelo`'s
   `main` as published, never from a branch; a change of one arrives as a hand-over from `porelo`.
 - **Nothing here runs in a task**, and no answer reaches one except through Porelo.

@@ -47,7 +47,7 @@
     </issueManagement>
 
     <properties>
-        <!-- The Porelo this reader is built against: porelo-build-api and porelo-wire, through porelo-bom. A snapshot while
+        <!-- The Porelo this reader is built against: porelo-build-api and the wire modules, through porelo-bom. A snapshot while
              it is developed; a release depends only on releases. Everything else it builds with - the Java release,
              nothing published, the plugin and tool versions - comes from porelo-parent. -->
         <porelo.version>0.5.1-SNAPSHOT</porelo.version>

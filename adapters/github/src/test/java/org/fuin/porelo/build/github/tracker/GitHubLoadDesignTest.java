@@ -54,12 +54,34 @@ class GitHubLoadDesignTest {
         return scene;
     }
 
-    /** The design's hard refresh of a board in one repository, its project's id not yet known. */
+    /**
+     * The design's hard refresh of a board in one repository, its project's id not yet known: a
+     * cache that holds nothing reads the items in the cold ranges of days, one page each.
+     */
     private static final Map<String, Integer> FIRST_FILL =
             Map.of(
                     "projectFields",
                     1,
                     "look",
+                    1,
+                    "projectItemStamps",
+                    1,
+                    "projectItemValues",
+                    ItemRanges.COLD,
+                    "issueFields",
+                    1,
+                    "issues",
+                    1);
+
+    /**
+     * The design's hard refresh of the same board when the cache knows the project's id: a board
+     * this small is one range.
+     */
+    private static final Map<String, Integer> RELOAD =
+            Map.of(
+                    "look",
+                    1,
+                    "projectItemStamps",
                     1,
                     "projectItemValues",
                     1,
@@ -68,10 +90,6 @@ class GitHubLoadDesignTest {
                     "issues",
                     1);
 
-    /** The design's hard refresh of the same board when the cache knows the project's id. */
-    private static final Map<String, Integer> RELOAD =
-            Map.of("look", 1, "projectItemValues", 1, "issueFields", 1, "issues", 1);
-
     @Test
     void theWholeBoardOnAnEmptyCacheIsOneHardRefreshAsTheDesignCountsItLoggedWithItsCause() {
         // Harm: the first read of a board asks GitHub more than the design allows and meets its
@@ -79,7 +97,9 @@ class GitHubLoadDesignTest {
         final TrackerScene scene = board(copies);
 
         assertThat(asked(scene, () -> scene.tracker.read(new View.WholeBoard())))
-                .as("one fields read, one quick check, the items, the field definitions, the list")
+                .as(
+                        "one fields read, one quick check, the items' times and ranges, the field"
+                                + " definitions, the list")
                 .isEqualTo(new TreeMap<>(FIRST_FILL));
         assertThat(scene.logged)
                 .as("one hard refresh, logged with its cause")
@@ -133,7 +153,9 @@ class GitHubLoadDesignTest {
         scene.logged.clear();
 
         assertThat(asked(scene, () -> scene.tracker.read(new View.Reload())))
-                .as("one quick check carrying the fields, the items, the definitions, the list")
+                .as(
+                        "one quick check carrying the fields, the items' times and range, the"
+                                + " definitions, the list")
                 .isEqualTo(new TreeMap<>(RELOAD));
         assertThat(scene.logged)
                 .as("the reload logged as a hard refresh")

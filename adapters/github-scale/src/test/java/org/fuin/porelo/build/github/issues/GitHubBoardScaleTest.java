@@ -145,11 +145,14 @@ class GitHubBoardScaleTest {
                             "repository list pages of a first opening: target %d to %d, was %d",
                             SHAPE.repositories(), MOST_LIST_PAGES, step.wholeListPages())
                     .isBetween(SHAPE.repositories(), MOST_LIST_PAGES);
-            soft.assertThat(step.stampPages() + step.filteredItemPages() + step.sinceLists())
+            soft.assertThat(step.stampPages())
                     .as(
-                            "times-only, filtered and since= reads of a first opening: target none,"
-                                    + " were %d, %d and %d",
-                            step.stampPages(), step.filteredItemPages(), step.sinceLists())
+                            "pages of every item's time, read once for the project's order: target"
+                                    + " %d, was %d",
+                            WHOLE_PAGES, step.stampPages())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(step.sinceLists())
+                    .as("since= reads of a first opening: target none, were %d", step.sinceLists())
                     .isZero();
             soft.assertAll();
         }

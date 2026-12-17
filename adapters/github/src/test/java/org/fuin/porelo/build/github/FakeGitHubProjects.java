@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -148,6 +149,11 @@ public final class FakeGitHubProjects implements GitHubProjects {
     public final Map<String, GitHubGraphQl.ListPage<GitHubGraphQl.ItemValue>> valuePages =
             new HashMap<>();
 
+    /** Forgets the reads so far, so a test counts only what follows. */
+    public synchronized void forgetReads() {
+        reads.clear();
+    }
+
     /**
      * Returns the reads of one method.
      *
@@ -256,9 +262,20 @@ public final class FakeGitHubProjects implements GitHubProjects {
         final int to = Math.min(all.size(), from + first);
         final boolean more = to < all.size();
         final List<GitHubGraphQl.ItemStamp> stamps = new ArrayList<>();
-        for (final GitHubGraphQl.ProjectItem item : all.subList(from, to)) {
+        final List<GitHubGraphQl.ProjectItem> page = new ArrayList<>(all.subList(from, to));
+        if (!more) {
+            // An item moved while the pages were walked shows again on a later page.
+            all.stream()
+                    .filter(item -> movedDuringTheWalk.containsKey(item.id()))
+                    .forEach(page::add);
+        }
+        final Set<String> shown = new HashSet<>();
+        for (final GitHubGraphQl.ProjectItem item : page) {
             final GitHubGraphQl.@Nullable BoardIssue issue = item.issue();
-            final Instant time = itemTimes.getOrDefault(item.id(), Instant.EPOCH);
+            final Instant time =
+                    shown.add(item.id())
+                            ? itemTimes.getOrDefault(item.id(), Instant.EPOCH)
+                            : movedDuringTheWalk.getOrDefault(item.id(), Instant.EPOCH);
             stamps.add(
                     issue == null
                             ? new GitHubGraphQl.ItemStamp(
@@ -275,6 +292,12 @@ public final class FakeGitHubProjects implements GitHubProjects {
         return new GitHubGraphQl.ItemStamps(
                 stamps, new GitHubGraphQl.PageInfo(more, more ? "i" + to : null), COST, all.size());
     }
+
+    /**
+     * Items the times' read shows a second time on its last page, as GitHub does for an item moved
+     * while the pages are walked, by item id with the time the second showing carries.
+     */
+    public final Map<String, Instant> movedDuringTheWalk = new HashMap<>();
 
     /**
      * The time each item last changed, by item id; an item named here is filtered by it, one not
@@ -296,30 +319,44 @@ public final class FakeGitHubProjects implements GitHubProjects {
         return newest;
     }
 
+    /** The ids of the items no filtered read selects, as a filter that lags would miss them. */
+    public final Set<String> missedByFilters = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /**
-     * {@return the items GitHub's filter selects: every item for none, those changed since a day
-     * for {@code updated:>=<day>}, those of one repository for {@code repo:<owner>/<name>}}
+     * {@return the items GitHub's filter selects: every item for none; else those every term
+     * selects, as GitHub combines them, each {@code updated:} with {@code >=} or {@code <} before a
+     * day, {@code repo:} with repositories joined by commas, or {@code -repo:} for every item of
+     * none of them; a term it does not understand selects nothing}
      */
     private List<GitHubGraphQl.ProjectItem> selected(
             final List<GitHubGraphQl.ProjectItem> board, final @Nullable String query) {
-        final String since = "updated:>=";
         if (query == null) {
             return board;
         }
-        if (query.startsWith(since)) {
+        List<GitHubGraphQl.ProjectItem> left =
+                board.stream().filter(item -> !missedByFilters.contains(item.id())).toList();
+        for (final String term : query.trim().split("\\s+")) {
+            left = left.stream().filter(item -> selects(term, item)).toList();
+        }
+        return left;
+    }
+
+    private boolean selects(final String term, final GitHubGraphQl.ProjectItem item) {
+        if (term.startsWith("updated:>=") || term.startsWith("updated:<")) {
+            final boolean since = term.startsWith("updated:>=");
             final Instant day =
-                    java.time.LocalDate.parse(query.substring(since.length()))
+                    java.time.LocalDate.parse(term.substring(since ? 10 : 9))
                             .atStartOfDay(java.time.ZoneOffset.UTC)
                             .toInstant();
-            return board.stream().filter(item -> !updatedAt(item).isBefore(day)).toList();
+            return since ? !updatedAt(item).isBefore(day) : updatedAt(item).isBefore(day);
         }
-        // GitHub refuses no filter; one it does not understand selects nothing.
-        return board.stream()
-                .filter(
-                        item ->
-                                item.issue() != null
-                                        && query.equals("repo:" + item.issue().repository()))
-                .toList();
+        final boolean negated = term.startsWith("-repo:");
+        if (negated || term.startsWith("repo:")) {
+            final List<String> named = List.of(term.substring(negated ? 6 : 5).split(","));
+            final boolean in = item.issue() != null && named.contains(item.issue().repository());
+            return negated ? item.issue() != null && !in : in;
+        }
+        return false;
     }
 
     /**
@@ -450,9 +487,9 @@ public final class FakeGitHubProjects implements GitHubProjects {
                         new GitHubGraphQl.PageInfo(more, more ? next : null),
                         COST,
                         all.size());
-        final @Nullable Runnable answered = afterItemPage;
+        final @Nullable Consumer<@Nullable String> answered = afterItemPage;
         if (answered != null) {
-            answered.run();
+            answered.accept(after);
         }
         return page;
     }
@@ -509,8 +546,11 @@ public final class FakeGitHubProjects implements GitHubProjects {
                 refs.totalCount());
     }
 
-    /** Runs once an item page's answer stands, before it is returned; null for nothing. */
-    public volatile @Nullable Runnable afterItemPage;
+    /**
+     * Runs once an item page's answer stands, before it is returned, with the cursor the page was
+     * asked after, null for a first page; null for nothing.
+     */
+    public volatile @Nullable Consumer<@Nullable String> afterItemPage;
 
     @Override
     public GitHubGraphQl.IssueBoard issueBoard(

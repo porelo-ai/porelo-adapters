@@ -106,6 +106,8 @@ class SoftRefreshTest {
 
     private static ChangeToken whole(final TrackerScene scene) {
         final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        // The hard refresh reads every item's time and filtered pages of its own.
+        scene.projects.forgetReads();
         return board.token();
     }
 
@@ -369,6 +371,7 @@ class SoftRefreshTest {
         // Harm: the second of two writes goes over a change someone else made after the first.
         final TrackerScene scene = scene();
         final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        scene.projects.forgetReads();
         final org.fuin.porelo.issues.api.model.Issue seen =
                 board.issues().stream()
                         .filter(i -> i.ref().value().equals("porelo-ai/app#2"))

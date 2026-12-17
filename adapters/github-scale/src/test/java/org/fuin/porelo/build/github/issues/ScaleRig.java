@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.github.tracker.Caches;
@@ -314,15 +315,46 @@ final class ScaleRig implements AutoCloseable {
      * @param files Where the adapter keeps its cache file.
      */
     ScaleRig(final String name, final Path files) throws IOException {
+        this(name, files, SHAPE, CostModel.measured().waiting(WAITING), null);
+    }
+
+    /**
+     * Starts a fake on a newly generated board of the shape given, its items' times set anew when a
+     * function is given, and an adapter on it.
+     *
+     * @param name The case's name, which its record is written under.
+     * @param files Where the adapter keeps its cache file.
+     * @param shape The board's shape.
+     * @param model The time GitHub takes for each request, and the share of it the fake waits.
+     * @param retime Each item's new time by its place in the project's order and its old time; null
+     *     to keep the generated times.
+     */
+    ScaleRig(
+            final String name,
+            final Path files,
+            final BoardShape shape,
+            final CostModel model,
+            final @Nullable BiFunction<Integer, Instant, Instant> retime)
+            throws IOException {
         this.name = name;
         this.files = files;
         // Made a minute ago, so the board's clock then stands with the system's, which the
         // GitHub client reads a rate limit's reset against.
         this.board =
                 BoardGenerator.generate(
-                        ORG, 1, SHAPE, SEED, Clock.offset(Clock.systemUTC(), LATER.negated()));
+                        ORG,
+                        1,
+                        shape,
+                        SEED,
+                        // Whole seconds, so two runs' times lie the same distance from the start.
+                        Clock.tick(
+                                Clock.offset(Clock.systemUTC(), LATER.negated()),
+                                Duration.ofSeconds(1)));
+        if (retime != null) {
+            board.retime(retime);
+        }
         Edits.advance(board, LATER);
-        this.github = FakeGitHub.start(board, CostModel.measured().waiting(WAITING));
+        this.github = FakeGitHub.start(board, model);
         this.clock = new BoardClock(board);
         this.own =
                 new GitHubGraphQl(

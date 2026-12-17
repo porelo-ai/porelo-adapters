@@ -514,6 +514,12 @@ public class Pace {
         if (answer instanceof GitHubGraphQl.ItemStamps stamps) {
             return stamps.cost();
         }
+        if (answer instanceof GitHubGraphQl.ProjectItemValues values) {
+            return values.cost();
+        }
+        if (answer instanceof GitHubGraphQl.Look look) {
+            return look.cost();
+        }
         return null;
     }
 

@@ -1085,6 +1085,20 @@ final class Cache {
                 .toList();
     }
 
+    /** {@return each held item's time and its issue's repository, for cutting a read by them} */
+    synchronized List<ItemRanges.Held> heldItemTimes() {
+        final List<ItemRanges.Held> held = new ArrayList<>();
+        for (final Cached.Item item : items.values()) {
+            final Cached.@Nullable Issue issue = issues.get(item.issue());
+            if (issue != null) {
+                held.add(
+                        new ItemRanges.Held(
+                                java.time.Instant.parse(item.updatedAt()), issue.repository()));
+            }
+        }
+        return held;
+    }
+
     /** {@return the node ids of the issues that are items} */
     synchronized List<String> itemIssues() {
         return List.copyOf(items.keySet());

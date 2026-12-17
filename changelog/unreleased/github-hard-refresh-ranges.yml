@@ -1,0 +1,2 @@
+title: Read a GitHub board's items in ranges of the item filter side by side with the items' times read whole, so a hard refresh of a board of several thousand items takes under half the time it took.
+type: changed

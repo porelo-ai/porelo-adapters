@@ -85,13 +85,29 @@ public final class ParallelReads {
      * @return The lanes, which the caller ends with {@link Lanes#close()}.
      */
     public Lanes open(final IssueCall call, final Instant until) {
-        return new Lanes(call, until, Math.max(1, atOnce - 1));
+        final int lanes = Math.max(1, atOnce - 1);
+        return new Lanes(call, until, lanes, lanes);
+    }
+
+    /**
+     * Opens lanes as {@link #open(IssueCall, Instant)} does, with as many lanes as given beside the
+     * caller's own reads, whatever this run's most at once.
+     *
+     * @param call The call, whose meter counts every request the reads make.
+     * @param until When no read is begun any more.
+     * @param lanes How many reads the lanes run at once.
+     * @param graphQlAtOnce How many of them may be reads {@link Lanes#addGraphQl} queued.
+     * @return The lanes, which the caller ends with {@link Lanes#close()}.
+     */
+    public Lanes open(
+            final IssueCall call, final Instant until, final int lanes, final int graphQlAtOnce) {
+        return new Lanes(call, until, lanes, graphQlAtOnce);
     }
 
     /**
      * Reads queued while the caller still reads, at most a set number at once. A failure of any
      * read ends the lanes as {@link #run} ends its tasks: none is begun after it, and {@link
-     * #close()} throws it.
+     * #close()} throws it. A read may queue further reads.
      */
     public final class Lanes implements AutoCloseable {
 
@@ -101,6 +117,9 @@ public final class ParallelReads {
 
         private final Semaphore free;
 
+        /** Held by a GraphQL read before it takes a lane, so one waiting holds no lane. */
+        private final Semaphore graphQl;
+
         private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
         private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
@@ -109,10 +128,21 @@ public final class ParallelReads {
 
         private final AtomicInteger unbegun = new AtomicInteger();
 
-        private Lanes(final IssueCall call, final Instant until, final int lanes) {
+        /** The reads queued and not yet ended, guarded by itself. */
+        private final int[] outstanding = new int[1];
+
+        private Lanes(
+                final IssueCall call,
+                final Instant until,
+                final int lanes,
+                final int graphQlAtOnce) {
+            if (lanes < 1 || graphQlAtOnce < 1) {
+                throw new IllegalArgumentException("Expected at least one lane");
+            }
             this.call = call;
             this.until = until;
             this.free = new Semaphore(lanes, true);
+            this.graphQl = new Semaphore(Math.min(lanes, graphQlAtOnce), true);
         }
 
         /**
@@ -121,7 +151,41 @@ public final class ParallelReads {
          * @param read The read.
          */
         public void add(final Runnable read) {
-            workers.execute(() -> lane(read));
+            queue(read, false);
+        }
+
+        /**
+         * Queues a GraphQL read, begun when a lane is free and fewer GraphQL reads than the lanes'
+         * cap run.
+         *
+         * @param read The read.
+         */
+        public void addGraphQl(final Runnable read) {
+            queue(read, true);
+        }
+
+        private void queue(final Runnable read, final boolean isGraphQl) {
+            if (stop.get()) {
+                // A read failed or the call stops: what it would read is thrown away anyway.
+                unbegun.incrementAndGet();
+                return;
+            }
+            synchronized (outstanding) {
+                outstanding[0]++;
+            }
+            try {
+                workers.execute(() -> lane(read, isGraphQl));
+            } catch (final RuntimeException | Error e) {
+                ended();
+                throw e;
+            }
+        }
+
+        private void ended() {
+            synchronized (outstanding) {
+                outstanding[0]--;
+                outstanding.notifyAll();
+            }
         }
 
         /** {@return whether a read failed, so the caller may stop its own reads early} */
@@ -129,9 +193,27 @@ public final class ParallelReads {
             return stop.get();
         }
 
-        private void lane(final Runnable read) {
+        private void lane(final Runnable read, final boolean isGraphQl) {
             try {
-                free.acquire();
+                laneTaken(read, isGraphQl);
+            } finally {
+                ended();
+            }
+        }
+
+        private void laneTaken(final Runnable read, final boolean isGraphQl) {
+            try {
+                if (isGraphQl) {
+                    graphQl.acquire();
+                }
+                try {
+                    free.acquire();
+                } catch (final InterruptedException e) {
+                    if (isGraphQl) {
+                        graphQl.release();
+                    }
+                    throw e;
+                }
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 failures.add(new IllegalStateException("a read was interrupted", e));
@@ -155,6 +237,9 @@ public final class ParallelReads {
                 stop.set(true);
             } finally {
                 free.release();
+                if (isGraphQl) {
+                    graphQl.release();
+                }
             }
         }
 
@@ -164,12 +249,24 @@ public final class ParallelReads {
         }
 
         /**
-         * Waits for every read queued to end.
+         * Waits for every read queued to end, those the reads queued among them.
          *
          * @return Whether every read has run to its end, none left unbegun for the time.
          * @throws RuntimeException The first failure of a read, the others added as suppressed.
          */
         public boolean finish() {
+            synchronized (outstanding) {
+                while (outstanding[0] > 0) {
+                    try {
+                        outstanding.wait();
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        stop.set(true);
+                        failures.add(new IllegalStateException("the wait was interrupted", e));
+                        break;
+                    }
+                }
+            }
             workers.close();
             if (!failures.isEmpty()) {
                 throw thrown(new ArrayList<>(failures));

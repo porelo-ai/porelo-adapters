@@ -45,6 +45,14 @@ final class CacheParts {
         return time == null ? null : time(time.toInstant());
     }
 
+    /** {@return whether an issue as REST lists it counts any blocker or sub-issue} */
+    static boolean linked(final Issue issue) {
+        final var summary = issue.issueDependenciesSummary();
+        final var subIssues = issue.subIssuesSummary();
+        return (subIssues != null && subIssues.total() > 0)
+                || (summary != null && summary.totalBlockedBy() > 0);
+    }
+
     /**
      * An issue as REST lists it, without its parent and blockers, which the reader adds.
      *

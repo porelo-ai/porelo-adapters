@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -130,6 +131,22 @@ class PaceTest {
         assertThat(Pace.cost(stamps))
                 .as("the points and what is left, as the answer says")
                 .isEqualTo(cost);
+    }
+
+    @Test
+    void theCostOfAPageOfItemValuesAndOfALookIsTakenAsGitHubNamedIt() {
+        // Harm: the ranges a hard refresh reads side by side paced as if they cost nothing, so
+        // together they run into the limit.
+        final GraphQlCost cost = new GraphQlCost(3, 1234, Instant.EPOCH);
+        final GitHubGraphQl.ProjectItemValues values =
+                new GitHubGraphQl.ProjectItemValues(
+                        List.of(), new GitHubGraphQl.PageInfo(false, null), cost, 0);
+        final GitHubGraphQl.Look look =
+                new GitHubGraphQl.Look(
+                        Instant.EPOCH, 0, List.of(), false, Map.of(), Map.of(), cost, null);
+
+        assertThat(Pace.cost(values)).as("a page of item values").isEqualTo(cost);
+        assertThat(Pace.cost(look)).as("a look").isEqualTo(cost);
     }
 
     @Test

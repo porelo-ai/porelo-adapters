@@ -149,9 +149,9 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.Reload(), Progress.NONE);
 
-        assertThat(scene.projects.calls("projectItemValues"))
+        assertThat(scene.projects.calls("projectItemValues").size())
                 .as("a person's reload reads the pages anew")
-                .hasSize(2 * pages);
+                .isGreaterThan(pages);
     }
 
     @Test
@@ -323,12 +323,16 @@ class HardRefreshTest {
         assertThat(scene.projects.calls("issueBoard"))
                 .as("the links of the issues whose counts name any, a hundred a request")
                 .hasSize((linked + 99) / 100);
+        final int valuePages = scene.projects.calls("projectItemValues").size();
+        assertThat(valuePages)
+                .as("the item pages, and at most one empty page of each further range")
+                .isBetween(pages, pages + ItemRanges.COLD - 1);
         assertThat(scene.requests())
                 .as(
-                        "the fields, one look before the items, the item pages, the"
-                                + " organization's issue fields, the repository's list and the"
-                                + " links")
-                .isEqualTo(1 + 1 + pages + 1 + pages + (linked + 99) / 100);
+                        "the fields, one look before the items, the items' times, the item"
+                                + " pages, the organization's issue fields, the repository's list"
+                                + " and the links")
+                .isEqualTo(1 + 1 + pages + valuePages + 1 + pages + (linked + 99) / 100);
         final IssueRef first = new IssueRef("porelo-ai/app#1");
         assertThat(
                         scene.tracker
@@ -682,10 +686,11 @@ class HardRefreshTest {
         final java.util.concurrent.atomic.AtomicBoolean listedDuringItems =
                 new java.util.concurrent.atomic.AtomicBoolean();
         scene.projects.afterItemPage =
-                () -> {
-                    if (pages.incrementAndGet() < 2) {
+                after -> {
+                    if (after == null) {
                         return;
                     }
+                    pages.incrementAndGet();
                     // The last item page waits a while for the list the first page's items named.
                     final long until =
                             System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
@@ -717,7 +722,7 @@ class HardRefreshTest {
                 new Cache(Cached.State.empty(), java.time.Clock.systemUTC()),
                 read -> {});
 
-        assertThat(pages.get()).as("two item pages").isEqualTo(2);
+        assertThat(pages.get()).as("an item page after a first one").isGreaterThanOrEqualTo(1);
         assertThat(listedDuringItems)
                 .as("the repository's list begun before the last item page ended")
                 .isTrue();
@@ -728,33 +733,34 @@ class HardRefreshTest {
         // Harm: a list GitHub refuses for the rate leaves the item read going page after page,
         // sending requests GitHub already refuses and answering the failure only at its end.
         final TrackerScene scene = new TrackerScene(copies);
-        for (int number = 1; number <= 201; number++) {
-            scene.onBoard(new TrackerScene.Built(number));
+        for (int number = 1; number <= 301; number++) {
+            final TrackerScene.Built built = new TrackerScene.Built(number);
+            scene.onBoard(built);
+            // One day, so one range reads four pages and must stop once the list failed.
+            scene.projects.itemUpdatedAt.put("ITEM_" + built.id, TrackerScene.UPDATED);
         }
+        // The repository's list, begun once the range's first page names it, is refused.
         scene.rest.failing.put(
-                "issueFields",
-                GitHubException.of(FailureKind.REFUSED, "refused by the fake", null));
-        final java.util.concurrent.atomic.AtomicInteger pages =
-                new java.util.concurrent.atomic.AtomicInteger();
+                "issues", GitHubException.of(FailureKind.REFUSED, "refused by the fake", null));
         scene.projects.afterItemPage =
-                () -> {
-                    if (pages.incrementAndGet() > 1) {
+                after -> {
+                    if (after == null) {
                         return;
                     }
-                    // The first page waits until the read beside it has failed.
+                    // A later page waits until the list beside it has failed.
                     final long until =
                             System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
                     while (System.nanoTime() < until) {
                         synchronized (scene.rest.calls) {
                             if (scene.rest.calls.stream()
-                                    .anyMatch(call -> call.method().equals("issueFields"))) {
+                                    .anyMatch(call -> call.method().equals("issues"))) {
                                 break;
                             }
                         }
                         Thread.onSpinWait();
                     }
                     try {
-                        Thread.sleep(500);
+                        Thread.sleep(300);
                     } catch (final InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
@@ -778,6 +784,160 @@ class HardRefreshTest {
                                                 Cached.State.empty(), java.time.Clock.systemUTC()),
                                         read -> {}))
                 .as("the failure beside the items is answered");
-        assertThat(pages.get()).as("no item page after the failure").isEqualTo(1);
+        final Map<String, Long> byRange =
+                scene.projects.reads("projectItemValues").stream()
+                        .collect(
+                                java.util.stream.Collectors.groupingBy(
+                                        read -> String.valueOf(read.arguments().getLast()),
+                                        java.util.stream.Collectors.counting()));
+        assertThat(byRange.values().stream().mapToLong(Long::longValue).max().orElse(0))
+                .as(
+                        "the pages of the range that holds the items: none after the one the"
+                                + " failure came during; %s",
+                        byRange)
+                .isLessThanOrEqualTo(2);
+    }
+
+    /**
+     * Items put on the board in the order given, each changed the given days before the scene's
+     * project time, so the cold windows read the newest first.
+     */
+    private TrackerScene dated(final int[] numbers, final int[] daysBack) {
+        final TrackerScene scene = new TrackerScene(copies);
+        for (int i = 0; i < numbers.length; i++) {
+            final TrackerScene.Built built = new TrackerScene.Built(numbers[i]);
+            scene.onBoard(built, TrackerScene.option("F_status", "Todo"));
+            scene.projects.itemUpdatedAt.put(
+                    "ITEM_" + built.id,
+                    TrackerScene.UPDATED.minus(java.time.Duration.ofDays(daysBack[i])));
+        }
+        return scene;
+    }
+
+    @Test
+    void theItemsAreAnsweredInTheProjectsOrderWhateverOrderTheRangesReadThem() {
+        // Harm: a read split by update days answers the board in the order of its ranges, and the
+        // planner shows the items in another order than the project after every hard refresh.
+        final TrackerScene scene = dated(new int[] {3, 1, 5, 2, 4}, new int[] {0, 40, 2, 10, 5});
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(scene.projects.reads("projectItemValues").size())
+                .as("the items read a range of days at a time")
+                .isGreaterThan(1);
+        assertThat(refs(board.issues()))
+                .as("the project's order")
+                .containsExactly(
+                        "porelo-ai/app#3",
+                        "porelo-ai/app#1",
+                        "porelo-ai/app#5",
+                        "porelo-ai/app#2",
+                        "porelo-ai/app#4");
+    }
+
+    @Test
+    void anItemNoRangeSelectsIsReadByItsIssuesIdAndCachedInItsPlace() {
+        // Harm: an item a range misses, as GitHub's lagging filter does, leaves the board at the
+        // hard refresh and never comes back until the next one.
+        final TrackerScene scene = dated(new int[] {1, 2, 3}, new int[] {0, 3, 9});
+        final TrackerScene.Built missed = new TrackerScene.Built(2);
+        scene.projects.missedByFilters.add("ITEM_" + missed.id);
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("every item, the missed one in its place")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/app#3");
+        assertThat(board.issues().get(1).column())
+                .as("the missed item's values, read by id")
+                .isEqualTo("Todo");
+        assertThat(
+                        scene.projects.calls("issueBoard").stream()
+                                .filter(c -> String.valueOf(c).contains(missed.id))
+                                .count())
+                .as("one read by id of the missed item's issue")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void anItemNoRangeSelectsInARepositoryNoRangeNamedHasThatRepositoryListed() {
+        // Harm: the issues of a repository only a missed item names are never listed, and that
+        // item's issue leaves the board at the hard refresh.
+        final TrackerScene scene = dated(new int[] {1, 2}, new int[] {0, 3});
+        final TrackerScene.Built alone = new TrackerScene.Built(3);
+        alone.repository = "porelo-ai/lib";
+        scene.onBoard(alone, TrackerScene.option("F_status", "Todo"));
+        scene.projects.itemUpdatedAt.put(
+                "ITEM_" + alone.id, TrackerScene.UPDATED.minus(java.time.Duration.ofDays(9)));
+        scene.projects.missedByFilters.add("ITEM_" + alone.id);
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("every item, the one in the repository no range named in its place")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/lib#3");
+        assertThat(board.issues().get(2).column()).as("its values, read by id").isEqualTo("Todo");
+    }
+
+    @Test
+    void anItemTheTimesShowTwiceIsTakenOnceInItsFirstPlaceAsItsLaterTimeShowsIt() {
+        // Harm: an item moved and changed while the times were read is cached as the ranges read
+        // it before the change, or answered twice.
+        final TrackerScene scene = dated(new int[] {1, 2, 3}, new int[] {0, 0, 0});
+        final TrackerScene.Built moved = new TrackerScene.Built(2);
+        scene.projects.movedDuringTheWalk.put(
+                "ITEM_" + moved.id, Instant.parse("2026-12-09T10:05:00Z"));
+        final List<GitHubGraphQl.ItemValue> now = List.of(TrackerScene.option("F_status", "Done"));
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + moved.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        moved.issue(), "ITEM_" + moved.id, now, TrackerScene.END, 1, false));
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("each item once, the moved one in its first place")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/app#3");
+        assertThat(board.issues().get(1).column())
+                .as("the moved item as GitHub now holds it")
+                .isEqualTo("Done");
+        assertThat(
+                        scene.projects.calls("issueBoard").stream()
+                                .filter(c -> String.valueOf(c).contains(moved.id))
+                                .count())
+                .as("one read by id of the moved item's issue")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void anItemChangedAfterItsRangeWasReadIsTakenOnceAsTheTimesShowIt() {
+        // Harm: an item changed during the hard refresh is cached as it was before the change, or
+        // answered twice, once from each read.
+        final TrackerScene scene = dated(new int[] {1, 2}, new int[] {0, 30});
+        final TrackerScene.Built changed = new TrackerScene.Built(2);
+        // The times' read sees a later change than the ranges' read did, whose items all show the
+        // scene's one item time.
+        scene.projects.itemTimes.put("ITEM_" + changed.id, Instant.parse("2026-12-09T10:05:00Z"));
+        // GitHub now holds the item in another column than the ranges read.
+        final List<GitHubGraphQl.ItemValue> now = List.of(TrackerScene.option("F_status", "Done"));
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + changed.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        changed.issue(), "ITEM_" + changed.id, now, TrackerScene.END, 1, false));
+
+        final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+
+        assertThat(refs(board.issues()))
+                .as("each item once")
+                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+        assertThat(board.issues().get(1).column())
+                .as("the changed item as GitHub now holds it")
+                .isEqualTo("Done");
+        assertThat(
+                        scene.projects.calls("issueBoard").stream()
+                                .filter(c -> String.valueOf(c).contains(changed.id))
+                                .count())
+                .as("the changed item read again by its issue's id")
+                .isEqualTo(1);
     }
 }

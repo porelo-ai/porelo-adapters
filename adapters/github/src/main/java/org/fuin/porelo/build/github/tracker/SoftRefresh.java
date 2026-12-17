@@ -529,7 +529,7 @@ final class SoftRefresh {
         final List<String> newer = new ArrayList<>();
         boolean found = false;
         for (final GitHubGraphQl.ItemStamp stamp :
-                stampPages(call, pace, project, "updated:>=" + day)) {
+                HardRefresh.stamps(call, pace, project, "updated:>=" + day, null)) {
             final @Nullable String issue = stamp.issueId();
             if (issue == null) {
                 continue;
@@ -581,7 +581,8 @@ final class SoftRefresh {
             final References.Project project,
             final Cache cache) {
         final Map<String, Instant> times = new HashMap<>();
-        for (final GitHubGraphQl.ItemStamp stamp : stampPages(call, pace, project, null)) {
+        for (final GitHubGraphQl.ItemStamp stamp :
+                HardRefresh.stamps(call, pace, project, null, null)) {
             final @Nullable String issue = stamp.issueId();
             if (issue != null && !stamp.archived()) {
                 times.put(issue, stamp.updatedAt());
@@ -605,48 +606,6 @@ final class SoftRefresh {
         }
         readById(call, pace, cache, differ, times);
         cache.itemsCompared();
-    }
-
-    /**
-     * Reads every page of the items' times GitHub's filter selects.
-     *
-     * @param query GitHub's item filter; null for every item.
-     * @return Each item's time, in the project's order.
-     */
-    private static List<GitHubGraphQl.ItemStamp> stampPages(
-            final IssueCall call,
-            final Pace pace,
-            final References.Project project,
-            final @Nullable String query) {
-        final List<GitHubGraphQl.ItemStamp> stamps = new ArrayList<>();
-        @Nullable String after = null;
-        for (int page = 0; page < MOST_PAGES; page++) {
-            final @Nullable String cursor = after;
-            final GitHubGraphQl.ItemStamps answer =
-                    read(
-                            call,
-                            pace,
-                            () ->
-                                    call.projects()
-                                            .projectItemStamps(
-                                                    call.token(),
-                                                    project.owner(),
-                                                    project.number(),
-                                                    cursor,
-                                                    PAGE,
-                                                    query,
-                                                    false));
-            stamps.addAll(answer.items());
-            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
-                return stamps;
-            }
-            after = answer.pageInfo().endCursor();
-            if (after == null || after.isBlank()) {
-                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
-            }
-        }
-        // A walk cut short would drop every item it did not reach.
-        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
     }
 
     /**

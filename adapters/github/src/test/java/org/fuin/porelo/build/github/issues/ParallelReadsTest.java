@@ -314,4 +314,70 @@ class ParallelReadsTest {
 
         assertThat(ran.get()).as("no read begun after the failure").isZero();
     }
+
+    @Test
+    void aReadQueuedByARunningReadEndsBeforeTheFinishReturns() {
+        // Harm: a repository's list queued by an item page after the lanes began to finish is
+        // refused or never read, and the cache is filled without that repository's issues.
+        final AtomicInteger ran = new AtomicInteger();
+        final boolean complete;
+        try (ParallelReads.Lanes lanes = reads.open(call, FAR, 6, 3)) {
+            lanes.addGraphQl(
+                    () -> {
+                        nap();
+                        lanes.add(
+                                () -> {
+                                    nap();
+                                    ran.incrementAndGet();
+                                });
+                    });
+            complete = lanes.finish();
+        }
+
+        assertThat(complete).as("every read ran").isTrue();
+        assertThat(ran.get()).as("the read the running read queued").isEqualTo(1);
+    }
+
+    @Test
+    void noMoreGraphQlReadsRunAtOnceThanTheLanesAllowWhileOtherReadsRunBeside() {
+        // Harm: GraphQL reads take every lane at once, beyond what the hard refresh lets GitHub's
+        // GraphQL limits see, and the repositories' lists wait behind them.
+        final AtomicInteger graphQl = new AtomicInteger();
+        final AtomicInteger mostGraphQl = new AtomicInteger();
+        final AtomicInteger mostBeside = new AtomicInteger();
+        final AtomicInteger beside = new AtomicInteger();
+        final AtomicInteger all = new AtomicInteger();
+        final AtomicInteger mostAll = new AtomicInteger();
+        final boolean complete;
+        try (ParallelReads.Lanes lanes = reads.open(call, FAR, 4, 2)) {
+            for (int read = 0; read < 8; read++) {
+                lanes.addGraphQl(
+                        () -> {
+                            mostAll.accumulateAndGet(all.incrementAndGet(), Math::max);
+                            mostGraphQl.accumulateAndGet(graphQl.incrementAndGet(), Math::max);
+                            nap();
+                            graphQl.decrementAndGet();
+                            all.decrementAndGet();
+                        });
+            }
+            for (int read = 0; read < 8; read++) {
+                lanes.add(
+                        () -> {
+                            mostAll.accumulateAndGet(all.incrementAndGet(), Math::max);
+                            mostBeside.accumulateAndGet(beside.incrementAndGet(), Math::max);
+                            nap();
+                            beside.decrementAndGet();
+                            all.decrementAndGet();
+                        });
+            }
+            complete = lanes.finish();
+        }
+
+        assertThat(complete).as("every read ran").isTrue();
+        assertThat(mostGraphQl.get()).as("GraphQL reads at once").isEqualTo(2);
+        assertThat(mostBeside.get())
+                .as("other reads beside them, while GraphQL reads wait")
+                .isGreaterThanOrEqualTo(2);
+        assertThat(mostAll.get()).as("reads at once, the lanes'").isEqualTo(4);
+    }
 }

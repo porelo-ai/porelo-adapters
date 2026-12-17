@@ -315,10 +315,17 @@ check and an adapter started anew answers without reading the board again.
 `Reload`, and `WholeBoard` on a cache that holds nothing, read the project anew: one quick check for the project's
 time, its count of items and its fields, with the fields' own read only when the cache knows no project id yet or the
 quick check holds part of the fields; every item with its values alone, naming its issue by id and repository only,
-and, beside the items, every issue of the repositories its items lie in, open and closed, by REST, each repository's
-list begun as soon as an item first names it, and the organization's issue field definitions; then the blockers and
-sub-issues of every issue whose REST counts name any, a hundred issues a request, and the parents and blockers that
-lie outside those repositories, at most four reads at once. Each repository's mark, its newest issue time and count of
+read side by side in ranges of GitHub's item filter by update time, and by repository where one day holds more
+items than a range takes, cut from the times the cache holds, or from windows of 1, 2, 4, 8 and 16 days back on a
+cache that holds nothing, with the first range open below and the last open above; beside them the items' times
+alone, read whole, which set the project's order and which items it holds, an item no range answered, or one a range
+answered older than its time, read by its issue's id; every issue of the repositories its items lie in, open and
+closed, by REST, each repository's list begun as soon as an item first names it, and the organization's issue field
+definitions; the blockers and sub-issues of every issue whose REST counts name any, a hundred issues a request, begun
+as soon as the lists have named a hundred; then the parents and blockers that lie outside those repositories. At
+most six reads run at once beside the caller's own, at most five of them GraphQL reads, so one is always left to
+the lists; with the times' read on the caller, six GraphQL reads at most, far within the hundred requests at once
+GitHub allows. Each repository's mark, its newest issue time and count of
 open issues, is taken from its list as read. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard

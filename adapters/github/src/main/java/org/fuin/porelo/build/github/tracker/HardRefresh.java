@@ -4,11 +4,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -31,13 +35,15 @@ import org.jspecify.annotations.Nullable;
 /**
  * The hard refresh: the GitHub project read anew into its cache, which it replaces whole only when
  * every read succeeded. It reads one look at the project, whose fields it takes, and the fields'
- * own read only when the cache holds no project id or the look holds part of the fields; every item
- * with its values alone; beside it, every issue of the items' repositories by REST with every
- * state, each repository's list begun as soon as an item names it, from which each repository's
- * mark is taken, and the organization's issue field definitions; then the blockers and sub-issues
- * of the issues whose lists count any; and the parents and blockers that lie outside those
- * repositories; at most four reads at once. Issues read by id or number go a hundred a request,
- * fewer while GitHub finds that too costly.
+ * own read only when the cache holds no project id or the look holds part of the fields; every
+ * item's time in the project's order, which gives the items there are and their order; beside it,
+ * every item with its values alone a range of update days at a time ({@link ItemRanges}), every
+ * issue of the items' repositories by REST with every state, each repository's list begun as soon
+ * as an item names it, from which each repository's mark is taken, the organization's issue field
+ * definitions, and the blockers and sub-issues of the issues whose lists count any, a hundred as
+ * soon as the lists name them; then each item the ranges missed or read older than its time, by its
+ * issue's id; and the parents and blockers that lie outside those repositories. Issues read by id
+ * or number go a hundred a request, fewer while GitHub finds that too costly.
  */
 final class HardRefresh {
 
@@ -49,6 +55,15 @@ final class HardRefresh {
 
     /** The most values an item page asks of each item; the rest are read item by item. */
     private static final int FIELD_VALUES = 50;
+
+    /** How many reads the lanes run beside the caller's read of the items' times. */
+    static final int LANES = 6;
+
+    /**
+     * How many of the lanes' reads may be GraphQL reads at once; with the caller's own, one more,
+     * so at least one lane is always left to the repositories' lists.
+     */
+    static final int GRAPHQL_LANES = 5;
 
     private HardRefresh() {}
 
@@ -72,29 +87,68 @@ final class HardRefresh {
             final IntConsumer progress) {
         final Start start = start(call, pace, project, cache.projectId());
         final String projectId = start.projectId();
-        final List<Cached.Item> items = new ArrayList<>();
-        final Set<String> repositories = new LinkedHashSet<>();
-        final Map<String, List<Issue>> listed = Collections.synchronizedMap(new HashMap<>());
+        final @Nullable Instant answered = start.look().answeredAt();
+        final List<String> filters =
+                ItemRanges.of(
+                        cache.heldItemTimes(),
+                        answered == null ? start.look().projectUpdatedAt() : answered);
+        final Map<String, Ranged> ranged = new ConcurrentHashMap<>();
+        final Set<String> listing = ConcurrentHashMap.newKeySet();
+        final Map<String, List<Issue>> listed = new ConcurrentHashMap<>();
         final List<IssueField> definitions = Collections.synchronizedList(new ArrayList<>());
-        // The items are read here with their values alone, while the lanes read the organization's
-        // field definitions and each repository's list from the moment an item first names it.
-        try (ParallelReads.Lanes lanes = new ParallelReads(pace).open(call, call.deadline())) {
-            lanes.add(() -> definitions.addAll(issueFields(call, pace, project.owner())));
-            try {
-                readItems(
-                        call,
-                        pace,
-                        project,
-                        items,
-                        repositories,
-                        null,
-                        lanes::failed,
-                        repository ->
-                                lanes.add(
-                                        () ->
-                                                listed.put(
+        final LinkReads links = new LinkReads(call, pace, projectId);
+        final List<GitHubGraphQl.ItemStamp> stamps;
+        // The caller reads every item's time in the project's order, which gives the order and the
+        // items there are; the lanes read the items' values a range of days each, each repository's
+        // list from the moment a range first names it, and the links of its issues a hundred at a
+        // time as the lists name them.
+        try (ParallelReads.Lanes lanes =
+                new ParallelReads(pace).open(call, call.deadline(), LANES, GRAPHQL_LANES)) {
+            links.into(lanes);
+            // The ranges and lists not yet ended: once none is left, no list can name a further
+            // issue, and the last links, fewer than a hundred, go to a lane at once.
+            final AtomicInteger reading = new AtomicInteger(filters.size());
+            final Runnable ended =
+                    () -> {
+                        if (reading.decrementAndGet() == 0) {
+                            links.flush();
+                        }
+                    };
+            final Consumer<String> list =
+                    repository -> {
+                        if (listing.add(repository)) {
+                            reading.incrementAndGet();
+                            lanes.add(
+                                    () -> {
+                                        listed.put(
+                                                repository,
+                                                list(
+                                                        call,
+                                                        pace,
                                                         repository,
-                                                        list(call, pace, repository, progress))));
+                                                        progress,
+                                                        links::offer));
+                                        ended.run();
+                                    });
+                        }
+                    };
+            lanes.add(() -> definitions.addAll(issueFields(call, pace, project.owner())));
+            for (final String filter : filters) {
+                lanes.addGraphQl(
+                        () -> {
+                            readRanged(
+                                    call,
+                                    pace,
+                                    project,
+                                    filter.isBlank() ? null : filter,
+                                    lanes::failed,
+                                    list,
+                                    ranged);
+                            ended.run();
+                        });
+            }
+            try {
+                stamps = stamps(call, pace, project, null, lanes::failed);
             } catch (final RuntimeException | Error e) {
                 lanes.stop();
                 throw e;
@@ -103,6 +157,21 @@ final class HardRefresh {
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
             }
         }
+        links.into(null);
+        final List<Ranged> chosen = inOrder(call, pace, projectId, stamps, ranged);
+        final List<Cached.Item> items = new ArrayList<>();
+        final Set<String> repositories = new LinkedHashSet<>();
+        for (final Ranged one : chosen) {
+            items.add(one.item());
+            repositories.add(one.repository());
+        }
+        for (final String repository : repositories) {
+            if (listing.add(repository)) {
+                // Only an item no range held names it: read after the lanes.
+                listed.put(repository, list(call, pace, repository, progress, links::offer));
+            }
+        }
+        links.rest();
         final List<Cached.Field> issueFields = CacheParts.issueFields(definitions);
         final Map<String, Cached.Issue> issues = new LinkedHashMap<>();
         final Map<String, String> parentOf = new HashMap<>();
@@ -118,7 +187,7 @@ final class HardRefresh {
             }
             marks.add(mark(repository, ofIt));
         }
-        links(call, pace, projectId, issues);
+        links.applyTo(issues);
         parents(call, pace, projectId, issues, parentOf);
         outsideBlockers(call, pace, projectId, issues);
         restOfChildren(call, pace, projectId, issues);
@@ -131,6 +200,118 @@ final class HardRefresh {
                 List.copyOf(issues.values()),
                 items,
                 start.look().itemCount());
+    }
+
+    /**
+     * An item as a range read it, with what the merge needs beside the cached item.
+     *
+     * @param item The item.
+     * @param repository Its issue's repository.
+     * @param updatedAt When it last changed, as GitHub's answer gave it.
+     */
+    record Ranged(Cached.Item item, String repository, Instant updatedAt) {}
+
+    /**
+     * Reads the items one filter selects into the map by item id; an item two reads took is kept as
+     * the later of its two times shows it.
+     */
+    private static void readRanged(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final @Nullable String filter,
+            final BooleanSupplier stopped,
+            final Consumer<String> found,
+            final Map<String, Ranged> ranged) {
+        pages(
+                call,
+                pace,
+                project,
+                filter,
+                stopped,
+                (item, issue, repository) -> {
+                    found.accept(repository);
+                    final Ranged one =
+                            new Ranged(
+                                    cached(call, pace, item, issue), repository, item.updatedAt());
+                    ranged.merge(
+                            item.id(),
+                            one,
+                            (held, read) ->
+                                    read.updatedAt().isAfter(held.updatedAt()) ? read : held);
+                });
+    }
+
+    /**
+     * Puts the items the ranges read into the order the times' read gave, and reads by its issue's
+     * id each item the times name that no range held, or held older than the times show. An item
+     * the times show twice, moved while they were walked, keeps its first place and its latest
+     * time. An item only the ranges hold was added after the times passed its place: the look
+     * before the walk already dates the cache before it, so the next soft refresh takes it.
+     */
+    private static List<Ranged> inOrder(
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final List<GitHubGraphQl.ItemStamp> stamps,
+            final Map<String, Ranged> ranged) {
+        final Map<String, Instant> latest = new HashMap<>();
+        for (final GitHubGraphQl.ItemStamp stamp : stamps) {
+            if (stamp.issueId() != null && !stamp.archived()) {
+                latest.merge(stamp.id(), stamp.updatedAt(), (a, b) -> a.isAfter(b) ? a : b);
+            }
+        }
+        final List<String> missing = new ArrayList<>();
+        final Map<String, Instant> times = new HashMap<>();
+        for (final GitHubGraphQl.ItemStamp stamp : stamps) {
+            final @Nullable String issue = stamp.issueId();
+            if (issue == null || stamp.archived() || times.containsKey(issue)) {
+                continue;
+            }
+            final Instant time = Objects.requireNonNull(latest.get(stamp.id()));
+            final @Nullable Ranged held = ranged.get(stamp.id());
+            if (held == null || held.updatedAt().isBefore(time)) {
+                missing.add(issue);
+                times.put(issue, time);
+            }
+        }
+        final Map<String, Ranged> byIssue = new HashMap<>();
+        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, missing)) {
+            final @Nullable String itemId = one.itemId();
+            if (itemId == null || one.archived()) {
+                // Taken off the project or archived since: an item list shows neither.
+                continue;
+            }
+            final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
+            final List<GitHubGraphQl.ItemValue> values =
+                    values(call, pace, itemId, one.values(), one.valuesPage());
+            byIssue.put(
+                    one.issue().id(),
+                    new Ranged(
+                            new Cached.Item(
+                                    itemId,
+                                    one.issue().id(),
+                                    false,
+                                    CacheParts.time(time),
+                                    CacheParts.values(values)),
+                            one.issue().repository(),
+                            time));
+        }
+        final List<Ranged> chosen = new ArrayList<>();
+        final Set<String> taken = new HashSet<>();
+        for (final GitHubGraphQl.ItemStamp stamp : stamps) {
+            final @Nullable String issue = stamp.issueId();
+            if (issue == null || stamp.archived() || !taken.add(issue)) {
+                continue;
+            }
+            final @Nullable Ranged held = ranged.get(stamp.id());
+            final @Nullable Ranged one =
+                    held != null && !times.containsKey(issue) ? held : byIssue.get(issue);
+            if (one != null) {
+                chosen.add(one);
+            }
+        }
+        return chosen;
     }
 
     /**
@@ -228,7 +409,38 @@ final class HardRefresh {
             final References.Project project,
             final List<Cached.Item> items,
             final Set<String> repositories) {
-        readItems(call, pace, project, items, repositories, null, null, null);
+        pages(
+                call,
+                pace,
+                project,
+                null,
+                null,
+                (item, issue, repository) -> {
+                    repositories.add(repository);
+                    items.add(cached(call, pace, item, issue));
+                });
+    }
+
+    /** What takes each item of an issue a read of item pages answers. */
+    @FunctionalInterface
+    private interface ItemSink {
+        void take(GitHubGraphQl.ItemValues item, String issue, String repository);
+    }
+
+    /** {@return an item as the cache keeps it, with every value, the rest read page by page} */
+    private static Cached.Item cached(
+            final IssueCall call,
+            final Pace pace,
+            final GitHubGraphQl.ItemValues item,
+            final String issue) {
+        final List<GitHubGraphQl.ItemValue> values =
+                values(call, pace, item.id(), item.values(), item.valuesPage());
+        return new Cached.Item(
+                item.id(),
+                issue,
+                item.archived(),
+                CacheParts.time(item.updatedAt()),
+                CacheParts.values(values));
     }
 
     /**
@@ -240,17 +452,15 @@ final class HardRefresh {
      * @param query GitHub's item filter; null for every item.
      * @param stopped Whether a read beside this one failed, so no further page is read; null for
      *     none.
-     * @param found Told each repository the first time an item names it; null for none.
+     * @param sink Takes each item of an issue, drafts and pull requests left out.
      */
-    private static void readItems(
+    private static void pages(
             final IssueCall call,
             final Pace pace,
             final References.Project project,
-            final List<Cached.Item> items,
-            final Set<String> repositories,
             final @Nullable String query,
             final @Nullable BooleanSupplier stopped,
-            final @Nullable Consumer<String> found) {
+            final ItemSink sink) {
         @Nullable String after = null;
         int size = PAGE;
         for (int page = 0; page < MOST_PAGES; ) {
@@ -287,18 +497,7 @@ final class HardRefresh {
                     // A draft or a pull request: no issue of the board's.
                     continue;
                 }
-                if (repositories.add(repository) && found != null) {
-                    found.accept(repository);
-                }
-                final List<GitHubGraphQl.ItemValue> values =
-                        values(call, pace, item.id(), item.values(), item.valuesPage());
-                items.add(
-                        new Cached.Item(
-                                item.id(),
-                                issue,
-                                item.archived(),
-                                CacheParts.time(item.updatedAt()),
-                                CacheParts.values(values)));
+                sink.take(item, issue, repository);
             }
             if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
                     || (stopped != null && stopped.getAsBoolean())) {
@@ -311,6 +510,65 @@ final class HardRefresh {
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
             }
         }
+        throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+    }
+
+    /**
+     * Reads every page of the items' times GitHub's filter selects, in the project's order.
+     *
+     * @param query GitHub's item filter; null for every item.
+     * @param stopped Whether a read beside this one failed, so no further page is read; null for
+     *     none.
+     * @return Each item's time, in the project's order.
+     */
+    static List<GitHubGraphQl.ItemStamp> stamps(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final @Nullable String query,
+            final @Nullable BooleanSupplier stopped) {
+        final List<GitHubGraphQl.ItemStamp> stamps = new ArrayList<>();
+        @Nullable String after = null;
+        int size = PAGE;
+        for (int page = 0; page < MOST_PAGES; ) {
+            final @Nullable String cursor = after;
+            final int first = size;
+            final GitHubGraphQl.ItemStamps answer;
+            try {
+                answer =
+                        pace.read(
+                                call,
+                                () ->
+                                        call.projects()
+                                                .projectItemStamps(
+                                                        call.token(),
+                                                        project.owner(),
+                                                        project.number(),
+                                                        cursor,
+                                                        first,
+                                                        query,
+                                                        false));
+            } catch (final GitHubException e) {
+                // A page GitHub finds too costly is asked again with half as many items.
+                if (first > 1 && IssueFailures.tooCostly(e)) {
+                    size = first / 2;
+                    continue;
+                }
+                throw IssueFailures.of(e, ForgeIssuesRefused.Reason.NO_SUCH_SCOPE, false);
+            }
+            page++;
+            stamps.addAll(answer.items());
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
+                    || (stopped != null && stopped.getAsBoolean())) {
+                // The last page, or a read beside it failed, whose failure the caller throws.
+                return stamps;
+            }
+            after = answer.pageInfo().endCursor();
+            if (after == null || after.isBlank()) {
+                throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+            }
+        }
+        // A walk cut short would drop every item it did not reach.
         throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
     }
 
@@ -341,7 +599,8 @@ final class HardRefresh {
             final IssueCall call,
             final Pace pace,
             final String repository,
-            final IntConsumer progress) {
+            final IntConsumer progress,
+            final Consumer<String> linked) {
         final int slash = repository.indexOf('/');
         final References.Repository named =
                 new References.Repository(
@@ -367,6 +626,9 @@ final class HardRefresh {
             for (final Issue issue : answer.items()) {
                 if (issue.pullRequest() == null) {
                     issues.add(issue);
+                    if (CacheParts.linked(issue)) {
+                        linked.accept(issue.nodeId());
+                    }
                 }
             }
             progress.accept(issues.size());
@@ -390,37 +652,8 @@ final class HardRefresh {
     }
 
     /**
-     * Names the blockers of every issue that has any, and its sub-issues in GitHub's order of every
-     * issue that has any, by GraphQL, as their counts in the issues' lists name them: a hundred
-     * issues a request.
-     */
-    private static void links(
-            final IssueCall call,
-            final Pace pace,
-            final String projectId,
-            final Map<String, Cached.Issue> issues) {
-        final List<String> blocked =
-                issues.values().stream()
-                        .filter(i -> i.blockers() > 0 || i.subIssues() > 0)
-                        .map(Cached.Issue::id)
-                        .toList();
-        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, blocked)) {
-            final List<String> ofIt =
-                    blockedBy(call, pace, one.issue().id(), one.issue().blockedBy());
-            final List<String> children =
-                    children(call, pace, one.issue().id(), one.issue().subIssues());
-            final Cached.@Nullable Issue held = issues.get(one.issue().id());
-            if (held != null) {
-                issues.put(
-                        held.id(),
-                        Cache.withChildren(withLinks(held, held.parent(), ofIt), children));
-            }
-        }
-    }
-
-    /**
-     * Reads the order of all sub-issues of the issues read since {@link #links} that hold only
-     * GitHub's first page of them: the parents and blockers outside the project's repositories.
+     * Reads the order of all sub-issues of the issues read since the links that hold only GitHub's
+     * first page of them: the parents and blockers outside the project's repositories.
      */
     private static void restOfChildren(
             final IssueCall call,

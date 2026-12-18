@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -89,6 +90,13 @@ final class ScaleRig implements AutoCloseable {
     static final int WHOLE_PAGES = (SHAPE.items() + 99) / 100;
 
     /**
+     * The most pages the values of every item take when read in ranges of days, as a first opening
+     * reads them: one page more for each of its six ranges but the first, since no range's last
+     * page is full.
+     */
+    static final int MOST_RANGED_PAGES = WHOLE_PAGES + 5;
+
+    /**
      * The most pages of a hundred issues the repositories' lists take: one page more than their
      * issues fill for each repository, since no repository's last page is full.
      */
@@ -105,7 +113,7 @@ final class ScaleRig implements AutoCloseable {
     static final String LOOK = "GraphQL Look";
 
     /** The kind of a page of items with their values. */
-    static final String ITEMS = "GraphQL ProjectItems";
+    static final String ITEMS = "GraphQL ProjectItemValues";
 
     /** The kind of a page of items with their times alone. */
     static final String STAMPS = "GraphQL ProjectItemStamps";
@@ -147,8 +155,11 @@ final class ScaleRig implements AutoCloseable {
     /** The adapter's repository lists asked with {@code since=} in the step measured. */
     private final AtomicInteger sinceLists = new AtomicInteger();
 
-    /** The adapter's item pages asked with a filter in the step measured. */
-    private final AtomicInteger filteredPages = new AtomicInteger();
+    /** The adapter's pages of items with values asked with a filter in the step measured. */
+    private final AtomicInteger filteredValues = new AtomicInteger();
+
+    /** The adapter's pages of items' times alone asked with a filter in the step measured. */
+    private final AtomicInteger filteredTimes = new AtomicInteger();
 
     /** Run once right after the adapter's next quick check answered, before it goes on. */
     private final AtomicReference<@Nullable Runnable> afterLook = new AtomicReference<>();
@@ -174,9 +185,10 @@ final class ScaleRig implements AutoCloseable {
      * @param wallMillis The time the step took here.
      * @param quickChecks The quick checks: GraphQL looks at the project and its repositories.
      * @param sinceLists The repository lists asked with {@code since=}.
-     * @param filteredItemPages The item pages asked with a filter on their time.
-     * @param allItemPages The item pages with values asked without a filter: a read of every item.
-     * @param stampPages The item pages with times alone.
+     * @param filteredValuePages The pages of items with values asked with a filter.
+     * @param wholeValuePages The pages of items with values asked without one: of every item.
+     * @param filteredTimePages The pages of items' times alone asked with a filter.
+     * @param wholeTimePages The pages of items' times alone asked without one: of every item.
      */
     record Step(
             String name,
@@ -188,9 +200,10 @@ final class ScaleRig implements AutoCloseable {
             long wallMillis,
             int quickChecks,
             int sinceLists,
-            int filteredItemPages,
-            int allItemPages,
-            int stampPages) {
+            int filteredValuePages,
+            int wholeValuePages,
+            int filteredTimePages,
+            int wholeTimePages) {
 
         /** {@return the requests of a kind, faulted ones included} */
         int count(final String kind) {
@@ -224,9 +237,22 @@ final class ScaleRig implements AutoCloseable {
                     + count("GET /repos/{owner}/{repo}/issues/{issue_number}");
         }
 
-        /** {@return whether the step read the project whole, as a hard refresh does} */
+        /** {@return the pages of a read of every item, with values or with times alone} */
+        int wholePages() {
+            return wholeValuePages + wholeTimePages;
+        }
+
+        /** {@return all pages of items, filtered or whole, with values or with times alone} */
+        int itemPages() {
+            return wholePages() + filteredValuePages + filteredTimePages;
+        }
+
+        /**
+         * {@return whether the step read the project whole, as a hard refresh does: every item's
+         * time and every repository's list, the values in ranges each with a filter}
+         */
         boolean hardRefresh() {
-            return allItemPages >= WHOLE_PAGES && wholeListPages() >= SHAPE.repositories();
+            return wholeTimePages >= WHOLE_PAGES && wholeListPages() >= SHAPE.repositories();
         }
     }
 
@@ -308,14 +334,29 @@ final class ScaleRig implements AutoCloseable {
     }
 
     /**
-     * Starts a fake on a newly generated board whose last change lies a minute back, and an adapter
-     * on it.
+     * Starts a fake on a newly generated board whose last change lies a minute back, none of its
+     * items changed on that day, and an adapter on it.
      *
      * @param name The case's name, which its record is written under.
      * @param files Where the adapter keeps its cache file.
      */
     ScaleRig(final String name, final Path files) throws IOException {
+        this(name, files, 0);
+    }
+
+    /**
+     * Starts a fake on a newly generated board whose last change lies a minute back, and an adapter
+     * on it. The items changed on the day of that change are set, since the adapter's filter takes
+     * whole days: the generated times put more of them on it the later in a day a case runs.
+     *
+     * @param name The case's name, which its record is written under.
+     * @param files Where the adapter keeps its cache file.
+     * @param ofTheDay How many items, the first in the project's order, changed on that day.
+     */
+    ScaleRig(final String name, final Path files, final int ofTheDay) throws IOException {
         this(name, files, SHAPE, CostModel.measured().waiting(WAITING), null);
+        final Instant day = board.now().minus(LATER).truncatedTo(ChronoUnit.DAYS);
+        board.retime((index, old) -> index < ofTheDay ? day : old.minus(Duration.ofDays(2)));
     }
 
     /**
@@ -404,8 +445,8 @@ final class ScaleRig implements AutoCloseable {
 
     /**
      * Wraps a client so the rig learns what the fake's record cannot tell: which repository lists
-     * were asked with {@code since=} and which item pages with a filter. Every call goes on to the
-     * client unchanged; a client it answers is wrapped as well.
+     * were asked with {@code since=} and which pages of items with a filter. Every call goes on to
+     * the client unchanged; a client it answers is wrapped as well.
      */
     private <C> C counted(final Class<C> type, final C client) {
         final InvocationHandler handler =
@@ -439,14 +480,28 @@ final class ScaleRig implements AutoCloseable {
                 }
             }
         }
-        if ("projectItemValues".equals(method.getName()) && types.length >= 6) {
-            final int last = types.length - 1;
-            if (types[last] == String.class
-                    && given[last] instanceof String filter
-                    && !filter.isBlank()) {
-                filteredPages.incrementAndGet();
-            }
+        if ("projectItemValues".equals(method.getName()) && filtered(method, given, 6)) {
+            filteredValues.incrementAndGet();
         }
+        if ("projectItemStamps".equals(method.getName()) && filtered(method, given, 5)) {
+            filteredTimes.incrementAndGet();
+        }
+    }
+
+    /**
+     * {@return whether a page of items is asked with a filter}
+     *
+     * @param at The place of the filter among the arguments, the last text of them.
+     */
+    private static boolean filtered(final Method method, final Object[] given, final int at) {
+        final Class<?>[] types = method.getParameterTypes();
+        if (types.length <= at
+                || types[at] != String.class
+                || List.of(types).lastIndexOf(String.class) != at) {
+            // Counted wrong in silence, a whole read would pass for a filtered one.
+            throw new IllegalStateException("No filter in place " + at + " of " + method);
+        }
+        return given[at] instanceof String filter && !filter.isBlank();
     }
 
     /** Runs a change of someone else's right after the adapter's next quick check answered. */
@@ -538,7 +593,8 @@ final class ScaleRig implements AutoCloseable {
     <T> Outcome<T> measure(final String step, final Supplier<T> work) {
         github.clearServed();
         sinceLists.set(0);
-        filteredPages.set(0);
+        filteredValues.set(0);
+        filteredTimes.set(0);
         ownRequests.clear();
         final long started = System.nanoTime();
         @Nullable T value = null;
@@ -591,8 +647,10 @@ final class ScaleRig implements AutoCloseable {
             }
         }
         noteUnknown(served);
-        final int items = count(kinds, ITEMS);
-        final int filtered = Math.min(filteredPages.get(), items);
+        final int values = count(kinds, ITEMS);
+        final int ofValues = Math.min(filteredValues.get(), values);
+        final int times = count(kinds, STAMPS);
+        final int ofTimes = Math.min(filteredTimes.get(), times);
         return new Step(
                 step,
                 kinds,
@@ -603,9 +661,10 @@ final class ScaleRig implements AutoCloseable {
                 wall,
                 count(kinds, LOOK),
                 sinceLists.get(),
-                filtered,
-                items - filtered,
-                count(kinds, STAMPS));
+                ofValues,
+                values - ofValues,
+                ofTimes,
+                times - ofTimes);
     }
 
     private static int count(final Map<String, Integer> kinds, final String kind) {
@@ -734,12 +793,14 @@ final class ScaleRig implements AutoCloseable {
                     .append(step.quickChecks())
                     .append(", \"sinceLists\": ")
                     .append(step.sinceLists())
-                    .append(", \"filteredItemPages\": ")
-                    .append(step.filteredItemPages())
-                    .append(", \"allItemPages\": ")
-                    .append(step.allItemPages())
-                    .append(", \"stampPages\": ")
-                    .append(step.stampPages())
+                    .append(", \"filteredValuePages\": ")
+                    .append(step.filteredValuePages())
+                    .append(", \"wholeValuePages\": ")
+                    .append(step.wholeValuePages())
+                    .append(", \"filteredTimePages\": ")
+                    .append(step.filteredTimePages())
+                    .append(", \"wholeTimePages\": ")
+                    .append(step.wholeTimePages())
                     .append('}');
         }
         json.append("\n  ],\n  \"targets\": [");

@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github.issues;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.fuin.porelo.build.github.issues.ScaleRig.LATER;
 import static org.fuin.porelo.build.github.issues.ScaleRig.MOST_LIST_PAGES;
+import static org.fuin.porelo.build.github.issues.ScaleRig.MOST_RANGED_PAGES;
 import static org.fuin.porelo.build.github.issues.ScaleRig.SCOPES;
 import static org.fuin.porelo.build.github.issues.ScaleRig.SHAPE;
 import static org.fuin.porelo.build.github.issues.ScaleRig.WHOLE_PAGES;
@@ -60,10 +61,20 @@ class GitHubBoardScaleTest {
     private static final int QUIET_POLL_REQUESTS = 1;
 
     /**
-     * The most requests a poll after someone else's change may ask: the quick check, the changed
-     * repository's {@code since=} list and the filtered item page.
+     * The requests of a poll after someone else's move: the quick check, the page of the times of
+     * the items changed on the day, and the read of the moved one by its id.
      */
     private static final int CHANGE_POLL_REQUESTS = 3;
+
+    /**
+     * The most requests a poll after a transfer may ask: the quick check, the new repository's
+     * {@code since=} list, the old one's open issue ids, the day's page of times, and two reads by
+     * id, of the issue's links and of its item.
+     */
+    private static final int TRANSFER_POLL_REQUESTS = 6;
+
+    /** The items changed on the day in the case of a busy day. */
+    private static final int BUSY_DAY = 150;
 
     /** The most time a move of one issue may take. */
     private static final long ONE_MOVE_MILLIS = 2000;
@@ -124,10 +135,16 @@ class GitHubBoardScaleTest {
                     step.elapsedMillis(),
                     true);
             rig.target(
-                    "pages of every item with values",
+                    "pages of every item's time",
                     String.valueOf(WHOLE_PAGES),
-                    step.allItemPages(),
-                    step.allItemPages() == WHOLE_PAGES);
+                    step.wholeTimePages(),
+                    step.wholeTimePages() == WHOLE_PAGES);
+            rig.target(
+                    "pages of items with values, in ranges",
+                    WHOLE_PAGES + " to " + MOST_RANGED_PAGES,
+                    step.filteredValuePages(),
+                    step.filteredValuePages() >= WHOLE_PAGES
+                            && step.filteredValuePages() <= MOST_RANGED_PAGES);
             rig.target(
                     "repository list pages",
                     SHAPE.repositories() + " to " + MOST_LIST_PAGES,
@@ -135,21 +152,26 @@ class GitHubBoardScaleTest {
                     step.wholeListPages() >= SHAPE.repositories()
                             && step.wholeListPages() <= MOST_LIST_PAGES);
             final SoftAssertions soft = new SoftAssertions();
-            soft.assertThat(step.allItemPages())
+            soft.assertThat(step.filteredValuePages())
                     .as(
-                            "pages of every item a first opening reads: target %d, was %d; %s",
-                            WHOLE_PAGES, step.allItemPages(), step.kinds())
-                    .isEqualTo(WHOLE_PAGES);
+                            "pages of items with values a first opening reads in ranges: target %d"
+                                    + " to %d, was %d; %s",
+                            WHOLE_PAGES, MOST_RANGED_PAGES, step.filteredValuePages(), step.kinds())
+                    .isBetween(WHOLE_PAGES, MOST_RANGED_PAGES);
+            soft.assertThat(step.wholeValuePages() + step.filteredTimePages())
+                    .as("pages with values outside a range, or of times in one: none")
+                    .isZero();
+            soft.assertThat(step.hardRefresh()).as("known as a hard refresh").isTrue();
             soft.assertThat(step.wholeListPages())
                     .as(
                             "repository list pages of a first opening: target %d to %d, was %d",
                             SHAPE.repositories(), MOST_LIST_PAGES, step.wholeListPages())
                     .isBetween(SHAPE.repositories(), MOST_LIST_PAGES);
-            soft.assertThat(step.stampPages())
+            soft.assertThat(step.wholeTimePages())
                     .as(
                             "pages of every item's time, read once for the project's order: target"
                                     + " %d, was %d",
-                            WHOLE_PAGES, step.stampPages())
+                            WHOLE_PAGES, step.wholeTimePages())
                     .isEqualTo(WHOLE_PAGES);
             soft.assertThat(step.sinceLists())
                     .as("since= reads of a first opening: target none, were %d", step.sinceLists())
@@ -213,61 +235,22 @@ class GitHubBoardScaleTest {
         // Harm: a person's move of one issue that the adapter answers by reading every item costs
         // a whole read on every change; one it misses leaves the planner's board wrong.
         try (ScaleRig rig = new ScaleRig("aChangeBySomeoneElseIsADeltaPoll", files)) {
-            final ScaleRig.Held held = rig.prepare(rig::wholeRead);
-            Edits.move(rig.board, 0, "Dropped");
-            rig.advance(LATER);
-            final var poll = rig.measure("poll after a person's move", () -> rig.poll(held));
-            final ScaleRig.Poll answer = poll.get();
-            final List<Issue> changed = answer.issues();
-            final ScaleRig.Step step = poll.step();
-            rig.target(
-                    "poll after a person's move, elapsed ms",
-                    "recorded only",
-                    step.elapsedMillis(),
-                    true);
-            rig.target(
-                    "board's answer",
-                    "delta",
-                    answer.answer(),
-                    answer.answer() == ScaleRig.Answer.DELTA);
-            rig.target(
-                    "issues answered that changed at the move",
-                    "the moved one, in Dropped",
-                    changed.stream().map(i -> i.ref().value() + " " + i.column()).toList(),
-                    changed.size() == 1 && "Dropped".equals(changed.getFirst().column()));
-            rig.target(
-                    "requests",
-                    "at most " + CHANGE_POLL_REQUESTS,
-                    step.requests(),
-                    step.requests() <= CHANGE_POLL_REQUESTS);
-            final SoftAssertions soft = new SoftAssertions();
-            soft.assertThat(answer.answer())
-                    .as(
-                            "the board's answer to a poll after one move: target DELTA, was %s"
-                                    + " with %d issues",
-                            answer.answer(), answer.issues().size())
-                    .isEqualTo(ScaleRig.Answer.DELTA);
-            soft.assertThat(changed.stream().map(Issue::column).toList())
-                    .as(
-                            "the statuses of the issues answered that changed at the move: target"
-                                    + " the one moved, in Dropped; were %s",
-                            changed.stream().map(issue -> issue.ref().value()).toList())
-                    .containsExactly("Dropped");
-            soft.assertThat(step.requests())
-                    .as(
-                            "requests of a poll after one move: target at most %d, was %d; %s",
-                            CHANGE_POLL_REQUESTS, step.requests(), step.kinds())
-                    .isLessThanOrEqualTo(CHANGE_POLL_REQUESTS);
-            soft.assertThat(step.filteredItemPages())
-                    .as("filtered item pages of a poll after one move: the change read by its time")
-                    .isPositive();
-            soft.assertThat(step.allItemPages() + step.stampPages())
-                    .as(
-                            "pages of every item, with values or times, of a poll after one move:"
-                                    + " target none, were %d and %d",
-                            step.allItemPages(), step.stampPages())
-                    .isZero();
-            soft.assertAll();
+            pollAfterAMove(rig, 1);
+        }
+    }
+
+    @Test
+    @Order(3)
+    void aChangeOnADayOfManyChangesReadsTheirTimesAndOnlyTheOneMoved(
+            @TempDir(factory = OnDisk.class) final Path files) throws IOException {
+        // Harm: a busy day whose items are all read with their values, or whose second page turns
+        // into a read of every item, makes each poll of that day slow.
+        try (ScaleRig rig =
+                new ScaleRig(
+                        "aChangeOnADayOfManyChangesReadsTheirTimesAndOnlyTheOneMoved",
+                        files,
+                        BUSY_DAY)) {
+            pollAfterAMove(rig, 2);
         }
     }
 
@@ -293,9 +276,9 @@ class GitHubBoardScaleTest {
                     left);
             rig.target(
                     "pages of items with times alone",
-                    "1 to " + WHOLE_PAGES,
-                    step.stampPages(),
-                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
+                    String.valueOf(WHOLE_PAGES),
+                    step.wholeTimePages(),
+                    step.wholeTimePages() == WHOLE_PAGES);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as("answered as a delta")
@@ -305,14 +288,14 @@ class GitHubBoardScaleTest {
                             "the removed item's issue no longer shown as an item; held %s",
                             held.issues.get(removed.reference()))
                     .isTrue();
-            soft.assertThat(step.stampPages())
+            soft.assertThat(step.wholeTimePages())
                     .as(
-                            "pages of items with times alone, read since the count fell: target 1"
-                                    + " to %d, was %d; %s",
-                            WHOLE_PAGES, step.stampPages(), step.kinds())
-                    .isBetween(1, WHOLE_PAGES);
-            soft.assertThat(step.allItemPages())
-                    .as("pages of every item with values: none, the times tell the removal")
+                            "pages of items with times alone, read since the count fell: target"
+                                    + " %d, was %d; %s",
+                            WHOLE_PAGES, step.wholeTimePages(), step.kinds())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(step.wholeValuePages() + step.filteredValuePages())
+                    .as("pages of items with values: none, the times tell the removal")
                     .isZero();
             soft.assertThat(step.quickChecks()).as("one quick check").isEqualTo(1);
             soft.assertAll();
@@ -391,6 +374,12 @@ class GitHubBoardScaleTest {
                             "the status the next poll shows for the moved issue: target %s, was %s",
                             status, shown)
                     .isEqualTo(status);
+            soft.assertThat(poll.step().requests())
+                    .as("requests of the next poll, as after any move; %s", poll.step().kinds())
+                    .isLessThanOrEqualTo(CHANGE_POLL_REQUESTS);
+            soft.assertThat(poll.step().wholePages())
+                    .as("pages of every item, the poll after a move: none; %s", poll.step().kinds())
+                    .isZero();
             soft.assertAll();
         }
     }
@@ -492,6 +481,14 @@ class GitHubBoardScaleTest {
                             shown == null ? "story not answered" : "story answered",
                             parts)
                     .containsAll(parts);
+            soft.assertThat(story.step().wholePages())
+                    .as("pages of every item, the story made: none; %s", story.step().kinds())
+                    .isZero();
+            soft.assertThat(poll.step().wholePages())
+                    .as(
+                            "pages of every item, the poll after the story: none; %s",
+                            poll.step().kinds())
+                    .isZero();
             soft.assertAll();
         }
     }
@@ -637,6 +634,12 @@ class GitHubBoardScaleTest {
                             "the next poll's board answer: target no whole read, was %s",
                             answer.answer())
                     .isNotEqualTo(ScaleRig.Answer.WHOLE);
+            soft.assertThat(write.step().wholePages())
+                    .as("pages of every item, the cut write: none; %s", write.step().kinds())
+                    .isZero();
+            soft.assertThat(poll.step().wholePages())
+                    .as("pages of every item, the poll after it: none; %s", poll.step().kinds())
+                    .isZero();
             soft.assertAll();
         }
     }
@@ -674,8 +677,8 @@ class GitHubBoardScaleTest {
             rig.target(
                     "pages of every item with values",
                     String.valueOf(WHOLE_PAGES),
-                    step.allItemPages(),
-                    step.allItemPages() == WHOLE_PAGES);
+                    step.wholeValuePages(),
+                    step.wholeValuePages() == WHOLE_PAGES);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(outcomes).as("the write's outcome").containsExactly("Done");
             soft.assertThat(step.writes())
@@ -684,13 +687,21 @@ class GitHubBoardScaleTest {
                             step.writes(), step.kinds())
                     .isEqualTo(1);
             soft.assertThat(step.quickChecks()).as("quick checks before the write").isEqualTo(1);
-            soft.assertThat(step.allItemPages())
+            soft.assertThat(step.wholeValuePages())
                     .as(
                             "pages of every item with values, read since the fields changed:"
                                     + " target %d, was %d",
-                            WHOLE_PAGES, step.allItemPages())
+                            WHOLE_PAGES, step.wholeValuePages())
                     .isEqualTo(WHOLE_PAGES);
             soft.assertThat(shown).as("the status the next poll shows").isEqualTo(status);
+            soft.assertThat(step.itemPages() - step.wholeValuePages())
+                    .as("pages of items beside those: none; %s", step.kinds())
+                    .isZero();
+            soft.assertThat(poll.step().wholePages())
+                    .as(
+                            "pages of every item, the poll after the write: none; %s",
+                            poll.step().kinds())
+                    .isZero();
             soft.assertAll();
         }
     }
@@ -738,8 +749,11 @@ class GitHubBoardScaleTest {
                     .as("writes sent for a conflict: none; requests were %s", step.kinds())
                     .isZero();
             soft.assertThat(step.quickChecks()).as("quick checks before the check").isEqualTo(1);
-            soft.assertThat(step.allItemPages() + step.stampPages())
-                    .as("pages of every item or every item's time: none, only what moved is read")
+            soft.assertThat(step.requests())
+                    .as("requests: those of a poll after a move; %s", step.kinds())
+                    .isEqualTo(CHANGE_POLL_REQUESTS);
+            soft.assertThat(step.wholePages())
+                    .as("pages of every item: none, only what moved is read; %s", step.kinds())
                     .isZero();
             soft.assertAll();
         }
@@ -778,10 +792,7 @@ class GitHubBoardScaleTest {
                     .as("writes sent: target 1, never again; requests were %s", step.kinds())
                     .isEqualTo(1);
             soft.assertThat(step.quickChecks()).as("quick checks before the write").isEqualTo(1);
-            soft.assertThat(
-                            step.count("GraphQL ProjectFields")
-                                    + step.allItemPages()
-                                    + step.stampPages())
+            soft.assertThat(step.count("GraphQL ProjectFields") + step.itemPages())
                     .as("fields, items or item times read anew after the refusal: none")
                     .isZero();
             soft.assertAll();
@@ -828,7 +839,7 @@ class GitHubBoardScaleTest {
             soft.assertThat(step.count(ScaleRig.MUTATION))
                     .as("mutations: the cut one and the one sending what was missing")
                     .isEqualTo(2);
-            soft.assertThat(step.allItemPages() + step.wholeListPages() + step.stampPages())
+            soft.assertThat(step.itemPages() + step.wholeListPages())
                     .as("whole reads or item times to settle the cut: none")
                     .isZero();
             soft.assertThat(shown).as("the status the next poll shows").isEqualTo(status);
@@ -885,9 +896,12 @@ class GitHubBoardScaleTest {
             soft.assertThat(poll.step().hardRefresh())
                     .as("the poll after a restart reads the project whole; %s", poll.step().kinds())
                     .isFalse();
-            soft.assertThat(poll.step().allItemPages() + poll.step().stampPages())
+            soft.assertThat(poll.step().requests())
+                    .as("requests: those of a poll after a move; %s", poll.step().kinds())
+                    .isEqualTo(CHANGE_POLL_REQUESTS);
+            soft.assertThat(poll.step().wholePages())
                     .as(
-                            "the poll after a restart reads every item or its time; %s",
+                            "pages of every item, the poll after a restart: none; %s",
                             poll.step().kinds())
                     .isZero();
             soft.assertAll();
@@ -923,9 +937,9 @@ class GitHubBoardScaleTest {
                     answer.gone().contains(item.reference()));
             rig.target(
                     "poll after a transfer, requests",
-                    "at most 6",
+                    "at most " + TRANSFER_POLL_REQUESTS,
                     poll.step().requests(),
-                    poll.step().requests() <= 6);
+                    poll.step().requests() <= TRANSFER_POLL_REQUESTS);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as("the poll after a transfer")
@@ -944,12 +958,16 @@ class GitHubBoardScaleTest {
                     .isFalse();
             soft.assertThat(poll.step().requests())
                     .as(
-                            "requests of the poll after a transfer: the look, the two repositories"
-                                    + " and the item filter; were %s",
+                            "requests of the poll after a transfer: target at most %d; were %s",
+                            TRANSFER_POLL_REQUESTS, poll.step().kinds())
+                    .isLessThanOrEqualTo(TRANSFER_POLL_REQUESTS);
+            soft.assertThat(poll.step().filteredTimePages())
+                    .as("pages of the times of the items changed on the day")
+                    .isEqualTo(1);
+            soft.assertThat(poll.step().wholePages())
+                    .as(
+                            "pages of every item, the poll after a transfer: none; %s",
                             poll.step().kinds())
-                    .isLessThanOrEqualTo(6);
-            soft.assertThat(poll.step().allItemPages() + poll.step().stampPages())
-                    .as("the poll after a transfer reads every item or its time")
                     .isZero();
             soft.assertAll();
         }
@@ -988,9 +1006,9 @@ class GitHubBoardScaleTest {
                     removedLeft);
             rig.target(
                     "pages of items with times alone",
-                    "1 to " + WHOLE_PAGES,
-                    step.stampPages(),
-                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
+                    String.valueOf(WHOLE_PAGES),
+                    step.wholeTimePages(),
+                    step.wholeTimePages() == WHOLE_PAGES);
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as("the poll after an archive and a removal")
@@ -1005,13 +1023,11 @@ class GitHubBoardScaleTest {
                             "the removed item no longer shown as an item; held %s",
                             held.issues.get(removed.reference()))
                     .isTrue();
-            soft.assertThat(step.stampPages())
-                    .as(
-                            "pages of items with times alone: target 1 to %d; %s",
-                            WHOLE_PAGES, step.kinds())
-                    .isBetween(1, WHOLE_PAGES);
-            soft.assertThat(step.allItemPages())
-                    .as("pages of every item with values: none")
+            soft.assertThat(step.wholeTimePages())
+                    .as("pages of items with times alone: target %d; %s", WHOLE_PAGES, step.kinds())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(step.wholeValuePages() + step.filteredValuePages())
+                    .as("pages of items with values: none")
                     .isZero();
             soft.assertAll();
         }
@@ -1039,29 +1055,27 @@ class GitHubBoardScaleTest {
             final @Nullable String shown = shownStatus(answer, item.reference());
             rig.target(
                     "pages of items with times alone",
-                    "1 to " + WHOLE_PAGES,
-                    step.stampPages(),
-                    step.stampPages() >= 1 && step.stampPages() <= WHOLE_PAGES);
+                    String.valueOf(WHOLE_PAGES),
+                    step.wholeTimePages(),
+                    step.wholeTimePages() == WHOLE_PAGES);
             rig.target(
                     "filtered item pages",
                     "0",
-                    step.filteredItemPages(),
-                    step.filteredItemPages() == 0);
+                    step.filteredTimePages() + step.filteredValuePages(),
+                    step.filteredTimePages() + step.filteredValuePages() == 0);
             rig.target("moved issue's status", status, String.valueOf(shown), status.equals(shown));
             final SoftAssertions soft = new SoftAssertions();
             soft.assertThat(answer.answer())
                     .as("the poll eight days on")
                     .isEqualTo(ScaleRig.Answer.DELTA);
             soft.assertThat(shown).as("the moved issue's status").isEqualTo(status);
-            soft.assertThat(step.stampPages())
-                    .as(
-                            "pages of items with times alone: target 1 to %d; %s",
-                            WHOLE_PAGES, step.kinds())
-                    .isBetween(1, WHOLE_PAGES);
-            soft.assertThat(step.filteredItemPages())
+            soft.assertThat(step.wholeTimePages())
+                    .as("pages of items with times alone: target %d; %s", WHOLE_PAGES, step.kinds())
+                    .isEqualTo(WHOLE_PAGES);
+            soft.assertThat(step.filteredTimePages() + step.filteredValuePages())
                     .as("filtered item pages on a day more than a week back: none")
                     .isZero();
-            soft.assertThat(step.allItemPages())
+            soft.assertThat(step.wholeValuePages())
                     .as("pages of every item with values: none")
                     .isZero();
             soft.assertAll();
@@ -1130,6 +1144,11 @@ class GitHubBoardScaleTest {
                     .as("reads of the field definitions or the issue before the write: none")
                     .isZero();
             soft.assertThat(value).as("the Priority the next poll shows").isEqualTo(high);
+            soft.assertThat(poll.step().wholePages())
+                    .as(
+                            "pages of every item, the poll after the write: none; %s",
+                            poll.step().kinds())
+                    .isZero();
             soft.assertAll();
         }
     }
@@ -1197,7 +1216,7 @@ class GitHubBoardScaleTest {
                 refused != null
                         ? expected.isInstance(refused)
                         : first.failure() == null
-                                && firstStep.allItemPages() + firstStep.stampPages() == 0
+                                && firstStep.itemPages() == 0
                                 && first.get().answer() != ScaleRig.Answer.WHOLE;
         rig.advance(
                 refused instanceof Failure.RateLimited limited
@@ -1238,6 +1257,63 @@ class GitHubBoardScaleTest {
                         "requests of the poll after a %s on an unchanged board: target 1, was %s",
                         fault, second.step().kinds())
                 .isEqualTo(1);
+        soft.assertAll();
+    }
+
+    /** Moves one issue as someone else on GitHub and polls: the day's times and that one read. */
+    private static void pollAfterAMove(final ScaleRig rig, final int dayPages) {
+        final int requests = CHANGE_POLL_REQUESTS + dayPages - 1;
+        final ScaleRig.Held held = rig.prepare(rig::wholeRead);
+        Edits.move(rig.board, 0, "Dropped");
+        rig.advance(LATER);
+        final var poll = rig.measure("poll after a person's move", () -> rig.poll(held));
+        final ScaleRig.Poll answer = poll.get();
+        final List<Issue> changed = answer.issues();
+        final ScaleRig.Step step = poll.step();
+        rig.target(
+                "poll after a person's move, elapsed ms",
+                "recorded only",
+                step.elapsedMillis(),
+                true);
+        rig.target(
+                "board's answer",
+                "delta",
+                answer.answer(),
+                answer.answer() == ScaleRig.Answer.DELTA);
+        rig.target(
+                "issues answered that changed at the move",
+                "the moved one, in Dropped",
+                changed.stream().map(i -> i.ref().value() + " " + i.column()).toList(),
+                changed.size() == 1 && "Dropped".equals(changed.getFirst().column()));
+        rig.target(
+                "requests", String.valueOf(requests), step.requests(), step.requests() == requests);
+        final SoftAssertions soft = new SoftAssertions();
+        soft.assertThat(answer.answer())
+                .as(
+                        "the board's answer to a poll after one move: target DELTA, was %s"
+                                + " with %d issues",
+                        answer.answer(), answer.issues().size())
+                .isEqualTo(ScaleRig.Answer.DELTA);
+        soft.assertThat(changed.stream().map(Issue::column).toList())
+                .as(
+                        "the statuses of the issues answered that changed at the move: target"
+                                + " the one moved, in Dropped; were %s",
+                        changed.stream().map(issue -> issue.ref().value()).toList())
+                .containsExactly("Dropped");
+        soft.assertThat(step.requests())
+                .as(
+                        "requests of a poll after one move: target %d, was %d; %s",
+                        requests, step.requests(), step.kinds())
+                .isEqualTo(requests);
+        soft.assertThat(step.filteredTimePages())
+                .as("pages of the times of the items changed on the day; %s", step.kinds())
+                .isEqualTo(dayPages);
+        soft.assertThat(step.issueReads())
+                .as("reads by id: the moved one; %s", step.kinds())
+                .isEqualTo(1);
+        soft.assertThat(step.wholePages())
+                .as("pages of every item of a poll after one move: none; %s", step.kinds())
+                .isZero();
         soft.assertAll();
     }
 

@@ -24,8 +24,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import org.fuin.porelo.forge.github.fake.Board;
@@ -66,6 +72,9 @@ public final class GitHubStandIn implements AutoCloseable {
     private static final Set<String> HOP_BACK =
             Set.of("content-length", "transfer-encoding", "connection", "keep-alive", "date");
 
+    /** A GraphQL body whose operation changes GitHub. */
+    private static final Pattern MUTATION = Pattern.compile("\"query\"\\s*:\\s*\"\\s*mutation\\b");
+
     private final FakeGitHub github;
 
     private final HttpsServer front;
@@ -75,6 +84,15 @@ public final class GitHubStandIn implements AutoCloseable {
     private final String own;
 
     private final String fake;
+
+    /** The requests that came, in their order. */
+    private final List<Asked> asked = new CopyOnWriteArrayList<>();
+
+    /** The gate the next write stops at, or null. */
+    private final AtomicReference<@Nullable Gate> gate = new AtomicReference<>();
+
+    /** Every gate set, also one a write already stands at. */
+    private final List<Gate> gates = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private GitHubStandIn(final FakeGitHub github, final HttpsServer front) {
         this.github = github;
@@ -229,10 +247,94 @@ public final class GitHubStandIn implements AutoCloseable {
         return github;
     }
 
+    /** What becomes of a write let through its gate. */
+    public enum Then {
+        /** It is carried out and answered. */
+        ANSWERED,
+        /** It is not carried out; the gateway answers 502. */
+        LOST_BEFORE,
+        /** It is carried out; the gateway answers 502 all the same. */
+        LOST_AFTER
+    }
+
+    /**
+     * One request that came to the front.
+     *
+     * @param arrived When it came, as {@link System#nanoTime()} tells.
+     * @param write Whether it changes GitHub.
+     * @param answered When its answer was about to go out, 0 until then.
+     */
+    public record Asked(long arrived, boolean write, AtomicLong answered) {}
+
+    /** Holds one write until it is released. */
+    public static final class Gate {
+
+        private final CompletableFuture<Asked> came = new CompletableFuture<>();
+
+        private final CompletableFuture<Then> then = new CompletableFuture<>();
+
+        private Gate() {}
+
+        /**
+         * Waits until the write is here.
+         *
+         * @param patience How long to wait for it.
+         * @return The write, held.
+         * @throws Exception When none came in that time.
+         */
+        public Asked arrived(final Duration patience) throws Exception {
+            return came.get(patience.toMillis(), TimeUnit.MILLISECONDS);
+        }
+
+        /**
+         * Lets the write go on.
+         *
+         * @param what What becomes of it.
+         */
+        public void release(final Then what) {
+            then.complete(what);
+        }
+    }
+
+    /**
+     * Holds the next request that changes GitHub, until the gate releases it or the stand-in ends.
+     *
+     * @return Its gate.
+     */
+    public Gate holdNextWrite() {
+        final Gate next = new Gate();
+        gates.add(next);
+        gate.set(next);
+        return next;
+    }
+
+    /** {@return the requests that came so far, in their order} */
+    public List<Asked> asked() {
+        return List.copyOf(asked);
+    }
+
     @Override
     public void close() {
+        gates.forEach(each -> each.release(Then.LOST_BEFORE));
         front.stop(0);
         github.close();
+    }
+
+    /** Whether a request changes GitHub: a GraphQL mutation, or a REST call that is no read. */
+    private static boolean writes(final String method, final String path, final byte[] sent) {
+        return "graphql".equals(path)
+                ? MUTATION.matcher(new String(sent, StandardCharsets.UTF_8)).find()
+                : !"GET".equals(method) && !"HEAD".equals(method);
+    }
+
+    /** Waits at the gate, when one is set for this write. */
+    private Then passing(final Asked request) {
+        final @Nullable Gate held = request.write() ? gate.getAndSet(null) : null;
+        if (held == null) {
+            return Then.ANSWERED;
+        }
+        held.came.complete(request);
+        return held.then.join();
     }
 
     private void pass(final HttpExchange exchange) throws IOException {
@@ -244,6 +346,18 @@ public final class GitHubStandIn implements AutoCloseable {
                 return;
             }
             final byte[] sent = toGitHub(exchange.getRequestBody().readAllBytes());
+            final Asked here =
+                    new Asked(
+                            System.nanoTime(),
+                            writes(exchange.getRequestMethod(), path, sent),
+                            new AtomicLong());
+            this.asked.add(here);
+            final Then then = passing(here);
+            if (then == Then.LOST_BEFORE) {
+                here.answered().set(System.nanoTime());
+                answer(exchange, 502, "{\"message\":\"Bad Gateway\"}");
+                return;
+            }
             final HttpRequest.Builder request =
                     HttpRequest.newBuilder(
                                     URI.create(
@@ -270,6 +384,11 @@ public final class GitHubStandIn implements AutoCloseable {
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 answer(exchange, 502, "{\"message\":\"Interrupted\"}");
+                return;
+            }
+            here.answered().set(System.nanoTime());
+            if (then == Then.LOST_AFTER) {
+                answer(exchange, 502, "{\"message\":\"Bad Gateway\"}");
                 return;
             }
             for (final Map.Entry<String, List<String>> header : answer.headers().map().entrySet()) {

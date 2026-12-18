@@ -349,6 +349,17 @@ class ExecutorTest {
         return null;
     }
 
+    private static void assertUnknown(final CommandResult result, final CommandId command) {
+        assertThat(result)
+                .as("the command's outcome is unknown")
+                .isInstanceOfSatisfying(
+                        CommandResult.Unknown.class,
+                        unknown -> {
+                            assertThat(unknown.command()).as("the command").isEqualTo(command);
+                            assertThat(unknown.why().message()).as("its reason").isNotBlank();
+                        });
+    }
+
     private int ids;
 
     private CommandId id() {
@@ -1016,11 +1027,11 @@ class ExecutorTest {
 
         assertThat(result.commands())
                 .as("each command as it stands")
-                .containsExactly(
-                        new CommandResult.Done(close.id()),
-                        new CommandResult.Done(move.id()),
-                        new CommandResult.Unknown(field.id()),
-                        new CommandResult.NotSent(block.id()));
+                .satisfiesExactly(
+                        each -> assertThat(each).isEqualTo(new CommandResult.Done(close.id())),
+                        each -> assertThat(each).isEqualTo(new CommandResult.Done(move.id())),
+                        each -> assertUnknown(each, field.id()),
+                        each -> assertThat(each).isEqualTo(new CommandResult.NotSent(block.id())));
         assertThat(projects.calls("changeIssues")).as("never sent again").hasSize(1);
         assertThat(result.issues()).as("the issues read back to show what stands").isNotEmpty();
     }
@@ -1120,7 +1131,7 @@ class ExecutorTest {
 
         assertThat(written(result).commands())
                 .as("the move may stand")
-                .containsExactly(new CommandResult.Unknown(move.id()));
+                .satisfiesExactly(each -> assertUnknown(each, move.id()));
     }
 
     @Test
@@ -1265,7 +1276,7 @@ class ExecutorTest {
 
         assertThat(result.commands())
                 .as("the move answered unknown")
-                .containsExactly(new CommandResult.Unknown(new CommandId("c1")));
+                .satisfiesExactly(each -> assertUnknown(each, new CommandId("c1")));
         assertThat(logged.toString(java.nio.charset.StandardCharsets.UTF_8))
                 .as("a log line naming the command, the failure's class and its words")
                 .contains("move/c1", "unknown", "IllegalStateException", "no node id for an issue")

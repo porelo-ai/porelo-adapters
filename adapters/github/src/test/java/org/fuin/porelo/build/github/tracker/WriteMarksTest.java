@@ -57,7 +57,8 @@ class WriteMarksTest {
                                 new Command.SetLabels(
                                         new CommandId("l"),
                                         ref(7),
-                                        new Members.Exactly<>(List.of("bug"))))));
+                                        new Members.Exactly<>(List.of("bug"))))),
+                Duration.ofMinutes(5));
 
         assertThat(readAgainAtTheNextPoll()).as("issues the next poll reads again").contains("I_7");
     }
@@ -85,7 +86,8 @@ class WriteMarksTest {
                                         new CommandId("c"),
                                         ref(7),
                                         new Members.Changed<IssueId>(
-                                                List.of(ref(8), ref(9)), List.of())))));
+                                                List.of(ref(8), ref(9)), List.of())))),
+                Duration.ofMinutes(5));
 
         assertThat(readAgainAtTheNextPoll())
                 .as("issues the next poll reads again")
@@ -114,7 +116,8 @@ class WriteMarksTest {
                                                         9))));
 
         scene.tracker.execute(
-                List.of(batch(new Command.MoveTo(new CommandId("m"), ref(7), "Done"))));
+                List.of(batch(new Command.MoveTo(new CommandId("m"), ref(7), "Done"))),
+                Duration.ofMinutes(5));
 
         assertThat(readAgainAtTheNextPoll()).as("issues the next poll reads again").contains("I_7");
     }

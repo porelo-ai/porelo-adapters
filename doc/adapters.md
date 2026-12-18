@@ -405,10 +405,17 @@ know reads the organization's definitions once more before it is refused; a colu
 cache does not know reads the board's fields anew. An issue of another organization than the project's is checked
 against that organization's definitions, read for the call, and read again at the next refresh.
 
+Each board has a line of its own to the one adapter process, so a call waits only for earlier calls of its own board,
+and a line that breaks off ends neither the process nor another board's call. The pace toward GitHub is shared by every
+board of a token. `execute` takes the longest time a call may last, counted from its arrival, the wait for the board
+included: when it ends nothing more is sent, and each command is answered as done, `NotSent` or `Unknown`. A write
+whose time is over before its turn answers `NotWritten` and sends nothing. Every other call ends after 300 seconds. The
+caller waits 30 seconds longer than the call's time before it gives the line up.
+
 `execute` never throws once its batches are sent: a batch whose result did not arrive has every command `Unknown`,
 and the caller reads before it writes again. Porelo's side, the installed tracker, reaches the adapter through
 Porelo's installed service, which starts the adapter again when its process ended. A call asked with `more` takes at
-most 1024 replies, one call at a time per tracker; while the tracker works the adapter sends a reply of nothing new
+most 1024 replies, one call at a time per line; while the tracker works the adapter sends a reply of nothing new
 at least every 10 seconds, so a read or batch of any length never waits longer than that for a reply. A result too
 large for one reply is sent without its issues, then with its failures' words cut; a reply never holds the lent
 token. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`

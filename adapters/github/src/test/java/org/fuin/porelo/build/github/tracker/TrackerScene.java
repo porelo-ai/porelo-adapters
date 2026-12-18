@@ -79,6 +79,16 @@ final class TrackerScene {
      * @param copies A test folder for the board's copies.
      */
     TrackerScene(final Path copies) {
+        this(copies, Duration.ofMinutes(5));
+    }
+
+    /**
+     * Shows the project to a tracker whose reads may take the time given.
+     *
+     * @param copies A test folder for the board's copies.
+     * @param length How long a read may take.
+     */
+    TrackerScene(final Path copies, final Duration length) {
         // A look that sees the board just changed, so every poll here reads the board and lists.
         for (int look = 0; look < 64; look++) {
             projects.lookAnswers.add(() -> look(java.time.Instant.now()));
@@ -118,7 +128,7 @@ final class TrackerScene {
                 new IssueCall.Maker(
                         web -> locked(GitHub.class, listing(rest), lock),
                         web -> locked(GitHubProjects.class, projects, lock),
-                        Duration.ofMinutes(5),
+                        length,
                         clock);
         tracker =
                 new GitHubIssueTracker(

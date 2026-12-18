@@ -149,7 +149,8 @@ class BoardEventsTest {
         settle();
         github.clearServed();
         github.faults().next(1, "GraphQL mutation", Fault.BAD_GATEWAY);
-        final List<BatchResult> written = tracker.execute(move(issue, column));
+        final List<BatchResult> written =
+                tracker.execute(move(issue, column), Duration.ofMinutes(5));
         github.faults().clear();
         final Map<String, Integer> asked = kinds();
         assertThat(commands(written))
@@ -174,7 +175,8 @@ class BoardEventsTest {
         settle();
         github.clearServed();
         github.faults().next(1, "GraphQL mutation", Fault.CUT);
-        final List<BatchResult> written = tracker.execute(move(issue, column));
+        final List<BatchResult> written =
+                tracker.execute(move(issue, column), Duration.ofMinutes(5));
         github.faults().clear();
         final Map<String, Integer> asked = kinds();
         assertThat(commands(written))
@@ -217,7 +219,8 @@ class BoardEventsTest {
                         "label write",
                         () ->
                                 tracker.execute(
-                                        List.of(new Batch(new BatchId("label"), List.of(label)))));
+                                        List.of(new Batch(new BatchId("label"), List.of(label))),
+                                        Duration.ofMinutes(5)));
         assertThat(commands(written))
                 .as("the label written")
                 .allMatch(each -> each instanceof CommandResult.Done);
@@ -248,7 +251,8 @@ class BoardEventsTest {
                                                                         new CommandId("c1"),
                                                                         before.ref(),
                                                                         "A comment of the event"
-                                                                                + " test"))))));
+                                                                                + " test")))),
+                                        Duration.ofMinutes(5)));
         assertThat(commands(written))
                 .as("the comment written")
                 .allMatch(each -> each instanceof CommandResult.Done);
@@ -343,7 +347,8 @@ class BoardEventsTest {
         final BoardContent whole = whole();
         final Issue issue = onBoard(whole, 3);
         settle();
-        final List<BatchResult> written = tracker.execute(move(issue, otherColumn(whole, issue)));
+        final List<BatchResult> written =
+                tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
         assertThat(commands(written))
                 .as("the move written")
                 .allMatch(each -> each instanceof CommandResult.Done);
@@ -404,7 +409,8 @@ class BoardEventsTest {
                                                         new CommandId("children"),
                                                         story.ref(),
                                                         new Members.Changed<IssueId>(
-                                                                List.of(made), List.of()))))));
+                                                                List.of(made), List.of()))))),
+                        Duration.ofMinutes(5));
         assertThat(written.getFirst())
                 .as("the batch under a story whose version came from the cache")
                 .isInstanceOf(BatchResult.Written.class);
@@ -519,7 +525,8 @@ class BoardEventsTest {
                                                                         new CommandId("move"),
                                                                         first.ref(),
                                                                         otherColumn(
-                                                                                whole, first)))))));
+                                                                                whole, first))))),
+                                        Duration.ofMinutes(5)));
         github.faults().clear();
         System.out.println("cut write answered: " + cut + " first held " + first.column());
         final List<CommandResult> told = commands(cut);
@@ -533,7 +540,10 @@ class BoardEventsTest {
         final List<BatchResult> later =
                 measured(
                         "write after the hold",
-                        () -> tracker.execute(move(second, otherColumn(whole, second))));
+                        () ->
+                                tracker.execute(
+                                        move(second, otherColumn(whole, second)),
+                                        Duration.ofMinutes(5)));
         assertThat(commands(later))
                 .as("the second write after the hold")
                 .allMatch(each -> each instanceof CommandResult.Done);
@@ -651,7 +661,8 @@ class BoardEventsTest {
         final Issue issue = onBoard(whole, 4);
         settle();
         github.clearServed();
-        final List<BatchResult> written = tracker.execute(move(issue, otherColumn(whole, issue)));
+        final List<BatchResult> written =
+                tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
         final Map<String, Integer> asked = kinds();
         assertThat(commands(written))
                 .as("the move written")
@@ -715,7 +726,8 @@ class BoardEventsTest {
                                                         new CommandId("order"),
                                                         story.ref(),
                                                         new Members.Exactly<IssueId>(
-                                                                List.of(second, first)))))));
+                                                                List.of(second, first)))))),
+                        Duration.ofMinutes(5));
         assertThat(commands(written))
                 .as("the reorder written")
                 .allMatch(each -> each instanceof CommandResult.Done);
@@ -782,7 +794,7 @@ class BoardEventsTest {
                                                         own.ref(),
                                                         Members.add(lib.ref()))))));
         for (final List<Batch> write : writes) {
-            final List<BatchResult> results = tracker.execute(write);
+            final List<BatchResult> results = tracker.execute(write, Duration.ofMinutes(5));
             System.out.println("cross-repository write: " + results);
             assertThat(commands(results))
                     .as("each command of " + write.getFirst().id() + " answered as written")
@@ -866,7 +878,7 @@ class BoardEventsTest {
                                                         own.ref(),
                                                         Members.add(lib))))));
         for (final List<Batch> write : writes) {
-            final List<BatchResult> results = tracker.execute(write);
+            final List<BatchResult> results = tracker.execute(write, Duration.ofMinutes(5));
             System.out.println("off-board write: " + results);
             assertThat(commands(results))
                     .as("each command of " + write.getFirst().id() + " answered as written")
@@ -905,7 +917,8 @@ class BoardEventsTest {
                                                         new CommandId("s1"),
                                                         story.ref(),
                                                         new Members.Exactly<IssueId>(
-                                                                List.of(other.ref())))))));
+                                                                List.of(other.ref())))))),
+                        Duration.ofMinutes(5));
         assertThat(commands(taken))
                 .as("the list set")
                 .allMatch(CommandResult.Done.class::isInstance);
@@ -927,7 +940,8 @@ class BoardEventsTest {
                                                 new Command.SetParent(
                                                         new CommandId("p1"),
                                                         other.ref(),
-                                                        child.ref())))));
+                                                        child.ref())))),
+                        Duration.ofMinutes(5));
         assertThat(commands(moved))
                 .as("the parent set")
                 .allMatch(CommandResult.Done.class::isInstance);
@@ -993,7 +1007,8 @@ class BoardEventsTest {
                                                         new Members.Exactly<IssueId>(
                                                                 List.of(
                                                                         top.get(1).ref(),
-                                                                        top.get(2).ref())))))));
+                                                                        top.get(2).ref())))))),
+                        Duration.ofMinutes(5));
         assertThat(commands(set))
                 .as("the story's list set")
                 .allMatch(CommandResult.Done.class::isInstance);
@@ -1008,7 +1023,9 @@ class BoardEventsTest {
     private void assertLeftAnswered(
             final Story story, final Command.SetChildren take, final List<IssueRef> stays) {
         final List<BatchResult> taken =
-                tracker.execute(List.of(new Batch(new BatchId("take"), List.of(take))));
+                tracker.execute(
+                        List.of(new Batch(new BatchId("take"), List.of(take))),
+                        Duration.ofMinutes(5));
         assertThat(commands(taken))
                 .as("the list set")
                 .allMatch(CommandResult.Done.class::isInstance);

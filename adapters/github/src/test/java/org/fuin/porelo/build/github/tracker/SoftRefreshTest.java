@@ -378,7 +378,7 @@ class SoftRefreshTest {
                         .findFirst()
                         .orElseThrow();
         answerMove(scene);
-        assertThat(scene.tracker.execute(List.of(move("first", 1, "Done"))))
+        assertThat(scene.tracker.execute(List.of(move("first", 1, "Done")), Duration.ofMinutes(5)))
                 .as("the first own write")
                 .singleElement()
                 .isInstanceOf(BatchResult.Written.class);
@@ -403,7 +403,8 @@ class SoftRefreshTest {
                                                         new CommandId("m2"),
                                                         new IssueRef(
                                                                 TrackerScene.REPOSITORY + "#1"),
-                                                        "Todo")))));
+                                                        "Todo")))),
+                        Duration.ofMinutes(5));
 
         assertThat(second)
                 .as("the other person's move seen before the second write")
@@ -494,7 +495,8 @@ class SoftRefreshTest {
                                                         new CommandId("m"),
                                                         new IssueRef(
                                                                 TrackerScene.REPOSITORY + "#1"),
-                                                        "Done")))));
+                                                        "Done")))),
+                        Duration.ofMinutes(5));
         assertThat(written)
                 .as("the move written")
                 .singleElement()

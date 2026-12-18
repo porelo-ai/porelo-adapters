@@ -164,7 +164,8 @@ class GitHubStandInTest {
                                                 new Command.MoveTo(
                                                         new CommandId("m1"),
                                                         issue.ref(),
-                                                        column)))));
+                                                        column)))),
+                        Duration.ofMinutes(5));
         final Changes changes = tracker.read(new View.ChangedSince(whole.token()));
         final BoardContent reloaded = tracker.read(new View.Reload());
 

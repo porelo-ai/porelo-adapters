@@ -333,7 +333,10 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of one move",
-                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+                            () ->
+                                    rig.tracker.execute(
+                                            moves(List.of(issue), List.of(status)),
+                                            Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final var poll = rig.measure("poll after the write", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
@@ -411,12 +414,15 @@ class GitHubBoardScaleTest {
                                                     forty,
                                                     forty.stream()
                                                             .map(ScaleRig::otherStatus)
-                                                            .toList())));
+                                                            .toList()),
+                                            Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final var story =
                     rig.measure(
                             "a story and five sub-issues made on the board",
-                            () -> rig.tracker.execute(story(SCOPES.getFirst())));
+                            () ->
+                                    rig.tracker.execute(
+                                            story(SCOPES.getFirst()), Duration.ofMinutes(5)));
             final List<String> made = made(story.get());
             final var poll = rig.measure("poll after the story", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
@@ -503,7 +509,8 @@ class GitHubBoardScaleTest {
             rig.prepare(
                     () ->
                             rig.tracker.execute(
-                                    moves(List.of(issue), List.of(ScaleRig.otherStatus(issue)))));
+                                    moves(List.of(issue), List.of(ScaleRig.otherStatus(issue))),
+                                    Duration.ofMinutes(5)));
             // The planner's next poll comes a poll interval later, past the time GitHub's filter
             // may lag, so it takes the write's project time for good.
             rig.advance(LATER);
@@ -585,7 +592,10 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of one move, its mutation cut",
-                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+                            () ->
+                                    rig.tracker.execute(
+                                            moves(List.of(issue), List.of(status)),
+                                            Duration.ofMinutes(5)));
             rig.github.faults().clear();
             final String outcome = outcome(write);
             final boolean cut =
@@ -651,7 +661,10 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of one move after the options were set anew",
-                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+                            () ->
+                                    rig.tracker.execute(
+                                            moves(List.of(issue), List.of(status)),
+                                            Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final var poll = rig.measure("poll after the write", () -> rig.poll(held));
             final @Nullable String shown = shownStatus(poll.get(), issue.ref().value());
@@ -712,7 +725,7 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of a move expecting the old status",
-                            () -> rig.tracker.execute(List.of(guarded)));
+                            () -> rig.tracker.execute(List.of(guarded), Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final ScaleRig.Step step = write.step();
             final boolean conflict =
@@ -747,7 +760,10 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of one move whose option is gone",
-                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+                            () ->
+                                    rig.tracker.execute(
+                                            moves(List.of(issue), List.of(status)),
+                                            Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final ScaleRig.Step step = write.step();
             rig.target(
@@ -786,7 +802,10 @@ class GitHubBoardScaleTest {
             final var write =
                     rig.measure(
                             "execute of one move, its mutation cut",
-                            () -> rig.tracker.execute(moves(List.of(issue), List.of(status))));
+                            () ->
+                                    rig.tracker.execute(
+                                            moves(List.of(issue), List.of(status)),
+                                            Duration.ofMinutes(5)));
             rig.github.faults().clear();
             final String outcome = outcome(write);
             final ScaleRig.Step step = write.step();
@@ -1076,7 +1095,8 @@ class GitHubBoardScaleTest {
                                             high)));
             final var write =
                     rig.measure(
-                            "execute of one Priority", () -> rig.tracker.execute(List.of(batch)));
+                            "execute of one Priority",
+                            () -> rig.tracker.execute(List.of(batch), Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final ScaleRig.Step step = write.step();
             final var poll = rig.measure("poll after the write", () -> rig.poll(held));

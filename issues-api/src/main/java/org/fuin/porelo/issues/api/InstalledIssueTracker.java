@@ -48,9 +48,9 @@ import org.jspecify.annotations.Nullable;
  * connection whose replies can no longer be told apart is closed.
  *
  * <p>A call takes at most {@link #MOST_REPLIES} replies, each within the time for one reply, and
- * over a connection of its own no longer than {@link #MOST_CALL} in all; an adapter that answers
- * beyond either is cut off. The adapter sends a reply of nothing new while its tracker works, so a
- * long read or batch never waits longer than that for a reply.
+ * over a connection of its own no longer than its own time and {@link #HANGS} in all; an adapter
+ * that answers beyond either is cut off. The adapter sends a reply of nothing new while its tracker
+ * works, so a long read or batch never waits longer than that for a reply.
  *
  * <p>One call at a time: a call waits for the one before it on the same tracker, since the replies
  * of two calls on one connection could not be told apart.
@@ -74,8 +74,18 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
      */
     static final int MOST_REPLIES = 1024;
 
-    /** The longest a call over a connection of its own may take in all. */
-    static final Duration MOST_CALL = Duration.ofMinutes(15);
+    /** How long the adapter takes at most for a read, all its requests together. */
+    static final Duration READ = Duration.ofSeconds(300);
+
+    /** What a call is given beyond its own time before its adapter counts as hanging. */
+    static final Duration HANGS = Duration.ofSeconds(30);
+
+    /** The longest a read may take in all. */
+    private static final Duration MOST_READ = READ.plus(HANGS);
+
+    /** Why a command whose result did not arrive is not known. */
+    private static final Failure NO_ANSWER =
+            new Failure.Unreachable("The adapter's answer to the write did not arrive");
 
     private final Line line;
 
@@ -86,6 +96,10 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
     private final BoardRef board;
 
     private final Duration eachReply;
+
+    private final Duration mostRead;
+
+    private final Duration hangs;
 
     /**
      * Reaches a board with the default time for each reply.
@@ -112,7 +126,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             final Access access,
             final BoardRef board,
             final Duration eachReply) {
-        this(connection(client, MOST_CALL), access, board, eachReply, MOST_REPLIES);
+        this(connection(client), access, board, eachReply, MOST_READ, HANGS, MOST_REPLIES);
     }
 
     /**
@@ -122,6 +136,8 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
      * @param access where the tracker is and the token lent
      * @param board the board
      * @param eachReply how long the adapter may take for each reply
+     * @param mostRead how long a read may take in all
+     * @param hangs what a write is given beyond its own time
      * @param mostReplies the most replies one call takes
      */
     InstalledIssueTracker(
@@ -129,11 +145,15 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             final Access access,
             final BoardRef board,
             final Duration eachReply,
+            final Duration mostRead,
+            final Duration hangs,
             final int mostReplies) {
         this.line = line;
         this.access = access;
         this.board = board;
         this.eachReply = eachReply;
+        this.mostRead = mostRead;
+        this.hangs = hangs;
         this.mostReplies = mostReplies;
     }
 
@@ -164,6 +184,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
          * @param token the token lent, which no message may hold
          * @param write whether the call may write
          * @param eachReply how long the adapter may take for each reply
+         * @param total how long all replies together may take, looked at with each reply
          * @param mostReplies the most replies taken
          * @param each takes each reply; what it throws ends the call
          */
@@ -173,6 +194,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 String token,
                 boolean write,
                 Duration eachReply,
+                Duration total,
                 int mostReplies,
                 Consumer<Map<String, Object>> each);
 
@@ -184,10 +206,9 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
      * A line over one connection, which closes with it.
      *
      * @param client the connection
-     * @param most the longest a call may take in all
      * @return the line
      */
-    static Line connection(final VarlinkClient client, final Duration most) {
+    static Line connection(final VarlinkClient client) {
         return new Line() {
             @Override
             public Map<String, Object> call(
@@ -205,9 +226,10 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                     final String token,
                     final boolean write,
                     final Duration eachReply,
+                    final Duration total,
                     final int mostReplies,
                     final Consumer<Map<String, Object>> each) {
-                final long end = System.nanoTime() + most.toNanos();
+                final long end = System.nanoTime() + total.toNanos();
                 final int[] taken = {0};
                 client.callMore(
                         method,
@@ -222,7 +244,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                             if (System.nanoTime() - end > 0) {
                                 throw new BuildReaderException(
                                         "The adapter's answer took longer than "
-                                                + most.toSeconds()
+                                                + total.toSeconds()
                                                 + " seconds");
                             }
                             each.accept(reply);
@@ -269,8 +291,10 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
      * {@link CommandResult.Unknown}, since the adapter may have written it.
      */
     @Override
-    public synchronized List<BatchResult> execute(final List<Batch> batches) {
+    public synchronized List<BatchResult> execute(
+            final List<Batch> batches, final Duration within) {
         final Map<String, Object> parameters = parameters();
+        parameters.put("withinMillis", IssuesWire.withinMillis(within));
         final List<Object> sent = new ArrayList<>();
         for (final Batch each : batches) {
             sent.add(IssuesWire.batch(each));
@@ -285,6 +309,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                     access.token(),
                     true,
                     eachReply,
+                    within.plus(hangs),
                     mostReplies,
                     reply -> {
                         if (ended[0]) {
@@ -361,6 +386,12 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                                 case CommandResult.Failed failed ->
                                         new CommandResult.Failed(
                                                 failed.command(), scrubbed(failed.why()));
+                                case CommandResult.Unknown unknown ->
+                                        new CommandResult.Unknown(
+                                                unknown.command(),
+                                                scrubbed(unknown.why()),
+                                                unknown.lookedUp(),
+                                                unknown.matches());
                                 default -> each;
                             });
                 }
@@ -549,6 +580,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
                 access.token(),
                 false,
                 eachReply,
+                mostRead,
                 mostReplies,
                 reply -> {
                     if (!replies.isEmpty() && !IssuesWire.flag(replies.getLast(), "continues")) {
@@ -587,7 +619,7 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
         for (final Batch batch : batches) {
             final List<CommandResult> commands = new ArrayList<>();
             for (final Command command : batch.commands()) {
-                commands.add(new CommandResult.Unknown(command.id()));
+                commands.add(new CommandResult.Unknown(command.id(), NO_ANSWER));
             }
             results.add(
                     new BatchResult.Written(batch.id(), commands, Map.of(), Map.of(), List.of()));

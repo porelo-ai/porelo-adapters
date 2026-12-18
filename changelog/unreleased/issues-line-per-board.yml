@@ -1,0 +1,2 @@
+title: "Calls to the installed issues adapter for different boards no longer wait for each other, and a write takes its longest time as a parameter and tells what became of each command when it runs out."
+type: changed

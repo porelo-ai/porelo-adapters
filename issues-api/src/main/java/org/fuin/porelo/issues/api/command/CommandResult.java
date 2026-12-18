@@ -1,5 +1,6 @@
 package org.fuin.porelo.issues.api.command;
 
+import java.util.List;
 import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.model.CommandId;
 
@@ -45,12 +46,33 @@ public sealed interface CommandResult {
     record Failed(CommandId command, Failure why) implements CommandResult {}
 
     /**
-     * Sent, and no answer came: it may stand or not. The batch's issues show it where they could be
-     * read; a {@code CreateIssue} or an {@code AddComment} is never sent again unseen.
+     * Sent, and whether it stands is not known. Looked up to the end, it is never sent again by the
+     * caller; otherwise the caller settles it by reading the tracker first.
      *
      * @param command the command
+     * @param why why it is not known, in the tracker's words where there are any
+     * @param lookedUp whether the tracker was asked to the end what became of it
+     * @param matches the references of the issues or comments it may have made, when several match;
+     *     else empty
      */
-    record Unknown(CommandId command) implements CommandResult {}
+    record Unknown(CommandId command, Failure why, boolean lookedUp, List<String> matches)
+            implements CommandResult {
+
+        /** Copies the matches. */
+        public Unknown {
+            matches = List.copyOf(matches);
+        }
+
+        /**
+         * One whose lookup did not end, or that nobody looked up.
+         *
+         * @param command the command
+         * @param why why it is not known
+         */
+        public Unknown(final CommandId command, final Failure why) {
+            this(command, why, false, List.of());
+        }
+    }
 
     /**
      * Not sent, since a command before it failed or its outcome is unknown.

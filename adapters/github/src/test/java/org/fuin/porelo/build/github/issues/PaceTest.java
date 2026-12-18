@@ -423,6 +423,24 @@ class PaceTest {
     }
 
     @Test
+    void theWritesOfTwoBoardsUnderOneTokenShareOneBurstAndOneSecondBetween() {
+        // Harm: two boards written side by side send twice what GitHub allows, which then refuses
+        // both.
+        final IssueCall other = call(WEB, "token-a", NOW.plus(Duration.ofDays(1)));
+        for (int write = 0; write < 5; write++) {
+            pace.write(call, sending, false);
+            pace.withLimits(LimitFactors.DEFAULT).write(other, sending, false);
+        }
+
+        assertThat(sent.stream().filter(NOW::equals).count())
+                .as("writes of both that went at once")
+                .isEqualTo(Pace.BURST);
+        assertThat(sent.getLast())
+                .as("the tenth of both, a second after each one before it")
+                .isEqualTo(NOW.plusSeconds(5));
+    }
+
+    @Test
     void theBurstFillsAgainWhileThePaceStandsIdle() {
         // Harm: a pace that never forgets its last writes, keeping every later move waiting.
         for (int write = 0; write < 8; write++) {

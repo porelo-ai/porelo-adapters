@@ -83,7 +83,8 @@ class NotLoadedTest {
                                                 new Command.MoveTo(
                                                         new CommandId("c"),
                                                         new IssueRef(REPOSITORY + "#1"),
-                                                        "Done")))));
+                                                        "Done")))),
+                        java.time.Duration.ofMinutes(5));
 
         assertThat(results).as("one answer").hasSize(1);
         assertThat(results.getFirst()).as("not written").isInstanceOf(BatchResult.NotWritten.class);

@@ -181,7 +181,7 @@ final class Outcomes {
         for (final Result part : parts) {
             switch (part.kind()) {
                 case UNKNOWN -> {
-                    return new CommandResult.Unknown(command);
+                    return new CommandResult.Unknown(command, unclear(part));
                 }
                 case SAVED -> {
                     saved = true;
@@ -212,6 +212,12 @@ final class Outcomes {
                 : sent
                         ? new CommandResult.Failed(command, first)
                         : new CommandResult.NotSent(command);
+    }
+
+    /** Why an unknown part is not known, in GitHub's words where its answer had any. */
+    private static Failure unclear(final Result part) {
+        return new Failure.Unreachable(
+                Objects.requireNonNullElse(part.cause(), "GitHub's answer does not tell."));
     }
 
     private static Failure failure(final ForgeIssuesRefused rate) {

@@ -249,7 +249,9 @@ final class IssuesExamples {
                 new CommandResult.Unchanged(new CommandId("c2")),
                 new CommandResult.Partly(new CommandId("c3"), why),
                 new CommandResult.Failed(new CommandId("c4"), why),
-                new CommandResult.Unknown(new CommandId("c5")),
+                new CommandResult.Unknown(new CommandId("c5"), why),
+                new CommandResult.Unknown(
+                        new CommandId("c7"), why, true, List.of("acme/app#15", "acme/app#16")),
                 new CommandResult.NotSent(new CommandId("c6")));
     }
 

@@ -59,6 +59,9 @@ import org.jspecify.annotations.Nullable;
  */
 final class IssuesWire {
 
+    /** The longest a write may be given. */
+    private static final Duration MOST_WITHIN = Duration.ofDays(1);
+
     private IssuesWire() {
         throw new UnsupportedOperationException("Utility class");
     }
@@ -137,6 +140,30 @@ final class IssuesWire {
         }
         return VarlinkNumbers.whole(value)
                 .orElseThrow(() -> malformed(name + " is no whole number"));
+    }
+
+    /**
+     * Writes how long a write may take.
+     *
+     * @param within the time
+     * @return its milliseconds, at least one
+     */
+    static long withinMillis(final Duration within) {
+        return Math.max(1, within.toMillis());
+    }
+
+    /**
+     * Reads how long a write may take.
+     *
+     * @param in the call's parameters
+     * @return the time
+     */
+    static Duration within(final Map<String, Object> in) {
+        final long millis = whole(in, "withinMillis");
+        if (millis < 1 || millis > MOST_WITHIN.toMillis()) {
+            throw malformed("withinMillis is not between 1 and " + MOST_WITHIN.toMillis());
+        }
+        return Duration.ofMillis(millis);
     }
 
     static @Nullable Long optionalWhole(final Map<String, Object> in, final String name) {
@@ -1296,7 +1323,12 @@ final class IssuesWire {
                 out.put("kind", "failed");
                 out.put("why", failure(failed.why()));
             }
-            case CommandResult.Unknown unknown -> out.put("kind", "unknown");
+            case CommandResult.Unknown unknown -> {
+                out.put("kind", "unknown");
+                out.put("why", failure(unknown.why()));
+                out.put("lookedUp", unknown.lookedUp());
+                out.put("matches", unknown.matches());
+            }
             case CommandResult.NotSent notSent -> out.put("kind", "notSent");
         }
         return out;
@@ -1317,7 +1349,12 @@ final class IssuesWire {
             case "unchanged" -> new CommandResult.Unchanged(command);
             case "partly" -> new CommandResult.Partly(command, failure(required(in, "why")));
             case "failed" -> new CommandResult.Failed(command, failure(required(in, "why")));
-            case "unknown" -> new CommandResult.Unknown(command);
+            case "unknown" ->
+                    new CommandResult.Unknown(
+                            command,
+                            failure(required(in, "why")),
+                            flag(in, "lookedUp"),
+                            texts(in, "matches"));
             case "notSent" -> new CommandResult.NotSent(command);
             default -> throw malformed("a command result of the kind " + shown(kind));
         };

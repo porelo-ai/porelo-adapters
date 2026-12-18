@@ -67,6 +67,8 @@ class IssuesServerTest {
 
         final List<List<Batch>> executed = new CopyOnWriteArrayList<>();
 
+        final List<Duration> given = new CopyOnWriteArrayList<>();
+
         Function<View<?>, Object> reads =
                 view -> {
                     throw new AssertionError("A read nobody expected: " + view);
@@ -85,8 +87,9 @@ class IssuesServerTest {
         }
 
         @Override
-        public List<BatchResult> execute(final List<Batch> batches) {
+        public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
             executed.add(batches);
+            given.add(within);
             return writes.apply(batches);
         }
     }
@@ -553,13 +556,17 @@ class IssuesServerTest {
         final List<BatchResult> results = IssuesExamples.batchResults();
         try (Rig rig = new Rig()) {
             rig.tracker.writes = sent -> results;
-            final List<BatchResult> answered = rig.tracker().execute(batches);
+            final List<BatchResult> answered =
+                    rig.tracker().execute(batches, Duration.ofMinutes(5));
             assertThat(answered)
                     .as("a written, an empty written, a conflict and two not written batches")
                     .isEqualTo(results);
             assertThat(rig.tracker.executed)
                     .as("the tracker was given the batches as the caller built them")
                     .containsExactly(batches);
+            assertThat(rig.tracker.given)
+                    .as("the tracker was given the time the caller gave")
+                    .containsExactly(Duration.ofMinutes(5));
         }
     }
 
@@ -573,7 +580,7 @@ class IssuesServerTest {
                     sent -> {
                         throw new IllegalStateException("The tracker broke with " + TOKEN);
                     };
-            final BatchResult result = rig.tracker().execute(batch);
+            final BatchResult result = rig.tracker().execute(batch, Duration.ofMinutes(5));
             assertThat(result)
                     .as("every command is unknown, nothing is claimed of what was written")
                     .isInstanceOfSatisfying(
@@ -803,7 +810,9 @@ class IssuesServerTest {
             try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
                 final InstalledIssueTracker installed =
                         new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE);
-                assertThat(installed.execute(List.of(IssuesExamples.batch("b1"))))
+                assertThat(
+                                installed.execute(
+                                        List.of(IssuesExamples.batch("b1")), Duration.ofMinutes(5)))
                         .as("a write by a task is claimed written nowhere")
                         .singleElement()
                         .isInstanceOfSatisfying(
@@ -855,7 +864,10 @@ class IssuesServerTest {
             assertThatThrownBy(() -> tracker.read(new View.Labels(new ScopeRef("a/b"))))
                     .as("labels are left out")
                     .isInstanceOf(FunctionNotSupported.class);
-            assertThatThrownBy(() -> tracker.execute(IssuesExamples.batch("b1")))
+            assertThatThrownBy(
+                            () ->
+                                    tracker.execute(
+                                            IssuesExamples.batch("b1"), Duration.ofMinutes(5)))
                     .as("execute is left out")
                     .isInstanceOf(FunctionNotSupported.class);
             assertThat(rig.opened).as("no tracker was opened for any of them").isEmpty();
@@ -901,6 +913,17 @@ class IssuesServerTest {
                                     assertThat(ex.getParameters())
                                             .as("it names the parameter")
                                             .isEqualTo(Map.of("parameter", "batches")));
+            final Map<String, Object> noTime = parameters();
+            noTime.put("batches", List.of(IssuesWire.batch(IssuesExamples.batch("b1"))));
+            noTime.put("withinMillis", 0);
+            assertThatThrownBy(() -> client.call(IFACE + ".Execute", noTime))
+                    .as("a write given no time")
+                    .isInstanceOfSatisfying(
+                            VarlinkException.class,
+                            ex ->
+                                    assertThat(ex.getParameters())
+                                            .as("it names the parameter")
+                                            .isEqualTo(Map.of("parameter", "withinMillis")));
             final Map<String, Object> badSince = parameters();
             badSince.put("since", "line\nbreak");
             assertThatThrownBy(() -> client.call(IFACE + ".ChangedSince", badSince))

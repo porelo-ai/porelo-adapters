@@ -130,7 +130,8 @@ class SameVersionTest {
                                                         ref(2),
                                                         new Members.Changed<IssueId>(
                                                                 List.of(ref(4)),
-                                                                List.of(ref(3))))))));
+                                                                List.of(ref(3))))))),
+                        java.time.Duration.ofMinutes(5));
 
         assertThat(answered.onBoard()).as("an archived item counts as no item").isFalse();
         assertThat(written)
@@ -204,7 +205,8 @@ class SameVersionTest {
                                                         new CommandId("s"),
                                                         ref(1),
                                                         new Members.Changed<IssueId>(
-                                                                List.of(ref(4)), List.of()))))));
+                                                                List.of(ref(4)), List.of()))))),
+                        java.time.Duration.ofMinutes(5));
 
         assertThat(answered.blockedBy()).as("the closed blocker that is no item").isEmpty();
         assertThat(written)
@@ -250,7 +252,8 @@ class SameVersionTest {
                                                         new CommandId("s"),
                                                         seven,
                                                         new Members.Changed<IssueId>(
-                                                                List.of(ref(4)), List.of()))))));
+                                                                List.of(ref(4)), List.of()))))),
+                        java.time.Duration.ofMinutes(5));
 
         assertThat(answered.blockedBy()).as("the closed blocker that is no item").isEmpty();
         assertThat(written)

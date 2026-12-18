@@ -15,6 +15,10 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.function.Supplier;
 import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.build.github.tracker.TrackerScene.Built;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -24,6 +28,12 @@ import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.TrackerException;
+import org.fuin.porelo.issues.api.command.Batch;
+import org.fuin.porelo.issues.api.command.BatchResult;
+import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.model.BatchId;
+import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.CommandId;
 import org.fuin.porelo.issues.api.model.Comment;
 import org.fuin.porelo.issues.api.model.Field;
 import org.fuin.porelo.issues.api.model.FieldName;
@@ -367,6 +377,105 @@ class GitHubIssueTrackerTest {
         assertThat(comments).as("every comment").hasSize(150);
         assertThat(comments.getFirst().text()).as("oldest first").isEqualTo("comment 0");
         assertThat(scene.rest.calls("issueComments")).as("one request per hundred").hasSize(2);
+        assertThat(scene.rest.deadlines)
+                .as("every page read by the one limit of the call")
+                .hasSize(1);
+    }
+
+    /** A call that holds the board at its look until it is let go. */
+    private static final class Holding {
+
+        private final CountDownLatch here = new CountDownLatch(1);
+
+        private final CountDownLatch go = new CountDownLatch(1);
+
+        private final FutureTask<Changes> call;
+
+        Holding(final TrackerScene scene, final ChangeToken since) {
+            final Supplier<GitHubGraphQl.Look> look = scene.projects.lookAnswers.poll();
+            scene.projects.lookAnswers.addFirst(
+                    () -> {
+                        here.countDown();
+                        try {
+                            go.await();
+                        } catch (final InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return look.get();
+                    });
+            call = new FutureTask<>(() -> scene.tracker.read(new View.ChangedSince(since)));
+            Thread.ofPlatform().daemon().start(call);
+        }
+
+        /** Runs a call of the same board that waits for this one past its own time. */
+        <T> FutureTask<T> letPass(final Callable<T> waiting, final Duration time) throws Exception {
+            here.await();
+            final FutureTask<T> second = new FutureTask<>(waiting);
+            final Thread thread = Thread.ofPlatform().daemon().start(second);
+            while (thread.getState() != Thread.State.BLOCKED) {
+                assertThat(second.isDone()).as("the second call waits for the board").isFalse();
+                Thread.onSpinWait();
+            }
+            final Instant over = Instant.now().plus(time);
+            while (Instant.now().isBefore(over)) {
+                Thread.sleep(5);
+            }
+            go.countDown();
+            call.get();
+            return second;
+        }
+    }
+
+    @Test
+    void aWriteWhoseTimePassedWhileItWaitedForTheBoardSendsNothing() throws Exception {
+        // Harm: a write nobody waits for any more is written after its caller judged it lost and
+        // wrote it again.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        final ChangeToken since = scene.tracker.read(new View.WholeBoard()).token();
+        final Duration time = Duration.ofMillis(50);
+        final Batch batch =
+                new Batch(
+                        new BatchId("late"),
+                        List.of(new Command.SetTitle(new CommandId("c1"), ref(1), "Late")));
+
+        final BatchResult result =
+                new Holding(scene, since)
+                        .letPass(() -> scene.tracker.execute(batch, time), time)
+                        .get();
+
+        assertThat(scene.projects.calls)
+                .as("no write went to GitHub")
+                .noneMatch(each -> each.method().startsWith("changeIssues"));
+        assertThat(result)
+                .as("the batch answered not written, its time over")
+                .isInstanceOfSatisfying(
+                        BatchResult.NotWritten.class,
+                        not -> assertThat(not.why()).isInstanceOf(Failure.Unreachable.class));
+    }
+
+    @Test
+    void aReadWhoseTimePassedWhileItWaitedForTheBoardAsksNothing() throws Exception {
+        // Harm: reads their callers gave up go on one after the other and hold the board.
+        final Duration time = Duration.ofMillis(500);
+        final TrackerScene scene = new TrackerScene(copies, time);
+        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        final ChangeToken since = scene.tracker.read(new View.WholeBoard()).token();
+        scene.projects.calls.clear();
+
+        final FutureTask<Changes> second =
+                new Holding(scene, since)
+                        .letPass(() -> scene.tracker.read(new View.ChangedSince(since)), time);
+
+        assertThat(
+                        catchThrowableOfType(
+                                        java.util.concurrent.ExecutionException.class, second::get)
+                                .getCause())
+                .as("the read answered unreachable, its time over")
+                .isInstanceOfSatisfying(
+                        TrackerException.class,
+                        e -> assertThat(e.failure()).isInstanceOf(Failure.Unreachable.class));
+        assertThat(scene.projects.calls("look")).as("only the first call looked").hasSize(1);
     }
 
     @Test

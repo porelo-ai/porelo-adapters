@@ -180,6 +180,7 @@ public final class GitHubIssueTracker implements IssueTracker {
     @SuppressWarnings("unchecked")
     public <R> R read(final View<R> view, final Progress progress) {
         final ForgeAccess access = lent.get();
+        final Instant until = calls.clock().instant().plus(calls.length());
         final String about =
                 switch (view) {
                     case View.Comments comments -> comments.issue().value();
@@ -190,13 +191,14 @@ public final class GitHubIssueTracker implements IssueTracker {
             return (R)
                     switch (view) {
                         case View.BoardSchema schema -> schema(access);
-                        case View.WholeBoard whole -> wholeBoard(access, progress);
-                        case View.Reload reload -> reload(access, progress);
+                        case View.WholeBoard whole -> wholeBoard(access, until, progress);
+                        case View.Reload reload -> reload(access, until, progress);
                         case View.Unlisted unlisted -> unlisted(access, progress);
-                        case View.Issues named -> named(access, named, progress);
-                        case View.ChangedSince changed -> changedSince(access, changed.since());
-                        case View.Comments comments -> comments(access, comments);
-                        case View.Labels labels -> labels(access, labels);
+                        case View.Issues named -> named(access, until, named, progress);
+                        case View.ChangedSince changed ->
+                                changedSince(access, until, changed.since());
+                        case View.Comments comments -> comments(access, until, comments);
+                        case View.Labels labels -> labels(access, until, labels);
                     };
         } catch (final RuntimeException e) {
             throw Failures.of(e, about, access.token());
@@ -204,14 +206,15 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     @Override
-    public List<BatchResult> execute(final List<Batch> batches) {
+    public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
         final ForgeAccess access = lent.get();
+        final Instant until = calls.clock().instant().plus(within);
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         // One refresh or write of a board at a time, so each checks against the board as it is.
         synchronized (cache.refreshing()) {
             try {
-                return write(access, key, cache, batches);
+                return write(access, key, cache, batches, until);
             } finally {
                 caches.save(key, cache);
             }
@@ -223,11 +226,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             final ForgeAccess access,
             final Caches.Key key,
             final Cache cache,
-            final List<Batch> batches) {
+            final List<Batch> batches,
+            final Instant until) {
         final IssueCall call;
         final ProjectFieldsRead fields;
         try {
-            call = calls.start(access);
+            call = started(access, until);
             final References.Project project = References.project(board.value());
             if (!cache.loaded()) {
                 // Only a whole read fills the cache; the caller reads the board whole and sends
@@ -266,6 +270,7 @@ public final class GitHubIssueTracker implements IssueTracker {
                                     + " at "
                                     + (e.getStackTrace().length == 0 ? "?" : e.getStackTrace()[0]))
                             .replace(access.token(), "<token>"));
+            final Failure why = new Failure.Internal("The adapter failed after it began to write");
             final List<BatchResult> unknown = new ArrayList<>();
             for (final Batch batch : batches) {
                 unknown.add(
@@ -273,7 +278,9 @@ public final class GitHubIssueTracker implements IssueTracker {
                                 batch.id(),
                                 batch.commands().stream()
                                         .<CommandResult>map(
-                                                command -> new CommandResult.Unknown(command.id()))
+                                                command ->
+                                                        new CommandResult.Unknown(
+                                                                command.id(), why))
                                         .toList(),
                                 Map.of(),
                                 Map.of(),
@@ -283,14 +290,15 @@ public final class GitHubIssueTracker implements IssueTracker {
         }
     }
 
-    private BoardContent wholeBoard(final ForgeAccess access, final Progress progress) {
+    private BoardContent wholeBoard(
+            final ForgeAccess access, final Instant until, final Progress progress) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
             // The cache, from this process or from its file after a restart, is the source: it
             // answers alone, and GitHub is asked only by a poll's soft refresh or before a write.
             if (!cache.loaded()) {
-                hardRefresh(access, key, cache, "no cache was held", progress);
+                hardRefresh(started(access, until), key, cache, "no cache was held", progress);
             }
             // The answer's token is a cache time handed out, kept in the file for a restart.
             final BoardContent answer = cache.board();
@@ -300,16 +308,36 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     /** A person's reload: the cache thrown away and the board read anew. */
-    private BoardContent reload(final ForgeAccess access, final Progress progress) {
+    private BoardContent reload(
+            final ForgeAccess access, final Instant until, final Progress progress) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
-            hardRefresh(access, key, cache, "a reload was asked", progress);
+            hardRefresh(started(access, until), key, cache, "a reload was asked", progress);
             final BoardContent answer = cache.board();
             // The answer's token is the latest time handed out, which the file keeps too.
             caches.save(key, cache);
             return answer;
         }
+    }
+
+    /**
+     * Starts a call that ends at the moment given, counted from its arrival, so one that waited for
+     * another call of the board has only what is left.
+     *
+     * @throws TrackerException When that moment has passed: its caller waits no more, and nothing
+     *     is asked or written for it.
+     */
+    private IssueCall started(final ForgeAccess access, final Instant until) {
+        final Duration left = Duration.between(calls.clock().instant(), until);
+        if (!left.isPositive()) {
+            throw new TrackerException(
+                    new Failure.Unreachable(
+                            "The call's time passed while it waited for another call of "
+                                    + board.value()
+                                    + "; nothing was sent"));
+        }
+        return calls.start(access, left);
     }
 
     /** {@return the project and credential a call's cache belongs to} */
@@ -320,13 +348,12 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     /** Reads the project anew into its cache and writes the cache's file. */
     private void hardRefresh(
-            final ForgeAccess access,
+            final IssueCall call,
             final Caches.Key key,
             final Cache cache,
             final String cause,
             final Progress progress) {
-        final IssueCall call = calls.start(access);
-        final long started = System.nanoTime();
+        final long began = System.nanoTime();
         // One refresh of a cache at a time; it is reentrant for a poll that finds no cache.
         synchronized (cache.refreshing()) {
             HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
@@ -336,7 +363,7 @@ public final class GitHubIssueTracker implements IssueTracker {
                 "github cache: hard refresh of "
                         + board.value()
                         + " in "
-                        + (System.nanoTime() - started) / 1_000_000
+                        + (System.nanoTime() - began) / 1_000_000
                         + " ms, because "
                         + cause);
     }
@@ -366,7 +393,8 @@ public final class GitHubIssueTracker implements IssueTracker {
         return loaded(key(access)).schema();
     }
 
-    private Changes changedSince(final ForgeAccess access, final ChangeToken since) {
+    private Changes changedSince(
+            final ForgeAccess access, final Instant until, final ChangeToken since) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         // One refresh of a board at a time, so a poll and a write never read the same change twice.
@@ -378,7 +406,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Map<org.fuin.porelo.issues.api.model.ScopeRef, org.fuin.porelo.issues.api.Failure>
                     failed =
                             SoftRefresh.run(
-                                    calls.start(access),
+                                    started(access, until),
                                     pace,
                                     References.project(board.value()),
                                     cache);
@@ -395,27 +423,32 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     private org.fuin.porelo.issues.api.view.IssueSet named(
-            final ForgeAccess access, final View.Issues view, final Progress progress) {
+            final ForgeAccess access,
+            final Instant until,
+            final View.Issues view,
+            final Progress progress) {
         final org.fuin.porelo.issues.api.view.@Nullable IssueSet cached =
                 loaded(key(access)).named(view.refs(), view.with());
         if (cached != null) {
             return cached;
         }
         // An issue the cache does not hold, or one an unclear write left, is read from GitHub.
-        final IssueCall call = calls.start(access);
+        final IssueCall call = started(access, until);
         final ProjectFieldsRead look =
                 ProjectFieldsRead.read(call, References.project(board.value()), pace);
         return RelatedReads.read(
                 named, call, look, view, progress, loaded(key(access))::linksAsHeld);
     }
 
-    private List<Comment> comments(final ForgeAccess access, final View.Comments view) {
+    private List<Comment> comments(
+            final ForgeAccess access, final Instant until, final View.Comments view) {
+        // One call for every page, so the whole read ends by its one limit.
+        final IssueCall call = started(access, until);
         final List<Comment> answer = new ArrayList<>();
         @Nullable String cursor = null;
         do {
             final CommentPage page =
-                    texts.comments(
-                            calls.start(access), References.issue(view.issue().value()), cursor);
+                    texts.comments(call, References.issue(view.issue().value()), cursor);
             for (final TrackerComment comment : page.comments()) {
                 final @Nullable String author = comment.author();
                 answer.add(
@@ -431,10 +464,11 @@ public final class GitHubIssueTracker implements IssueTracker {
         return answer;
     }
 
-    private List<Label> labels(final ForgeAccess access, final View.Labels view) {
+    private List<Label> labels(
+            final ForgeAccess access, final Instant until, final View.Labels view) {
         final List<Label> answer = new ArrayList<>();
         for (final IssueLabel label :
-                texts.labels(calls.start(access), References.repository(view.scope().value()))) {
+                texts.labels(started(access, until), References.repository(view.scope().value()))) {
             answer.add(new Label(label.name(), label.color(), label.description()));
         }
         return answer;

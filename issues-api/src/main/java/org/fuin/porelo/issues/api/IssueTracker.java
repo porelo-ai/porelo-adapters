@@ -1,5 +1,6 @@
 package org.fuin.porelo.issues.api;
 
+import java.time.Duration;
 import java.util.List;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
@@ -15,10 +16,10 @@ import org.fuin.porelo.issues.api.view.View;
  * cache, for a person's reload alone. {@link View.ChangedSince} runs a soft refresh: one quick
  * check of the tracker, and reads of only what moved. {@link View.WholeBoard}, {@link
  * View.Unlisted}, {@link View.Issues} and {@link View.BoardSchema} answer from the cache; a cache
- * that holds nothing is read anew first. {@link #execute(List)} checks the tracker once before a
- * batch, checks the batch's expectations against the cache just brought up to date, and reads
- * nothing back after a write. A change token holds a cache time; the caller passes it back and
- * never judges it. The caller holds no rate-limit clock of its own and asks again when a {@code
+ * that holds nothing is read anew first. {@link #execute(List, Duration)} checks the tracker once
+ * before a batch, checks the batch's expectations against the cache just brought up to date, and
+ * reads nothing back after a write. A change token holds a cache time; the caller passes it back
+ * and never judges it. The caller holds no rate-limit clock of its own and asks again when a {@code
  * RateLimited} failure says.
  */
 public interface IssueTracker {
@@ -51,18 +52,24 @@ public interface IssueTracker {
      * together as far as the tracker allows. It never throws for what a tracker answers: a batch of
      * which nothing was written says so in its result.
      *
+     * <p>The time given counts from the call's arrival at the implementation, its wait for another
+     * call of the board included. Once it is over nothing more is sent: what was not sent is
+     * answered so, and what was sent without a clear answer is unknown.
+     *
      * @param batches the batches, independent of each other
+     * @param within how long the whole call may take
      * @return one result per batch, in the order given
      */
-    List<BatchResult> execute(List<Batch> batches);
+    List<BatchResult> execute(List<Batch> batches, Duration within);
 
     /**
      * Carries out one batch.
      *
      * @param batch the batch
+     * @param within how long the call may take
      * @return its result
      */
-    default BatchResult execute(final Batch batch) {
-        return execute(List.of(batch)).getFirst();
+    default BatchResult execute(final Batch batch, final Duration within) {
+        return execute(List.of(batch), within).getFirst();
     }
 }

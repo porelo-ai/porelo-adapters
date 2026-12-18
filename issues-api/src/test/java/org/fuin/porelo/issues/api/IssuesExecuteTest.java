@@ -56,7 +56,8 @@ class IssuesExecuteTest {
             Thread.ofPlatform().daemon().start(server);
             try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
                 final List<BatchResult> results =
-                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE).execute(batches);
+                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE)
+                                .execute(batches, Duration.ofMinutes(5));
                 assertThat(results)
                         .as("a result for each batch, in order")
                         .extracting(BatchResult::batch)
@@ -117,7 +118,8 @@ class IssuesExecuteTest {
             Thread.ofPlatform().daemon().start(server);
             try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
                 final List<BatchResult> answered =
-                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE).execute(batches);
+                        new InstalledIssueTracker(client, ACCESS, BOARD, PATIENCE)
+                                .execute(batches, Duration.ofMinutes(5));
                 assertThat(answered.subList(0, 30))
                         .as("thirty results of 200 KB each, over 4 MiB in all, arrive as written")
                         .isEqualTo(results.subList(0, 30));
@@ -156,7 +158,7 @@ class IssuesExecuteTest {
         }
 
         @Override
-        public List<BatchResult> execute(final List<Batch> batches) {
+        public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
             return results;
         }
     }

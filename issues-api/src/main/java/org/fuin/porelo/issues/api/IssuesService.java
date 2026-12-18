@@ -371,8 +371,10 @@ public final class IssuesService implements ExtraService {
             throws IOException {
         final List<Batch> batches =
                 shaped("batches", () -> IssuesWire.each(parameters, "batches", IssuesWire::batch));
+        final Duration within = shaped("withinMillis", () -> IssuesWire.within(parameters));
         final Pager pager = new Pager(replies, List.of("results"), null, Map.of());
-        final List<BatchResult> results = working(pager, () -> tracker.get().execute(batches));
+        final List<BatchResult> results =
+                working(pager, () -> tracker.get().execute(batches, within));
         if (results.size() != batches.size()) {
             told(
                     "Execute: the tracker answered "
@@ -467,6 +469,12 @@ public final class IssuesService implements ExtraService {
                                 case CommandResult.Failed failed ->
                                         new CommandResult.Failed(
                                                 failed.command(), cut(failed.why()));
+                                case CommandResult.Unknown unknown ->
+                                        new CommandResult.Unknown(
+                                                unknown.command(),
+                                                cut(unknown.why()),
+                                                unknown.lookedUp(),
+                                                unknown.matches());
                                 default -> each;
                             });
                 }
@@ -511,7 +519,10 @@ public final class IssuesService implements ExtraService {
         }
         final List<CommandResult> commands = new ArrayList<>();
         for (final CommandResult each : written.commands()) {
-            commands.add(new CommandResult.Unknown(each.command()));
+            commands.add(
+                    new CommandResult.Unknown(
+                            each.command(),
+                            new Failure.Internal("The batch's result was too large to send")));
         }
         return new BatchResult.Written(written.batch(), commands, Map.of(), Map.of(), List.of());
     }
@@ -590,6 +601,12 @@ public final class IssuesService implements ExtraService {
                                         new CommandResult.Failed(
                                                 failed.command(),
                                                 IssuesWire.scrubbed(failed.why(), token));
+                                case CommandResult.Unknown unknown ->
+                                        new CommandResult.Unknown(
+                                                unknown.command(),
+                                                IssuesWire.scrubbed(unknown.why(), token),
+                                                unknown.lookedUp(),
+                                                unknown.matches());
                                 default -> each;
                             });
                 }

@@ -50,7 +50,11 @@ method Labels(access: Access, board: string, scope: string) -> (labels: []Label)
 # date; a stale expectation is answered conflict, with nothing sent. Nothing is read back after a write.
 # Asked with more, the results come in replies under the reply bound, in the batches' order; a result too large
 # for one reply comes without its issues, which the caller reads by name.
-method Execute(access: Access, board: string, batches: []Batch) -> (results: []BatchResult, continues: bool)
+# withinMillis is how long the whole call may take, counted from its arrival, its wait for another call of the board
+# included. Once it is over nothing more is sent: a batch still waiting is notWritten, a command not sent is notSent,
+# one sent without a clear answer is unknown.
+method Execute(access: Access, board: string, batches: []Batch, withinMillis: int)
+    -> (results: []BatchResult, continues: bool)
 
 # ---- the model
 
@@ -112,7 +116,12 @@ type Failure (
     kind: (rateLimited, credentialRefused, notFound, notSupported, invalid, refused, unreachable, notLoaded, internal),
     message: string, retryAfter: ?int, what: ?string, capability: ?string, part: ?Part
 )
-type CommandResult (command: string, kind: (done, unchanged, partly, failed, unknown, notSent), why: ?Failure)
+type CommandResult (
+    command: string, kind: (done, unchanged, partly, failed, unknown, notSent),
+    why: ?Failure,                               # partly, failed, unknown
+    lookedUp: ?bool,                             # unknown: the tracker was asked to the end; never sent again then
+    matches: ?[]string                           # unknown: the references found, when several match
+)
 type BatchResult (
     batch: string, kind: (written, conflict, notWritten),
     commands: []CommandResult,                   # written

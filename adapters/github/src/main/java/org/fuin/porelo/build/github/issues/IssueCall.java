@@ -77,8 +77,21 @@ public record IssueCall(
          *     asked.
          */
         public IssueCall start(final ForgeAccess access) {
+            return start(access, length);
+        }
+
+        /**
+         * Starts one call that may take the time given.
+         *
+         * @param access The instance's address and the token lent for this call.
+         * @param within How long the call may take, all its requests together.
+         * @return The call.
+         * @throws IllegalArgumentException When the address is no GitHub instance's; nothing is
+         *     asked.
+         */
+        public IssueCall start(final ForgeAccess access, final Duration within) {
             final String web = web(access.api());
-            final Instant deadline = clock.instant().plus(length);
+            final Instant deadline = clock.instant().plus(within);
             return new IssueCall(
                     web,
                     access.token(),

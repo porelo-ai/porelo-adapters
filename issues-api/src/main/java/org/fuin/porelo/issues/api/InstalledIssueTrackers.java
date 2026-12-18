@@ -1,9 +1,13 @@
 package org.fuin.porelo.issues.api;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import org.fuin.porelo.build.api.AdapterText;
 import org.fuin.porelo.build.api.BuildReaderException;
@@ -22,13 +26,15 @@ import org.jspecify.annotations.Nullable;
 /**
  * The installed issue tracker adapter: found in the catalog by the issues service it offers,
  * started on an owner-only socket, checked to hold that service to {@link IssuesContract#ISSUES},
- * and asked about boards through {@link InstalledIssueTracker}. One adapter process and one socket
- * serve every board opened here.
+ * and asked about boards through {@link InstalledIssueTracker}. One adapter process serves every
+ * board opened here, so GitHub's pace is kept in one place for all of them.
  *
- * <p>Each call goes through the adapter's {@link InstalledService}, which starts the adapter again
- * when its process has ended, over its one connection, one call at a time, so that a poll beside a
- * write waits for it rather than mixing their replies; a read is asked with varlink {@code more},
- * and a call takes at most {@link InstalledIssueTracker#MOST_REPLIES} replies.
+ * <p>Each board has a line of its own to that process, through {@link InstalledService}, which
+ * starts the adapter again when its process has ended. Calls of one board go one at a time, so that
+ * a poll beside a write waits for it; calls of different boards do not wait for each other, and one
+ * that breaks off ends its own line alone. A read is asked with varlink {@code more}, a call takes
+ * at most {@link InstalledIssueTracker#MOST_REPLIES} replies, and it ends a while after its own
+ * time even when the adapter hangs.
  *
  * <p>A write whose request is out is never cut by {@link #close()}: close marks the trackers
  * closed, so no write starts after it, waits a while for the writes out, and logs any still out
@@ -44,6 +50,9 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
 
     private static final System.Logger LOG =
             System.getLogger(InstalledIssueTrackers.class.getName());
+
+    private static final String NO_TURN =
+            "Another call of the board took the whole time; nothing was sent";
 
     private final Adapter adapter;
 
@@ -179,10 +188,12 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
 
     private InstalledIssueTracker reached(final Access access, final BoardRef board) {
         return new InstalledIssueTracker(
-                adapter.line(),
+                adapter.line(access, board),
                 access,
                 board,
                 VarlinkClient.deadline(limits),
+                limits.services(InstalledIssueTracker.READ.plus(InstalledIssueTracker.HANGS)),
+                limits.services(InstalledIssueTracker.HANGS),
                 InstalledIssueTracker.MOST_REPLIES);
     }
 
@@ -204,31 +215,83 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                 throw new TrackerException(
                         new Failure.Unreachable("The issue tracker adapter is closed"));
             }
+            final ReentrantLock turn = adapter.turn(access, board);
+            if (left(
+                            turn,
+                            limits.services(
+                                    InstalledIssueTracker.READ.plus(InstalledIssueTracker.HANGS)))
+                    == null) {
+                throw new TrackerException(new Failure.Unreachable(NO_TURN));
+            }
             try (InstalledIssueTracker tracker = reached(access, board)) {
                 return tracker.read(view, progress);
+            } finally {
+                turn.unlock();
             }
         }
 
         @Override
-        public List<BatchResult> execute(final List<Batch> batches) {
+        public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
             if (!writeStarts()) {
                 throw new TrackerException(
                         new Failure.Unreachable(
                                 "The issue tracker adapter is closed; nothing was sent"));
             }
-            try (InstalledIssueTracker tracker = reached(access, board)) {
-                return tracker.execute(batches);
+            try {
+                final ReentrantLock turn = adapter.turn(access, board);
+                final @Nullable Duration left = left(turn, within);
+                if (left == null) {
+                    return batches.stream()
+                            .<BatchResult>map(
+                                    each ->
+                                            new BatchResult.NotWritten(
+                                                    each.id(),
+                                                    null,
+                                                    new Failure.Unreachable(NO_TURN)))
+                            .toList();
+                }
+                try (InstalledIssueTracker tracker = reached(access, board)) {
+                    return tracker.execute(batches, left);
+                } finally {
+                    turn.unlock();
+                }
             } finally {
                 writeEnded();
             }
+        }
+
+        /**
+         * Waits for the board's turn, so that a call whose caller gave up is never sent late.
+         *
+         * @return What is left of the time with the turn taken; null without it.
+         */
+        private static @Nullable Duration left(final ReentrantLock turn, final Duration within) {
+            final long asked = System.nanoTime();
+            try {
+                if (!turn.tryLock(within.toNanos(), TimeUnit.NANOSECONDS)) {
+                    return null;
+                }
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            final Duration left = within.minusNanos(System.nanoTime() - asked);
+            if (left.toMillis() <= 0) {
+                turn.unlock();
+                return null;
+            }
+            return left;
         }
     }
 
     /**
      * The adapter's process, started and started again as every installed service is, and the line
-     * every tracker's call goes through.
+     * of each board.
      */
     private static final class Adapter extends InstalledService {
+
+        /** Where a board is: its tracker's address, null for the tracker's own, and its name. */
+        private record At(@Nullable URI api, BoardRef board) {}
 
         Adapter(
                 final @Nullable String implementation,
@@ -238,14 +301,21 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
             super(SERVICE, implementation, catalog, socket, limits);
         }
 
-        /**
-         * The calls through the adapter's one connection, one at a time: replies of two calls on it
-         * would mix, the adapter be ended under both, and a write's outcome be lost.
-         */
-        private final Object calls = new Object();
+        /** The line of each board called so far, kept until the service closes. */
+        private final Map<At, Line> lines = new ConcurrentHashMap<>();
 
-        /** The line through this service; its calls go over the one connection in turn. */
-        InstalledIssueTracker.Line line() {
+        /** Whose turn it is on each board's line, in the order they asked. */
+        private final Map<At, ReentrantLock> turns = new ConcurrentHashMap<>();
+
+        /** The turn a call of a board takes before its line, whose own queue knows no time. */
+        ReentrantLock turn(final Access access, final BoardRef board) {
+            return turns.computeIfAbsent(
+                    new At(access.api(), board), opened -> new ReentrantLock(true));
+        }
+
+        /** The line of a board, the same for every tracker of it; its calls go in turn. */
+        InstalledIssueTracker.Line line(final Access access, final BoardRef board) {
+            final Line line = lines.computeIfAbsent(new At(access.api(), board), opened -> line());
             return new InstalledIssueTracker.Line() {
                 @Override
                 public Map<String, Object> call(
@@ -253,9 +323,7 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                         final Map<String, Object> parameters,
                         final String token,
                         final boolean write) {
-                    synchronized (calls) {
-                        return Adapter.this.call(method, parameters, token, write);
-                    }
+                    return line.call(method, parameters, token, write);
                 }
 
                 @Override
@@ -265,20 +333,16 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                         final String token,
                         final boolean write,
                         final Duration eachReply,
+                        final Duration total,
                         final int mostReplies,
                         final Consumer<Map<String, Object>> each) {
-                    final List<Map<String, Object>> replies;
-                    synchronized (calls) {
-                        replies =
-                                Adapter.this.callMore(
-                                        method, parameters, token, write, eachReply, mostReplies);
-                    }
-                    replies.forEach(each);
+                    line.callMore(method, parameters, token, write, eachReply, total, mostReplies)
+                            .forEach(each);
                 }
 
                 @Override
                 public void abandon() {
-                    // The service closes each call's connection; the adapter stays.
+                    // The line closes its own connection when a call breaks off; the adapter stays.
                 }
             };
         }

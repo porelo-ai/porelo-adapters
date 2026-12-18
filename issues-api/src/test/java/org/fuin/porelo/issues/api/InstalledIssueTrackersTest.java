@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,8 @@ class InstalledIssueTrackersTest {
     /**
      * The adapter {@code tracker} as the tests start it: a tracker that logs each call to the file
      * {@link #LOG} names, notes each start in it, ends its own process on the labels of the scope
-     * {@code end/now}, and holds a write until the file {@link #RELEASE} names exists.
+     * {@code end/now}, breaks its line on those of {@code break/now}, and holds a write until the
+     * file {@link #RELEASE} names exists.
      */
     public static final class Served implements BuildReader {
 
@@ -120,13 +122,18 @@ class InstalledIssueTrackersTest {
                     if (labels.scope().value().equals("end/now")) {
                         Runtime.getRuntime().halt(3);
                     }
+                    if (labels.scope().value().equals("break/now")) {
+                        // More than one message may hold: the caller's side gives its line up.
+                        return (R) List.of(new Label("bug", "d73a4a", "x".repeat(20_000_000)));
+                    }
                     return (R) List.of(new Label("bug", "d73a4a", "A fault"));
                 }
                 throw new UnsupportedOperationException("not asked in these tests");
             }
 
             @Override
-            public List<BatchResult> execute(final List<Batch> batches) {
+            public List<BatchResult> execute(
+                    final List<Batch> batches, final java.time.Duration within) {
                 log("execute");
                 final Path release = Path.of(System.getenv(RELEASE));
                 final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -196,7 +203,8 @@ class InstalledIssueTrackersTest {
         final InstalledIssueTrackers trackers = trackers();
         final IssueTracker board = trackers.open(ACCESS, BOARD);
         final CompletableFuture<List<BatchResult>> write =
-                CompletableFuture.supplyAsync(() -> board.execute(List.of(oneMove())));
+                CompletableFuture.supplyAsync(
+                        () -> board.execute(List.of(oneMove()), java.time.Duration.ofMinutes(5)));
         awaitLogged("execute");
 
         final CompletableFuture<Void> closing = CompletableFuture.runAsync(trackers::close);
@@ -226,7 +234,10 @@ class InstalledIssueTrackersTest {
         try (InstalledIssueTrackers trackers = trackers()) {
             final IssueTracker board = trackers.open(ACCESS, BOARD);
             final CompletableFuture<List<BatchResult>> write =
-                    CompletableFuture.supplyAsync(() -> board.execute(List.of(oneMove())));
+                    CompletableFuture.supplyAsync(
+                            () ->
+                                    board.execute(
+                                            List.of(oneMove()), java.time.Duration.ofMinutes(5)));
             awaitLogged("execute");
             final CompletableFuture<List<Label>> read =
                     CompletableFuture.supplyAsync(
@@ -255,13 +266,81 @@ class InstalledIssueTrackersTest {
     }
 
     @Test
+    void aWriteWhoseTimeEndsInTheQueueOfItsBoardIsNeverSent() throws Exception {
+        // Harm: a write sent after its caller gave it up is written a second time by the caller.
+        try (InstalledIssueTrackers trackers = trackers()) {
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            final CompletableFuture<List<BatchResult>> first =
+                    CompletableFuture.supplyAsync(
+                            () -> board.execute(List.of(oneMove()), Duration.ofMinutes(5)));
+            awaitLogged("execute");
+
+            final List<BatchResult> late =
+                    CompletableFuture.supplyAsync(
+                                    () ->
+                                            trackers.open(ACCESS, BOARD)
+                                                    .execute(
+                                                            List.of(oneMove()),
+                                                            Duration.ofMillis(300)))
+                            .get(10, TimeUnit.SECONDS);
+            Files.writeString(directory.resolve("release"), "go");
+            first.get(30, TimeUnit.SECONDS);
+            board.read(new View.Labels(new ScopeRef("acme/app")));
+
+            assertThat(late)
+                    .as("the write left waiting")
+                    .singleElement()
+                    .isInstanceOf(BatchResult.NotWritten.class);
+            assertThat(log().stream().filter("execute"::equals).count())
+                    .as("writes the adapter saw")
+                    .isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aLineThatBreaksOffLeavesTheWriteOfAnotherBoardWhole() throws Exception {
+        // Harm: one board's broken answer ends the adapter under every other board's write, whose
+        // outcome nobody then knows.
+        try (InstalledIssueTrackers trackers = trackers()) {
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            final IssueTracker other = trackers.open(ACCESS, new BoardRef("acme/other"));
+            final CompletableFuture<List<BatchResult>> write =
+                    CompletableFuture.supplyAsync(
+                            () -> board.execute(List.of(oneMove()), Duration.ofMinutes(5)));
+            awaitLogged("execute");
+
+            assertThatThrownBy(() -> other.read(new View.Labels(new ScopeRef("break/now"))))
+                    .as("the answer of the other board broke off")
+                    .isInstanceOf(RuntimeException.class);
+            assertThat(other.read(new View.Labels(new ScopeRef("acme/app"))))
+                    .as("the other board's next call, answered while the write is out")
+                    .hasSize(1);
+            assertThat(write.isDone()).as("the write still out").isFalse();
+            Files.writeString(directory.resolve("release"), "go");
+
+            assertThat(write.get(30, TimeUnit.SECONDS))
+                    .as("the write's own answer")
+                    .singleElement()
+                    .isInstanceOfSatisfying(
+                            BatchResult.Written.class,
+                            written ->
+                                    assertThat(written.commands())
+                                            .containsExactly(
+                                                    new CommandResult.Done(new CommandId("c1"))));
+            assertThat(log().stream().filter("start"::equals).count())
+                    .as("the adapter was started once")
+                    .isEqualTo(1);
+        }
+    }
+
+    @Test
     void aWriteAfterCloseIsRefusedAndNothingIsSent() throws IOException {
         // Harm: a write sent to an adapter being ended has an outcome nobody can learn.
         final InstalledIssueTrackers trackers = trackers();
         final IssueTracker board = trackers.open(ACCESS, BOARD);
         trackers.close();
 
-        assertThatThrownBy(() -> board.execute(List.of(oneMove())))
+        assertThatThrownBy(() -> board.execute(List.of(oneMove()), java.time.Duration.ofMinutes(5)))
                 .as("a write after close is refused before it is sent")
                 .isInstanceOfSatisfying(
                         TrackerException.class,

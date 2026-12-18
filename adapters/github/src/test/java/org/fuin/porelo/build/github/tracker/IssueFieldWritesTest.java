@@ -194,7 +194,8 @@ class IssueFieldWritesTest {
                                                         new CommandId("o"),
                                                         new IssueRef("other-org/lib#5"),
                                                         PRIORITY,
-                                                        new FieldValue.Option("High"))))));
+                                                        new FieldValue.Option("High"))))),
+                        java.time.Duration.ofMinutes(5));
         final List<BatchResult> written = set(new FieldValue.Option("High"));
 
         assertThat(scene.rest.calls("issueFields"))
@@ -244,7 +245,8 @@ class IssueFieldWritesTest {
                                 new BatchId("p"),
                                 List.of(
                                         new Command.SetField(
-                                                new CommandId("s"), seven(), PRIORITY, value)))));
+                                                new CommandId("s"), seven(), PRIORITY, value)))),
+                java.time.Duration.ofMinutes(5));
     }
 
     private static IssueField priority(final String... options) {

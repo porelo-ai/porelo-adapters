@@ -70,7 +70,8 @@ class IssuesStreamTest {
                     }
 
                     @Override
-                    public List<BatchResult> execute(final List<Batch> batches) {
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
                         pause(1500);
                         return List.of(result);
                     }
@@ -82,7 +83,7 @@ class IssuesStreamTest {
                 assertThat(tracker.read(new View.WholeBoard()).token())
                         .as("the board read in 1.5 s with 0.7 s for each reply")
                         .isEqualTo(new ChangeToken("t1"));
-                assertThat(tracker.execute(List.of(batch)))
+                assertThat(tracker.execute(List.of(batch), Duration.ofMinutes(5)))
                         .as("the batch written in 1.5 s with 0.7 s for each reply")
                         .containsExactly(result);
             }
@@ -96,7 +97,7 @@ class IssuesStreamTest {
         line.replies.add(page(true));
         line.replies.add(page(false));
         final InstalledIssueTracker tracker =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), 10);
+                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10);
         assertThatThrownBy(
                         () ->
                                 tracker.read(
@@ -127,7 +128,7 @@ class IssuesStreamTest {
             try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
                 final List<BatchResult> answered =
                         new InstalledIssueTracker(client, ACCESS, BOARD, ms(20_000))
-                                .execute(List.of(batch));
+                                .execute(List.of(batch), Duration.ofMinutes(5));
                 assertThat(answered.getFirst())
                         .as("1.5 MB of failures in one result")
                         .isInstanceOfSatisfying(
@@ -176,10 +177,11 @@ class IssuesStreamTest {
             try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
                 final InstalledIssueTracker tracker =
                         new InstalledIssueTracker(
-                                InstalledIssueTracker.connection(
-                                        client, InstalledIssueTracker.MOST_CALL),
+                                InstalledIssueTracker.connection(client),
                                 ACCESS,
                                 BOARD,
+                                ms(5000),
+                                ms(5000),
                                 ms(5000),
                                 10);
                 assertThatThrownBy(() -> tracker.read(new View.WholeBoard()))
@@ -219,7 +221,8 @@ class IssuesStreamTest {
                     }
 
                     @Override
-                    public List<BatchResult> execute(final List<Batch> batches) {
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
                         return List.of(
                                 new BatchResult.Written(
                                         batch.id(),
@@ -227,7 +230,9 @@ class IssuesStreamTest {
                                                 new CommandResult.Failed(
                                                         new CommandId("c0"), leaking),
                                                 new CommandResult.Partly(
-                                                        new CommandId("c1"), leaking)),
+                                                        new CommandId("c1"), leaking),
+                                                new CommandResult.Unknown(
+                                                        new CommandId("c2"), leaking)),
                                         Map.of(),
                                         Map.of(),
                                         List.of()));
@@ -239,7 +244,11 @@ class IssuesStreamTest {
                 rawly(client, "Unlisted", Map.of(), sent);
                 rawly(client, "ChangedSince", Map.of("since", "t1"), sent);
                 rawly(client, "WholeBoard", Map.of(), sent);
-                rawly(client, "Execute", Map.of("batches", List.of(IssuesWire.batch(batch))), sent);
+                rawly(
+                        client,
+                        "Execute",
+                        Map.of("batches", List.of(IssuesWire.batch(batch)), "withinMillis", 1000),
+                        sent);
             }
         }
         assertThat(sent)
@@ -255,7 +264,7 @@ class IssuesStreamTest {
         line.pause = 300;
         line.replies.add(last());
         final InstalledIssueTracker tracker =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), 10);
+                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10);
         final Thread other = Thread.ofPlatform().start(() -> tracker.read(new View.WholeBoard()));
         tracker.read(new View.WholeBoard());
         other.join();
@@ -275,8 +284,8 @@ class IssuesStreamTest {
         line.replies.add(reply);
         line.breakAfter = true;
         final List<BatchResult> results =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), 10)
-                        .execute(List.of(first, second));
+                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10)
+                        .execute(List.of(first, second), Duration.ofMinutes(5));
         assertThat(results.getFirst()).as("the result that arrived").isEqualTo(done(first));
         assertThat(results.get(1))
                 .as("the batch whose result did not arrive")
@@ -369,7 +378,7 @@ class IssuesStreamTest {
             }
 
             @Override
-            public List<BatchResult> execute(final List<Batch> batches) {
+            public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
                 return results;
             }
         };
@@ -419,6 +428,7 @@ class IssuesStreamTest {
                 final String token,
                 final boolean write,
                 final Duration eachReply,
+                final Duration total,
                 final int mostReplies,
                 final Consumer<Map<String, Object>> each) {
             most.accumulateAndGet(now.incrementAndGet(), Math::max);

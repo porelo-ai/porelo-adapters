@@ -202,6 +202,7 @@ final class SoftRefresh {
                     continue;
                 }
                 final @Nullable String itemId = one.itemId();
+                final boolean lags = itemId == null && cache.justPlaced(one.issue().id());
                 Cached.@Nullable Item item = null;
                 if (itemId != null && !one.archived()) {
                     final Cached.@Nullable Item held = cache.item(one.issue().id());
@@ -220,10 +221,14 @@ final class SoftRefresh {
                                                     itemId,
                                                     one.values(),
                                                     one.valuesPage())));
-                } else if (cache.item(one.issue().id()) != null) {
+                } else if (!lags && cache.item(one.issue().id()) != null) {
                     cache.dropItem(one.issue().id());
                 }
                 cache.lay(one.issue(), item, call.web());
+                if (lags) {
+                    // The item kept may miss the write that marked it: read once more.
+                    cache.markReadAgain(one.issue().id());
+                }
             }
         }
     }
@@ -461,9 +466,18 @@ final class SoftRefresh {
         if (!fields.equals(cache.fields())) {
             // Options set anew get new ids and empty every value of their field: all items anew.
             final List<Cached.Item> items = new ArrayList<>();
-            HardRefresh.readItems(call, pace, project, items, new java.util.LinkedHashSet<>());
+            final int listed =
+                    HardRefresh.readItems(
+                            call, pace, project, items, new java.util.LinkedHashSet<>());
+            final String before = cache.projectUpdatedAt();
             cache.project(updatedAt, look.itemCount(), fields);
-            replaceItems(call, pace, cache, items);
+            final int kept = replaceItems(call, pace, cache, items);
+            if (kept > 0) {
+                cache.project(
+                        before,
+                        Cache.countWith(look.itemCount(), listed, kept, cache.uncounted()),
+                        null);
+            }
             cache.itemsCompared();
             return;
         }
@@ -471,37 +485,56 @@ final class SoftRefresh {
         final boolean stale = compared.plus(COMPARE_EVERY).isBefore(cache.now());
         if (stale) {
             // A week without a whole comparison: every item's time instead of the filter.
-            stamps(call, pace, project, cache);
+            final Walk walk = stamps(call, pace, project, cache, look);
             cache.project(
-                    recent(look.projectUpdatedAt(), look) ? cache.projectUpdatedAt() : updatedAt,
-                    look.itemCount(),
+                    walk.kept() > 0 || recent(look.projectUpdatedAt(), look)
+                            ? cache.projectUpdatedAt()
+                            : updatedAt,
+                    walk.count(),
                     null);
             return;
         }
         if (updatedAt.equals(cache.projectUpdatedAt())) {
+            if (look.itemCount() == cache.itemCount()) {
+                cache.counted();
+            }
             return;
         }
-        final boolean fell = look.itemCount() < cache.itemCount();
+        // GitHub's count may lack the items the adapter put on the board just now.
+        final int grew = look.itemCount() - cache.itemCount();
+        final boolean fell = grew + cache.uncounted() < 0;
         final int heldBefore = cache.itemIssues().size();
         final boolean found = !fell && filtered(call, pace, project, cache);
         // An item swapped for another keeps the count, and the filter shows only the new one:
         // GitHub's count must have moved by as many items as the filter brought.
+        final int brought = cache.itemIssues().size() - heldBefore;
+        final int missing = brought - grew;
+        // The count may lack one of the adapter's own a moment after the filter showed it; beside
+        // items of others the same number may mean that one was removed.
         final boolean counted =
-                look.itemCount() - cache.itemCount() == cache.itemIssues().size() - heldBefore;
+                missing >= 0 && missing <= (brought > 0 ? cache.unshown() : cache.uncounted());
+        if (missing == 0) {
+            cache.counted();
+        }
+        boolean lacks = counted && missing > 0;
+        int count = look.itemCount() + (lacks ? missing : 0);
         if (!fell && counted && !found && lagging(look)) {
             // GitHub's filter lags behind a change: the time held stays, so the next soft refresh
             // asks the filter again instead of waiting for it now.
-            cache.project(cache.projectUpdatedAt(), look.itemCount(), null);
+            cache.project(cache.projectUpdatedAt(), count, null);
             return;
         }
         if (fell || !counted || !found) {
             // An empty filter past its lag never means nothing changed: every item's time.
-            stamps(call, pace, project, cache);
+            final Walk walk = stamps(call, pace, project, cache, look);
+            lacks = walk.kept() > 0;
+            count = walk.count();
         }
         // A project time within the filter's lag may hide another change the filter does not show
         // yet, beside the one it showed: the time held stays, so the next soft refresh asks the
-        // filter again.
-        cache.project(lagging(look) ? cache.projectUpdatedAt() : updatedAt, look.itemCount(), null);
+        // filter again. So it does while GitHub's count or list lacks an item: somebody else may
+        // have removed one, which shows once the adapter's own are past their lag.
+        cache.project(lacks || lagging(look) ? cache.projectUpdatedAt() : updatedAt, count, null);
     }
 
     /** {@return whether the moved project time lies within the filter's lag of the answer} */
@@ -536,6 +569,7 @@ final class SoftRefresh {
             }
             // Compared to the second, as the cache keeps a time.
             final Instant time = Instant.parse(CacheParts.time(stamp.updatedAt()));
+            cache.listed(List.of(issue));
             final Cached.@Nullable Item held = cache.item(issue);
             // An item at or after the project time held is what moved the project, taken or not.
             found |= time.isAfter(since);
@@ -572,18 +606,31 @@ final class SoftRefresh {
     }
 
     /**
+     * What a walk of every item left.
+     *
+     * @param kept How many items it kept as {@link #dropUnlisted} says.
+     * @param count The count of items to keep with them.
+     */
+    private record Walk(int kept, int count) {}
+
+    /**
      * Reads every item's time, then the items whose time differs from the cache's with their
      * values; an item GitHub no longer lists is no item any more.
+     *
+     * @param look The quick check, whose count of items the walk completes.
      */
-    private static void stamps(
+    private static Walk stamps(
             final IssueCall call,
             final Pace pace,
             final References.Project project,
-            final Cache cache) {
+            final Cache cache,
+            final GitHubGraphQl.Look look) {
         final Map<String, Instant> times = new HashMap<>();
+        int listed = 0;
         for (final GitHubGraphQl.ItemStamp stamp :
                 HardRefresh.stamps(call, pace, project, null, null)) {
             final @Nullable String issue = stamp.issueId();
+            listed += stamp.archived() ? 0 : 1;
             if (issue != null && !stamp.archived()) {
                 times.put(issue, stamp.updatedAt());
             }
@@ -598,14 +645,36 @@ final class SoftRefresh {
                         differ.add(issue);
                     }
                 });
+        final int kept = dropUnlisted(cache, times.keySet());
+        readById(call, pace, cache, differ, times);
+        cache.itemsCompared();
+        final int count = Cache.countWith(look.itemCount(), listed, kept, cache.uncounted());
+        if (count == look.itemCount()) {
+            cache.counted();
+        }
+        return new Walk(kept, count);
+    }
+
+    /**
+     * Drops the items GitHub's whole list does not show: archived or removed, both leave the board.
+     * One the adapter put there just now is kept, as the list lags behind it.
+     *
+     * @return How many it kept.
+     */
+    private static int dropUnlisted(final Cache cache, final Set<String> listed) {
+        cache.listed(listed);
+        int kept = 0;
         for (final String issue : cache.itemIssues()) {
-            if (!times.containsKey(issue)) {
-                // Archived or removed: GitHub's list shows neither, and both leave the board.
+            if (listed.contains(issue)) {
+                continue;
+            }
+            if (cache.justPlaced(issue)) {
+                kept++;
+            } else {
                 cache.dropItem(issue);
             }
         }
-        readById(call, pace, cache, differ, times);
-        cache.itemsCompared();
+        return kept;
     }
 
     /**
@@ -641,8 +710,12 @@ final class SoftRefresh {
         }
     }
 
-    /** Takes a whole read of the items in place of the cache's. */
-    private static void replaceItems(
+    /**
+     * Takes a whole read of the items in place of the cache's.
+     *
+     * @return How many items it kept as {@link #dropUnlisted} says.
+     */
+    private static int replaceItems(
             final IssueCall call,
             final Pace pace,
             final Cache cache,
@@ -655,11 +728,7 @@ final class SoftRefresh {
                 takeItem(call, pace, cache, item);
             }
         }
-        for (final String issue : cache.itemIssues()) {
-            if (!read.contains(issue)) {
-                cache.dropItem(issue);
-            }
-        }
+        return dropUnlisted(cache, read);
     }
 
     private static <T> T read(

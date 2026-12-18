@@ -199,7 +199,8 @@ final class HardRefresh {
                 marks,
                 List.copyOf(issues.values()),
                 items,
-                start.look().itemCount());
+                start.look().itemCount(),
+                (int) stamps.stream().filter(stamp -> !stamp.archived()).count());
     }
 
     /**
@@ -403,13 +404,13 @@ final class HardRefresh {
     }
 
     /** Reads every item of the project with all its values, in the project's order. */
-    static void readItems(
+    static int readItems(
             final IssueCall call,
             final Pace pace,
             final References.Project project,
             final List<Cached.Item> items,
             final Set<String> repositories) {
-        pages(
+        return pages(
                 call,
                 pace,
                 project,
@@ -453,14 +454,16 @@ final class HardRefresh {
      * @param stopped Whether a read beside this one failed, so no further page is read; null for
      *     none.
      * @param sink Takes each item of an issue, drafts and pull requests left out.
+     * @return How many items it read, drafts and pull requests among them, archived ones not.
      */
-    private static void pages(
+    private static int pages(
             final IssueCall call,
             final Pace pace,
             final References.Project project,
             final @Nullable String query,
             final @Nullable BooleanSupplier stopped,
             final ItemSink sink) {
+        int listed = 0;
         @Nullable String after = null;
         int size = PAGE;
         for (int page = 0; page < MOST_PAGES; ) {
@@ -491,6 +494,7 @@ final class HardRefresh {
             }
             page++;
             for (final GitHubGraphQl.ItemValues item : answer.items()) {
+                listed += item.archived() ? 0 : 1;
                 final @Nullable String issue = item.issueId();
                 final @Nullable String repository = item.repository();
                 if (issue == null || repository == null) {
@@ -502,7 +506,7 @@ final class HardRefresh {
             if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
                     || (stopped != null && stopped.getAsBoolean())) {
                 // The last page, or a read beside it failed, whose failure the caller throws.
-                return;
+                return listed;
             }
             after = answer.pageInfo().endCursor();
             if (after == null || after.isBlank()) {

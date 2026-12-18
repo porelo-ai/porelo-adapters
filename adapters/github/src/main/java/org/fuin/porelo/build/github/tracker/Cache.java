@@ -86,6 +86,12 @@ final class Cache {
      */
     static final java.time.Duration WRITE_WINDOW = java.time.Duration.ofSeconds(60);
 
+    /**
+     * How long GitHub's count may lack an item its lists show already; its lag is below five
+     * seconds. A longer time would hide an item somebody else removed behind the adapter's own.
+     */
+    static final java.time.Duration COUNT_BEHIND = java.time.Duration.ofSeconds(10);
+
     /** The adapter's own writes still in their window, by the issue's node id; never stored. */
     private final Map<String, Written> written = new HashMap<>();
 
@@ -98,6 +104,27 @@ final class Cache {
             String updatedAt,
             Cached.@Nullable Item item,
             java.time.Instant until) {}
+
+    /**
+     * The items the adapter put on the board, by their issue's node id, while no list of GitHub's
+     * has shown them or its count may lack them; never stored.
+     */
+    private final Map<String, Placed> placed = new HashMap<>();
+
+    /**
+     * The issues the adapter put on the board by a write that answered no item, since when: the
+     * item a read by id brings is the adapter's own; never stored.
+     */
+    private final Map<String, java.time.Instant> placing = new HashMap<>();
+
+    /**
+     * An item the adapter put on the board.
+     *
+     * @param since When.
+     * @param counted Whether GitHub's count has shown it.
+     * @param listed Whether a list of GitHub's has shown it.
+     */
+    private record Placed(java.time.Instant since, boolean counted, boolean listed) {}
 
     /** Held while GitHub is read for this cache, so the views it answers never wait on GitHub. */
     private final Object refreshing = new Object();
@@ -200,6 +227,7 @@ final class Cache {
                 repositories,
                 read,
                 items,
+                (int) items.stream().filter(i -> !i.archived()).count(),
                 (int) items.stream().filter(i -> !i.archived()).count());
     }
 
@@ -207,7 +235,11 @@ final class Cache {
      * Takes a project read whole, as {@link #hardRefresh(String, String, List, List, List, List,
      * List)} does, with GitHub's own count of its items, drafts among them.
      *
+     * <p>An item the adapter put on the board just now stays when the read lacks it; the project's
+     * time held stays with it, so the next refresh compares again.
+     *
      * @param itemCount GitHub's count of the project's items.
+     * @param listed How many items GitHub listed, drafts among them.
      * @return The cache time every issue carries.
      */
     synchronized long hardRefresh(
@@ -218,8 +250,10 @@ final class Cache {
             final List<Cached.Repository> repositories,
             final List<Cached.Issue> read,
             final List<Cached.Item> items,
-            final int itemCount) {
+            final int itemCount,
+            final int listed) {
         final long at = stamp();
+        final String heldTime = this.projectUpdatedAt;
         this.projectId = projectId;
         this.projectUpdatedAt = projectUpdatedAt;
         this.fields = List.copyOf(fields);
@@ -242,7 +276,22 @@ final class Cache {
             final Cached.@Nullable Item held = heldItems.get(item.issue());
             this.items.put(item.issue(), held != null && lags(item, held) ? held : item);
         }
-        this.itemCount = itemCount;
+        listed(this.items.keySet());
+        int kept = 0;
+        for (final String own : placed.keySet()) {
+            final Cached.@Nullable Item held = heldItems.get(own);
+            if (held != null
+                    && issues.containsKey(own)
+                    && !java.util.Objects.requireNonNull(placed.get(own)).listed()
+                    && inWindow(java.util.Objects.requireNonNull(placed.get(own)).since())) {
+                this.items.put(own, held);
+                kept++;
+            }
+        }
+        if (kept > 0) {
+            this.projectUpdatedAt = heldTime;
+        }
+        this.itemCount = countWith(itemCount, listed, kept, uncounted());
         itemsComparedAt = at;
         left.clear();
         readAgain.clear();
@@ -710,12 +759,17 @@ final class Cache {
      * @param issue The issue as the answer shows it.
      * @param item Its item; null to keep the item held.
      * @param web The instance's web root.
+     * @param added Whether the write itself put the issue on the board.
      * @return Whether it was taken; false when the cache holds no such issue.
      */
     synchronized boolean layWritten(
             final GitHubGraphQl.BoardIssue issue,
             final Cached.@Nullable Item item,
-            final String web) {
+            final String web,
+            final boolean added) {
+        if (added) {
+            placedUnanswered(issue.id());
+        }
         return lay(issue, item, web, true);
     }
 
@@ -763,13 +817,118 @@ final class Cache {
                         read.blockers(),
                         held.outside(),
                         0);
-        if (!own) {
+        final boolean off = !items.containsKey(now.id());
+        if (own) {
+            store(now, item);
+            wrote(now.id());
+        } else {
             put(now, item);
-            return true;
         }
-        store(now, item);
-        wrote(now.id());
+        if (off) {
+            count(now.id());
+        }
         return true;
+    }
+
+    /** Counts an item just laid, as GitHub does, when the adapter itself put it on the board. */
+    private void count(final String id) {
+        final java.time.@Nullable Instant since = placing.get(id);
+        final Cached.@Nullable Item item = items.get(id);
+        if (since != null && inWindow(since) && item != null && !item.archived()) {
+            itemCount++;
+            placed.put(id, new Placed(since, false, false));
+            placing.remove(id);
+        }
+    }
+
+    /** {@return whether a write of then is in its window; not once the clock went back past it} */
+    private boolean inWindow(final java.time.Instant since) {
+        final java.time.Instant at = clock.instant();
+        return !at.isBefore(since) && at.isBefore(since.plus(WRITE_WINDOW));
+    }
+
+    /**
+     * Remembers that the adapter's own write put an issue on the board, until its item is laid;
+     * nothing when the cache holds its item.
+     *
+     * @param id The issue's node id.
+     */
+    synchronized void placedUnanswered(final String id) {
+        if (!items.containsKey(id)) {
+            placing.put(id, clock.instant());
+        }
+    }
+
+    /**
+     * {@return whether an issue's item is one the adapter put on the board so short ago that a read
+     * of GitHub's without it lags: no list has shown it yet}
+     *
+     * @param id The issue's node id.
+     */
+    synchronized boolean justPlaced(final String id) {
+        final @Nullable Placed own = placed.get(id);
+        return own != null && !own.listed() && inWindow(own.since()) && items.containsKey(id);
+    }
+
+    /** {@return how many items GitHub's count may lack, as the adapter put them there just now} */
+    synchronized int uncounted() {
+        placed.values().removeIf(own -> !inWindow(own.since()));
+        placing.values().removeIf(since -> !inWindow(since));
+        return (int)
+                placed.entrySet().stream()
+                        .filter(own -> behind(own.getValue()) && items.containsKey(own.getKey()))
+                        .count();
+    }
+
+    /** {@return how many of {@link #uncounted()} no list of GitHub's has shown either} */
+    synchronized int unshown() {
+        final int lacking = uncounted();
+        return Math.min(
+                lacking,
+                (int)
+                        placed.entrySet().stream()
+                                .filter(own -> !own.getValue().listed())
+                                .filter(own -> !own.getValue().counted())
+                                .filter(own -> items.containsKey(own.getKey()))
+                                .count());
+    }
+
+    /** {@return whether GitHub's count may lack an item the adapter put on the board} */
+    private boolean behind(final Placed own) {
+        return !own.counted()
+                && (!own.listed() || clock.instant().isBefore(own.since().plus(COUNT_BEHIND)));
+    }
+
+    /** Takes that GitHub's count holds every item the adapter put on the board. */
+    synchronized void counted() {
+        placed.values().removeIf(Placed::listed);
+        placed.replaceAll((id, own) -> new Placed(own.since(), true, false));
+    }
+
+    /**
+     * Takes that a list of GitHub's names items: each is like any other from now on, but that
+     * GitHub's count may lack it a moment longer.
+     *
+     * @param ids Their issues' node ids.
+     */
+    synchronized void listed(final java.util.Collection<String> ids) {
+        for (final String id : ids) {
+            placed.computeIfPresent(
+                    id, (key, own) -> own.counted() ? null : new Placed(own.since(), false, true));
+        }
+    }
+
+    /**
+     * {@return the count of items to keep after a whole list: GitHub's count, and those of the
+     * adapter's own it lacks, like the list or behind it}
+     *
+     * @param count GitHub's count.
+     * @param listed How many items the list showed, drafts among them.
+     * @param kept How many it lacked.
+     * @param uncounted How many GitHub's count may lack.
+     */
+    static int countWith(final int count, final int listed, final int kept, final int uncounted) {
+        return count + Math.clamp((long) listed + kept - count, 0, Math.max(kept, uncounted));
     }
 
     /**

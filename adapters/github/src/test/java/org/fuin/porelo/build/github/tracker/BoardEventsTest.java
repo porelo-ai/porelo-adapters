@@ -3,6 +3,8 @@ package org.fuin.porelo.build.github.tracker;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
@@ -16,11 +18,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,6 +37,7 @@ import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.forge.github.CursorPage;
 import org.fuin.porelo.forge.github.GitHubClient;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.ProjectItemSummary;
 import org.fuin.porelo.forge.github.Strictness;
 import org.fuin.porelo.forge.github.fake.Board;
@@ -69,6 +75,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * What the tracker tells after events on a board, through its public read and execute, on Gorge's
@@ -131,6 +140,21 @@ class BoardEventsTest {
 
     /** The lines the tracker logged. */
     private final ConcurrentLinkedQueue<String> logged = new ConcurrentLinkedQueue<>();
+
+    /** The issues, by node id, whose items GitHub's reads of the project do not show yet. */
+    private final Set<String> unseen = ConcurrentHashMap.newKeySet();
+
+    /** The issues, by node id, whose items GitHub counts but no list shows yet. */
+    private final Set<String> unlisted = ConcurrentHashMap.newKeySet();
+
+    /** How far the adapter's clock was set back. */
+    private volatile Duration clockBack = Duration.ZERO;
+
+    /** Whether somebody added a field to the project on GitHub. */
+    private volatile boolean fieldAdded;
+
+    /** The pages read of every item's time, without GitHub's filter. */
+    private final AtomicInteger wholePages = new AtomicInteger();
 
     @BeforeEach
     void start() throws IOException {
@@ -449,6 +473,436 @@ class BoardEventsTest {
                 .allMatch(part -> part >= 0);
     }
 
+    /** How the adapter puts an issue on the board. */
+    private enum Placed {
+        MADE,
+        MADE_WITH_A_COMMENT,
+        THERE_BEFORE
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aWriteAfterAnIssueTheAdapterPutOnTheBoardReadsNotEveryItemsTime(final Placed how) {
+        // Harm: the first write after each new issue walks the whole board, seconds on a large one.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made =
+                switch (how) {
+                    case MADE -> made(whole, false);
+                    case MADE_WITH_A_COMMENT -> made(whole, true);
+                    case THERE_BEFORE -> put(whole);
+                };
+        // GitHub's count shows the item at once, its filter only later.
+        final String node = nodeOf(made);
+        unlisted.add(node);
+        final Issue other = onBoard(whole, 4);
+
+        assertThat(
+                        commands(
+                                tracker.execute(
+                                        move(other, otherColumn(whole, other)),
+                                        Duration.ofMinutes(5))))
+                .as("the move after it")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        final ChangeToken token = poll(whole.token()).token();
+        unlisted.remove(node);
+        settle();
+        poll(token);
+
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
+        assertThat(isItem(made)).as("the new issue is an item").isTrue();
+    }
+
+    @Test
+    void aCountThatLagsBehindTheAdaptersOwnItemWalksNothingAndDropsNothing() {
+        // Harm: GitHub's count, not caught up with a create, makes the new issue leave the board.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final String node = nodeOf(made);
+        unseen.add(node);
+        final Issue other = onBoard(whole, 4);
+
+        tracker.execute(move(other, otherColumn(whole, other)), Duration.ofMinutes(5));
+
+        assertThat(isItem(made)).as("the new issue while GitHub lags").isTrue();
+        unseen.remove(node);
+        settle();
+        poll(whole.token());
+        assertThat(isItem(made)).as("the new issue once GitHub shows it").isTrue();
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCountBehindTheListThatShowsTheAdaptersOwnItemCostsNoWalk(final boolean reloaded) {
+        // Harm: each issue made is followed by one or two reads of every item of the board.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        countBehind = 1;
+        ChangeToken token = whole.token();
+        if (reloaded) {
+            token = tracker.read(new View.Reload()).token();
+            wholePages.set(0);
+        }
+        token = poll(token).token();
+        countBehind = 0;
+        Edits.advance(board, Duration.ofSeconds(5));
+
+        poll(token);
+
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
+        assertThat(isItem(made)).as("the new issue").isTrue();
+        assertCountIsGitHubs();
+    }
+
+    @Test
+    void aWalkThatLagsBehindTheAdaptersOwnItemDropsOnlyWhatOthersRemoved() {
+        // Harm: a walk for someone else's removals takes the issue just made off the board.
+        final BoardContent whole = whole();
+        settle();
+        final List<Issue> removed = List.of(openOnBoard(whole, 1), openOnBoard(whole, 2));
+        final IssueRef made = made(whole, false);
+        final String node = nodeOf(made);
+        unseen.add(node);
+        removed.forEach(this::removeItemOf);
+
+        poll(whole.token());
+
+        assertThat(wholePages.get()).as("pages of every item's time").isPositive();
+        assertThat(isItem(made)).as("the new issue").isTrue();
+        assertThat(removed)
+                .as("the items two others removed")
+                .noneMatch(each -> isItem(each.ref()));
+        unseen.remove(node);
+        settle();
+        poll(whole.token());
+        assertThat(isItem(made)).as("the new issue once GitHub shows it").isTrue();
+    }
+
+    @Test
+    void aReadByIdThatLagsBehindTheAdaptersOwnItemDropsItNot() {
+        // Harm: the new issue leaves the board though GitHub counts it, so nothing looks again.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final Issue issue = byName(made);
+        final String column = otherColumn(whole, issue);
+        final String node = nodeOf(made);
+        unseen.add(node);
+        // A move with a comment reads no item back, so the issue is read by its id next.
+        tracker.execute(
+                List.of(
+                        new Batch(
+                                new BatchId("move"),
+                                List.of(
+                                        new Command.MoveTo(new CommandId("m1"), made, column),
+                                        new Command.AddComment(
+                                                new CommandId("m2"), made, "Moved")))),
+                Duration.ofMinutes(5));
+        poll(whole.token());
+        assertThat(isItem(made)).as("the new issue while GitHub lags").isTrue();
+        unseen.remove(node);
+        settle();
+
+        poll(whole.token());
+
+        assertThat(isItem(made)).as("the new issue is an item").isTrue();
+        assertThat(cached(made).orElseThrow().column())
+                .as("in the column it was moved to")
+                .isEqualTo(column);
+    }
+
+    @Test
+    void aWholeReadAfterAFieldChangeThatLagsBehindTheAdaptersOwnItemDropsItNot() {
+        // Harm: a field added on GitHub makes the issue just made leave the planner's board.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final String node = nodeOf(made);
+        unseen.add(node);
+        fieldAdded = true;
+
+        poll(whole.token());
+
+        assertThat(tracker.read(new View.BoardSchema()).fields())
+                .as("the fields, read anew with every item")
+                .anyMatch(field -> field.name().value().equals("Added"));
+        assertThat(isItem(made)).as("the new issue while GitHub lags").isTrue();
+        unseen.remove(node);
+        settle();
+        poll(whole.token());
+        assertThat(isItem(made)).as("the new issue once GitHub shows it").isTrue();
+    }
+
+    @Test
+    void anItemSomebodyElseAddedBesideTheAdaptersOwnIsFoundWithoutAWalk() {
+        // Harm: the adapter's own item taken for someone else's hides theirs.
+        final BoardContent whole = whole();
+        settle();
+        put(whole);
+        final String added = Edits.newIssue(board, firstRepository(), "Made by another", true);
+        final Issue other = onBoard(whole, 4);
+
+        tracker.execute(move(other, otherColumn(whole, other)), Duration.ofMinutes(5));
+
+        assertThat(isItem(new IssueRef(added))).as("the other's item").isTrue();
+        assertThat(refs(poll(whole.token()).changed()))
+                .as("issues told changed")
+                .contains(new IssueRef(added));
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anItemSomebodyElseRemovedInTheWindowOfACreateIsFoundAfterIt(final boolean own) {
+        // Harm: a removal taken for GitHub's lag leaves the item on the planner's board for good.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final Issue removed = own ? byName(made) : openOnBoard(whole, 1);
+        final String node = nodeOf(made);
+        unlisted.add(node);
+        removeItemOf(removed);
+        final ChangeToken token = poll(whole.token()).token();
+        unlisted.remove(node);
+        settle();
+
+        poll(token);
+
+        assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
+        assertThat(isItem(made)).as("the new issue").isEqualTo(!own);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRemovalAfterGitHubCountedTheAdaptersOwnItemIsFoundAtTheNextPoll(final boolean lists) {
+        // Harm: a removal hidden as lag though GitHub had caught up stays on the board.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        if (!lists) {
+            unlisted.add(nodeOf(made));
+        }
+        final ChangeToken token = poll(whole.token()).token();
+        final Issue removed = openOnBoard(whole, 1);
+        removeItemOf(removed);
+
+        poll(token);
+
+        assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
+        assertThat(isItem(made)).as("the new issue").isTrue();
+    }
+
+    @Test
+    void aRemovalIsFoundWhileTheAdapterGoesOnMakingIssues() {
+        // Harm: issues made less than a minute apart hide a removal for as long as they go on.
+        final BoardContent whole = whole();
+        settle();
+        made(whole, false);
+        final Issue removed = openOnBoard(whole, 1);
+        removeItemOf(removed);
+
+        for (int more = 0; more < 4; more++) {
+            Edits.advance(board, Duration.ofSeconds(30));
+            made(whole, false);
+        }
+
+        assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
+        assertCountIsGitHubs();
+    }
+
+    @Test
+    void aRemovalBesideAnAddInTheWindowOfACreateIsFound() {
+        // Harm: one item added by others hides another they removed, as the count stays.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final String added = Edits.newIssue(board, firstRepository(), "Made by another", true);
+        final Issue removed = openOnBoard(whole, 1);
+        removeItemOf(removed);
+
+        poll(whole.token());
+
+        assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
+        assertThat(isItem(new IssueRef(added))).as("the other's item").isTrue();
+        assertThat(isItem(made)).as("the new issue").isTrue();
+    }
+
+    @Test
+    void aWalkWhoseListLacksACountedItemKeepsGitHubsCount() {
+        // Harm: a count kept one too high walks the board again and again.
+        final BoardContent whole = whole();
+        settle();
+        final String node = nodeOf(made(whole, false));
+        unlisted.add(node);
+        removeItemOf(openOnBoard(whole, 1));
+        removeItemOf(openOnBoard(whole, 2));
+
+        final ChangeToken token = poll(whole.token()).token();
+
+        assertThat(wholePages.get()).as("pages of every item's time").isPositive();
+        assertCountIsGitHubs();
+        wholePages.set(0);
+        unlisted.remove(node);
+        settle();
+        poll(token);
+        assertThat(wholePages).as("pages of every item's time after the window").hasValue(0);
+        assertCountIsGitHubs();
+    }
+
+    @Test
+    void aReloadThatLagsBehindTheAdaptersOwnItemDropsItNot() {
+        // Harm: a person's reload right after a create shows the board without the new issue.
+        final BoardContent whole = whole();
+        settle();
+        final IssueRef made = made(whole, false);
+        final String node = nodeOf(made);
+        unseen.add(node);
+
+        final ChangeToken token = tracker.read(new View.Reload()).token();
+
+        assertThat(isItem(made)).as("the new issue while GitHub lags").isTrue();
+        unseen.remove(node);
+        settle();
+        poll(token);
+        assertThat(isItem(made)).as("the new issue once GitHub shows it").isTrue();
+        assertCountIsGitHubs();
+    }
+
+    @Test
+    void anItemSomebodyElseAddedFirstIsCountedOnceAfterTheWindow() {
+        // Harm: an item GitHub's count held already, counted once more, walks the board for good.
+        final BoardContent whole = whole();
+        settle();
+        final Issue off =
+                whole.issues().stream()
+                        .filter(each -> !each.onBoard() && each.open())
+                        .findFirst()
+                        .orElseThrow();
+        final String node = nodeOf(off.ref());
+        unlisted.add(node);
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                .addProjectItems("someone-elses-token", board.projectId(), List.of(node));
+        final Command move =
+                new Command.MoveTo(new CommandId("m1"), off.ref(), otherColumn(whole, off));
+
+        assertThat(
+                        commands(
+                                tracker.execute(
+                                        List.of(new Batch(new BatchId("m"), List.of(move))),
+                                        Duration.ofMinutes(5))))
+                .allMatch(each -> each instanceof CommandResult.Done);
+
+        assertThat(isItem(off.ref())).as("the item moved").isTrue();
+        unlisted.remove(node);
+        settle();
+        final ChangeToken token = poll(whole.token()).token();
+        assertThat(isItem(off.ref())).as("the item moved, after a poll").isTrue();
+        assertCountIsGitHubs();
+        wholePages.set(0);
+        poll(token);
+        assertThat(wholePages).as("pages of every item's time in a later poll").hasValue(0);
+    }
+
+    @Test
+    void aClockSetBackEndsTheWindowInsteadOfMakingItLonger() {
+        // Harm: a clock set back an hour hides a removal for that hour.
+        final BoardContent whole = whole();
+        settle();
+        unlisted.add(nodeOf(made(whole, false)));
+        final Issue removed = openOnBoard(whole, 1);
+        removeItemOf(removed);
+        clockBack = Duration.ofHours(1);
+
+        poll(whole.token());
+
+        assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
+    }
+
+    /** The count the cache keeps is the one GitHub answers now. */
+    private void assertCountIsGitHubs() {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        assertThat(caches.cache(new Caches.Key(WEB, ORG, 1, TOKEN)).itemCount())
+                .as("the count of items kept")
+                .isEqualTo(
+                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                                .look(
+                                        "someone-elses-token",
+                                        board.projectId(),
+                                        List.of(),
+                                        List.of())
+                                .itemCount());
+    }
+
+    /** Makes an issue in a column of the board, with a comment when asked. */
+    private IssueRef made(final BoardContent whole, final boolean comment) {
+        final Issue like = openOnBoard(whole, 0);
+        final LocalId made = new LocalId("made");
+        final List<Command> commands = new ArrayList<>();
+        commands.add(
+                new Command.CreateIssue(
+                        new CommandId("c1"), made, like.scope(), "Made here", "Body", null));
+        commands.add(
+                new Command.MoveTo(
+                        new CommandId("c2"), made, Objects.requireNonNull(like.column())));
+        if (comment) {
+            // Put there and commented in one mutation, which answers no item.
+            commands.set(1, new Command.PutOnBoard(new CommandId("c2"), made));
+            commands.add(new Command.AddComment(new CommandId("c3"), made, "First comment"));
+        }
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(new Batch(new BatchId("create"), commands)), Duration.ofMinutes(5));
+        assertThat(commands(written))
+                .as("the create")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        return Objects.requireNonNull(
+                ((BatchResult.Written) written.getFirst()).created().get(made));
+    }
+
+    /** Puts an open issue on the board that is none of its items. */
+    private IssueRef put(final BoardContent whole) {
+        final IssueRef off =
+                whole.issues().stream()
+                        .filter(each -> !each.onBoard() && each.open())
+                        .findFirst()
+                        .orElseThrow()
+                        .ref();
+        final Command put = new Command.PutOnBoard(new CommandId("p1"), off);
+        assertThat(
+                        commands(
+                                tracker.execute(
+                                        List.of(new Batch(new BatchId("put"), List.of(put))),
+                                        Duration.ofMinutes(5))))
+                .as("the issue put on the board")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        return off;
+    }
+
+    /** {@return an issue as the cache answers it, GitHub not asked} */
+    private Optional<Issue> cached(final IssueRef ref) {
+        return tracker.read(new View.WholeBoard()).issues().stream()
+                .filter(each -> each.ref().equals(ref))
+                .findFirst();
+    }
+
+    private boolean isItem(final IssueRef ref) {
+        return cached(ref).filter(Issue::onBoard).isPresent();
+    }
+
+    private static Issue openOnBoard(final BoardContent whole, final int index) {
+        return whole.issues().stream()
+                .filter(each -> each.onBoard() && each.open() && each.column() != null)
+                .skip(index)
+                .findFirst()
+                .orElseThrow();
+    }
+
     private static int mutations(final Map<String, Integer> asked) {
         return asked.entrySet().stream()
                 .filter(each -> each.getKey().startsWith("GraphQL mutation"))
@@ -665,6 +1119,9 @@ class BoardEventsTest {
                                                         new Members.Changed<IssueId>(
                                                                 List.of(made), List.of()))))),
                         Duration.ofMinutes(5));
+        assertThat(refs(poll(whole.token()).changed()))
+                .as("issues told changed, the story its new sub-issue moved among them")
+                .contains(story.ref());
         assertThat(written.getFirst())
                 .as("the batch under a story whose version came from the cache")
                 .isInstanceOf(BatchResult.Written.class);
@@ -1347,15 +1804,103 @@ class BoardEventsTest {
         final GitHubClient rest =
                 new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
                         .withListener(CallMeter::heard);
-        final GitHubGraphQl projects =
-                new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
-                        .withListener(CallMeter::heard);
+        final GitHubProjects projects =
+                behind(
+                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                                .withListener(CallMeter::heard));
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
         caches = Caches.inFolder(files.resolve("cache"), logged::add, clock);
         return new GitHubIssueTracker(
                 calls, pace, new Access(URI.create(WEB), TOKEN), address, caches);
+    }
+
+    /** A client whose reads of the project leave out the items unseen, as GitHub's lag does. */
+    private GitHubProjects behind(final GitHubProjects target) {
+        return (GitHubProjects)
+                Proxy.newProxyInstance(
+                        GitHubProjects.class.getClassLoader(),
+                        new Class<?>[] {GitHubProjects.class},
+                        (proxy, method, arguments) -> {
+                            final Object answer;
+                            try {
+                                answer = method.invoke(target, arguments);
+                            } catch (final InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                            if (method.getName().equals("projectItemStamps")
+                                    && arguments[5] == null) {
+                                wholePages.incrementAndGet();
+                            }
+                            return switch (answer) {
+                                case GitHubProjects bound -> behind(bound);
+                                case GitHubGraphQl.Look look -> behind(look);
+                                case GitHubGraphQl.ItemStamps stamps ->
+                                        new GitHubGraphQl.ItemStamps(
+                                                stamps.items().stream()
+                                                        .filter(i -> !hidden(i.issueId()))
+                                                        .toList(),
+                                                stamps.pageInfo(),
+                                                stamps.cost(),
+                                                stamps.totalCount());
+                                case GitHubGraphQl.ProjectItemValues values ->
+                                        new GitHubGraphQl.ProjectItemValues(
+                                                values.items().stream()
+                                                        .filter(i -> !hidden(i.issueId()))
+                                                        .toList(),
+                                                values.pageInfo(),
+                                                values.cost(),
+                                                values.totalCount());
+                                case GitHubGraphQl.IssueBoard read -> behind(read);
+                                case null, default -> answer;
+                            };
+                        });
+    }
+
+    /** How many items GitHub's count lacks though its lists show them. */
+    private int countBehind;
+
+    private boolean hidden(final @Nullable String issue) {
+        return unseen(issue) || issue != null && unlisted.contains(issue);
+    }
+
+    private boolean unseen(final @Nullable String issue) {
+        return issue != null && unseen.contains(issue);
+    }
+
+    private GitHubGraphQl.Look behind(final GitHubGraphQl.Look look) {
+        final List<GitHubGraphQl.ProjectField> fields = new ArrayList<>(look.fields());
+        if (fieldAdded) {
+            fields.add(
+                    new GitHubGraphQl.ProjectField("F_added", "Added", "TEXT", List.of(), 999_999));
+        }
+        return new GitHubGraphQl.Look(
+                look.projectUpdatedAt(),
+                look.itemCount() - unseen.size() - countBehind,
+                fields,
+                look.moreFields(),
+                look.repositories(),
+                look.issues(),
+                look.cost(),
+                look.answeredAt());
+    }
+
+    private GitHubGraphQl.IssueBoard behind(final GitHubGraphQl.IssueBoard read) {
+        final List<GitHubGraphQl.@Nullable IssueOnBoard> issues = new ArrayList<>();
+        for (final GitHubGraphQl.@Nullable IssueOnBoard one : read.issues()) {
+            issues.add(
+                    one == null || !unseen(one.issue().id())
+                            ? one
+                            : new GitHubGraphQl.IssueOnBoard(
+                                    one.issue(),
+                                    null,
+                                    List.of(),
+                                    new GitHubGraphQl.PageInfo(false, null),
+                                    0,
+                                    false));
+        }
+        return new GitHubGraphQl.IssueBoard(issues, read.cost());
     }
 
     /** The board as the test's one whole read answered it; null before. */
@@ -1384,6 +1929,7 @@ class BoardEventsTest {
             return read;
         } finally {
             github.clearServed();
+            wholePages.set(0);
         }
     }
 
@@ -1577,19 +2123,28 @@ class BoardEventsTest {
     private void addToBoard(final String reference) {
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-        final int hash = reference.indexOf('#');
-        final String[] repository = reference.substring(0, hash).split("/");
-        final String node =
+        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                .addProjectItems(
+                        "someone-elses-token",
+                        board.projectId(),
+                        List.of(nodeOf(new IssueRef(reference))));
+        github.clearServed();
+    }
+
+    /** {@return an issue's node id, read by a client of its own} */
+    private String nodeOf(final IssueRef ref) {
+        final HttpClient http =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final int hash = ref.value().indexOf('#');
+        final String[] repository = ref.value().substring(0, hash).split("/");
+        return Objects.requireNonNull(
                 new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
                         .issue(
                                 "someone-elses-token",
                                 repository[0],
                                 repository[1],
-                                Long.parseLong(reference.substring(hash + 1)))
-                        .nodeId();
-        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
-                .addProjectItems("someone-elses-token", board.projectId(), List.of(node));
-        github.clearServed();
+                                Long.parseLong(ref.value().substring(hash + 1)))
+                        .nodeId());
     }
 
     /**
@@ -1648,7 +2203,7 @@ class BoardEventsTest {
     }
 
     /** The board's clock, so the adapter's time is the time the fake's board shows. */
-    private static final class BoardClock extends Clock {
+    private final class BoardClock extends Clock {
 
         private final Board board;
 
@@ -1668,7 +2223,7 @@ class BoardEventsTest {
 
         @Override
         public Instant instant() {
-            return board.now();
+            return board.now().minus(clockBack);
         }
     }
 }

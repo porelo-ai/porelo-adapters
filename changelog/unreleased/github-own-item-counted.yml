@@ -1,0 +1,2 @@
+title: The GitHub adapter counts an issue it put on the board itself, so the next write or poll no longer reads the time of every item of the board.
+type: fixed

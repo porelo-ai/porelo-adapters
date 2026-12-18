@@ -362,6 +362,13 @@ it asks in as many requests as GitHub's limits on repositories and issues need. 
   time lies within a minute of GitHub's answer, the time held stays, so the next soft refresh asks the filter again,
   since the filter lags behind a change and may not show another one yet. Past that minute, a filter that shows no
   item never means nothing changed: every item's time is read once. No soft refresh waits for the filter.
+- **An item the adapter itself put on the board** is counted as its write or the next read of its issue by id brings
+  it, so it needs no read of every item. Until GitHub has shown it, a minute at most, GitHub's count may lack it and no
+  read of GitHub's without it takes it off the board. While the count lacks one the project time held stays, so an item
+  somebody else removed meanwhile is found once GitHub showed the adapter's own or that minute is over; an adapter that
+  goes on putting issues on the board while GitHub's lists lag may show such an item until a minute after the last one.
+  This minute is not stored: a restart within it, or a create with an unclear answer, costs one read of every item's
+  time.
 - **Every item's time** is read instead, and the items whose time differs are read with their values, when the count
   of items fell or does not add up with what the filter brought, or a week passed since the items were last compared
   whole.

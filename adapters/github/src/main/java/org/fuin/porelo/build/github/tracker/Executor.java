@@ -340,6 +340,9 @@ final class Executor {
         /** The latest item each issue's changes read back, by the issue's key. */
         private final Map<String, GitHubGraphQl.ProjectItem> backItems = new HashMap<>();
 
+        /** The issues, by key, the run itself put on the board. */
+        private final Set<String> added = new HashSet<>();
+
         /** The project's cache the run reads from and lays into. */
         private final Cache cache;
 
@@ -1675,6 +1678,7 @@ final class Executor {
                     if (result.kind() == Outcomes.Kind.SAVED && value != null && !value.isBlank()) {
                         if (piece.kind() == Kind.ADD) {
                             items.put(piece.issue(), value);
+                            added.add(piece.issue());
                         } else if (piece.job().command instanceof Command.AddComment) {
                             piece.job().comment = new CommentRef(value);
                         }
@@ -1901,11 +1905,20 @@ final class Executor {
          * marked to be read again and answered as it stood before.
          */
         private Map<String, Issue> laid(final Cache held) {
+            // An issue made is held before its item is laid, which the cache takes of none other.
+            for (int b = 0; b < batches.size(); b++) {
+                for (final Job job : jobs.get(b)) {
+                    if (job.command instanceof Command.CreateIssue) {
+                        lay(held, b, job);
+                    }
+                }
+            }
             // An item a mutation answered with may predate a link the run set: items first.
             for (final boolean items : new boolean[] {true, false}) {
                 for (int b = 0; b < batches.size(); b++) {
                     for (final Job job : jobs.get(b)) {
-                        if (onItem(job.command) == items) {
+                        if (!(job.command instanceof Command.CreateIssue)
+                                && onItem(job.command) == items) {
                             lay(held, b, job);
                         }
                     }
@@ -2294,14 +2307,18 @@ final class Executor {
             final @Nullable IssueRef ref = ref(b, id);
             final GitHubGraphQl.@Nullable ProjectItem item =
                     ref == null ? null : backItems.get(key(ref));
+            final boolean put = ref != null && added.contains(key(ref));
             final GitHubGraphQl.@Nullable BoardIssue issue = item == null ? null : item.issue();
             if (item == null || issue == null) {
+                if (put) {
+                    held.placedUnanswered(self);
+                }
                 marks.add(self);
                 return;
             }
             final List<GitHubGraphQl.ItemValue> values =
                     HardRefresh.values(call, pace, item.id(), item.values(), item.valuesPage());
-            held.layWritten(issue, CacheParts.item(item, values), call.web());
+            held.layWritten(issue, CacheParts.item(item, values), call.web(), put);
         }
 
         /**

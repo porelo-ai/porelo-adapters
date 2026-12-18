@@ -19,9 +19,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.FutureTask;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.fuin.porelo.build.github.issues.CallMeter;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.forge.github.CursorPage;
@@ -121,6 +126,12 @@ class BoardEventsTest {
 
     private GitHubIssueTracker tracker;
 
+    /** The caches of the tracker opened last, whose lock a test holds. */
+    private Caches caches;
+
+    /** The lines the tracker logged. */
+    private final ConcurrentLinkedQueue<String> logged = new ConcurrentLinkedQueue<>();
+
     @BeforeEach
     void start() throws IOException {
         // Made as long ago as a change takes to settle, so the board's clock then stands with the
@@ -193,6 +204,249 @@ class BoardEventsTest {
                 .as("the issue as the board holds it after the write")
                 .extracting(Issue::column)
                 .containsExactly(column);
+    }
+
+    @Test
+    void aWriteThatWaitedForAnotherCallTellsItsWaitApartFromItsWork() throws Exception {
+        // Harm: a write that stood in the queue behind a refresh reads as a slow GitHub, and the
+        // fault is looked for in the wrong place.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        settle();
+        final FutureTask<List<BatchResult>> write =
+                new FutureTask<>(
+                        () ->
+                                tracker.execute(
+                                        move(issue, otherColumn(whole, issue)),
+                                        Duration.ofMinutes(5)));
+        final Thread writer = new Thread(write, "waiting-write");
+        final Object refreshing = caches.cache(new Caches.Key(WEB, ORG, 1, TOKEN)).refreshing();
+        final long held;
+        synchronized (refreshing) {
+            writer.start();
+            while (writer.getState() != Thread.State.BLOCKED) {
+                assertThat(writer.isAlive()).as("the write, while the lock is held").isTrue();
+                Thread.onSpinWait();
+            }
+            final long blocked = System.nanoTime();
+            // The lock held for a measurable time: the line must show at least this much.
+            while (System.nanoTime() - blocked < Duration.ofMillis(20).toNanos()) {
+                Thread.onSpinWait();
+            }
+            held = Duration.ofNanos(System.nanoTime() - blocked).toMillis();
+        }
+        assertThat(commands(write.get()))
+                .as("the move written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+
+        final WriteTimes line = writeLine();
+
+        assertThat(line.waited())
+                .as("the wait for the lock, in " + line)
+                .isGreaterThanOrEqualTo(held);
+        assertThat(line.batches() + " " + line.commands()).as("what was sent").isEqualTo("1 1");
+        assertEveryAnswerCounted(line, "200 x" + total());
+    }
+
+    @Test
+    void aWriteThatLookedUpAnUnclearAnswerTellsItsLookupAndTheRequestWithoutAnswer() {
+        // Harm: a write slowed by an answer that never came looks like a slow mutation, and the
+        // request GitHub never answered is in no count.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        settle();
+        github.clearServed();
+        // Each answer takes a twentieth of its measured time, so the lookup lasts some time.
+        github.cost(CostModel.measured().waiting(0.05));
+        github.faults().next(1, "GraphQL mutation", Fault.CUT);
+        final List<BatchResult> written =
+                tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+        github.faults().clear();
+        assertThat(commands(written))
+                .as("the move sent once more")
+                .allMatch(each -> each instanceof CommandResult.Done);
+
+        final WriteTimes line = writeLine();
+
+        assertThat(line.lookup())
+                .as("the read of the unclear issue and the move sent again, in " + line)
+                .isGreaterThanOrEqualTo(40);
+        assertThat(line.look()).as("the look for changes, in " + line).isPositive();
+        assertEveryAnswerCounted(line, "none x1, 200 x" + (total() - 1));
+    }
+
+    @Test
+    void aWriteGitHubRefusedForItsRateTellsTheStatusAndTheOneAfterItSentNothing() {
+        // Harm: a write refused for the rate leaves no trace of GitHub's refusal, and one refused
+        // before its first request leaves no trace at all.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        settle();
+        github.clearServed();
+        github.faults().next(1, "GraphQL mutation", Fault.RATE_LIMIT);
+        tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+        github.faults().clear();
+
+        assertEveryAnswerCounted(writeLine(), "200 x" + (total() - 1) + ", 403 x1");
+
+        logged.clear();
+        github.clearServed();
+        github.faults().next(1, LOOK_ALL, Fault.RATE_LIMIT);
+        tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+        github.faults().clear();
+
+        assertEveryAnswerCounted(writeLine(), "403 x1");
+
+        logged.clear();
+        github.clearServed();
+        final List<BatchResult> refused =
+                tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+
+        assertThat(refused)
+                .as("the write while the limit is spent")
+                .allMatch(each -> each instanceof BatchResult.NotWritten);
+        assertEveryAnswerCounted(writeLine(), "-");
+    }
+
+    @Test
+    void restWritesAreCountedAndTheirWaitForThePaceIsToldApart() {
+        // Harm: the status of a REST write is in no count, and a write the adapter held back
+        // itself reads as a slow GitHub.
+        final BoardContent whole = whole();
+        final List<Command> labels = new ArrayList<>();
+        whole.issues().stream()
+                .filter(each -> each.onBoard() && each.open())
+                .limit(6)
+                .forEach(
+                        each ->
+                                labels.add(
+                                        new Command.SetLabels(
+                                                new CommandId("l" + labels.size()),
+                                                each.ref(),
+                                                new Members.Exactly<>(List.of("paced")))));
+        settle();
+        github.clearServed();
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(new Batch(new BatchId("labels"), labels)), Duration.ofMinutes(5));
+        assertThat(commands(written))
+                .as("the labels written")
+                .allMatch(each -> each instanceof CommandResult.Done);
+
+        final WriteTimes line = writeLine();
+
+        assertThat(mutations(kinds())).as("every write by REST").isZero();
+        assertThat(line.commands()).as("commands, in " + line).isEqualTo(6);
+        assertThat(line.paced())
+                .as("the sixth write's wait for its turn, a second after the burst, in " + line)
+                .isBetween(1L, 1000L);
+        assertEveryAnswerCounted(line, "200 x" + total());
+    }
+
+    @Test
+    void theLineOfAWriteHoldsNoTextOfTheCommandsAndNoToken() {
+        // Harm: an issue's words or a token end in a log that is shown or sent to others.
+        final Issue issue = onBoard(whole(), 4);
+        final GitHubIssueTracker named =
+                opened(
+                        new BoardRef(
+                                "https://marker-user:marker-secret@github.com/orgs/"
+                                        + ORG
+                                        + "/projects/1"));
+        // This process has its own copy to read the board into.
+        named.read(new View.WholeBoard());
+        logged.clear();
+        named.execute(
+                List.of(
+                        new Batch(
+                                new BatchId("marker-batch"),
+                                List.of(
+                                        new Command.SetTitle(
+                                                new CommandId("marker-command"),
+                                                issue.ref(),
+                                                "marker-title"),
+                                        new Command.SetBody(
+                                                new CommandId("body"), issue.ref(), "marker-body"),
+                                        new Command.AddComment(
+                                                new CommandId("comment"),
+                                                issue.ref(),
+                                                "marker-comment")))),
+                Duration.ofMinutes(5));
+
+        final String line = writeLine().line();
+
+        assertThat(line)
+                .as("the board named by its address alone")
+                .contains(" " + BOARD.value() + ", 1 batches, 3 commands")
+                .doesNotContain("marker")
+                .doesNotContain(TOKEN)
+                .doesNotContain(issue.ref().value());
+    }
+
+    /** The parts of the one line a write left in the log, its times in milliseconds. */
+    private record WriteTimes(
+            String line,
+            long batches,
+            long commands,
+            long waited,
+            long look,
+            long write,
+            long paced,
+            long lookup,
+            long rest,
+            long total,
+            long requests,
+            String statuses) {
+
+        private static final Pattern LINE =
+                Pattern.compile(
+                        "github write: \\S+, (\\d+) batches, (\\d+) commands, waited (\\d+) ms,"
+                                + " look (\\d+) ms, write (\\d+) ms \\(paced (\\d+) ms\\),"
+                                + " lookup (\\d+) ms, rest (\\d+) ms, total (\\d+) ms,"
+                                + " requests (\\d+), statuses (.+)");
+
+        static WriteTimes of(final String line) {
+            final Matcher match = LINE.matcher(line);
+            assertThat(match.matches()).as("the shape of: " + line).isTrue();
+            final long[] numbers = new long[10];
+            for (int at = 0; at < numbers.length; at++) {
+                numbers[at] = Long.parseLong(match.group(at + 1));
+            }
+            return new WriteTimes(
+                    line,
+                    numbers[0],
+                    numbers[1],
+                    numbers[2],
+                    numbers[3],
+                    numbers[4],
+                    numbers[5],
+                    numbers[6],
+                    numbers[7],
+                    numbers[8],
+                    numbers[9],
+                    match.group(11));
+        }
+    }
+
+    /** {@return the one line of a write among the lines logged} */
+    private WriteTimes writeLine() {
+        final List<String> lines =
+                logged.stream().filter(each -> each.startsWith("github write: ")).toList();
+        assertThat(lines).as("lines of a write, among " + logged).hasSize(1);
+        return WriteTimes.of(lines.getFirst());
+    }
+
+    /** The statuses as told, one for each request GitHub was asked, and the times add up. */
+    private void assertEveryAnswerCounted(final WriteTimes line, final String statuses) {
+        assertThat(line.statuses()).as("the statuses, in " + line).isEqualTo(statuses);
+        assertThat(line.requests()).as("the requests, in " + line).isEqualTo(total());
+        assertThat(line.waited() + line.look() + line.write() + line.lookup() + line.rest())
+                .as("the parts' sum, in " + line)
+                .isEqualTo(line.total());
+        // The rest is what the parts leave, so one counted twice shows only as a negative part.
+        assertThat(List.of(line.waited(), line.look(), line.write(), line.lookup(), line.rest()))
+                .as("each part, in " + line)
+                .allMatch(part -> part >= 0);
     }
 
     private static int mutations(final Map<String, Integer> asked) {
@@ -1080,23 +1334,28 @@ class BoardEventsTest {
 
     /** Opens the tracker anew on the same files, as a restarted adapter does. */
     private GitHubIssueTracker opened() {
+        return opened(BOARD);
+    }
+
+    /** Opens a tracker of the board under the address given. */
+    private GitHubIssueTracker opened(final BoardRef address) {
         // The pace waits by moving the board's clock, never on real time.
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
         // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHubClient rest =
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
-        final GitHubGraphQl projects = new GitHubGraphQl(github.base(), http, Strictness.LENIENT);
+                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                        .withListener(CallMeter::heard);
+        final GitHubGraphQl projects =
+                new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                        .withListener(CallMeter::heard);
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
+        caches = Caches.inFolder(files.resolve("cache"), logged::add, clock);
         return new GitHubIssueTracker(
-                calls,
-                pace,
-                new Access(URI.create(WEB), TOKEN),
-                BOARD,
-                Caches.inFolder(files.resolve("cache"), line -> {}, clock));
+                calls, pace, new Access(URI.create(WEB), TOKEN), address, caches);
     }
 
     /** The board as the test's one whole read answered it; null before. */

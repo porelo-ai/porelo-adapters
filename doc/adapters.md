@@ -423,6 +423,12 @@ with GitHub's wait before asking anything, and it spaces the issues and comments
 writes. The token never follows a redirect: GitHub's clients refuse an HTTP client that follows one, so the token
 never leaves GitHub. No token appears in a log line or a failure.
 
+Each call of `execute` on a board writes one log line, `github write:`, with the board's address, its counts of
+batches and commands, the milliseconds it waited for the board, looked for changes, wrote (`paced` is the part it held
+writes back to keep GitHub's pace, added up over writes sent side by side), looked up unclear answers and spent on the
+rest, their total, and how many requests GitHub answered with which status, `none` for those without an answer; it
+holds no text of an issue.
+
 ## Forgejo Actions
 
 ### Its API and token

@@ -420,6 +420,9 @@ class PaceTest {
                         NOW.plusSeconds(1),
                         NOW.plusSeconds(2),
                         NOW.plusSeconds(3));
+        assertThat(call.meter().paced())
+                .as("the three waits for a turn, told apart from GitHub's own time")
+                .isEqualTo(Duration.ofSeconds(3));
     }
 
     @Test

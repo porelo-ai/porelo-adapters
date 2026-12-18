@@ -179,8 +179,8 @@ public final class GitHubIssueTracker implements IssueTracker {
     @Override
     @SuppressWarnings("unchecked")
     public <R> R read(final View<R> view, final Progress progress) {
-        final ForgeAccess access = lent.get();
         final Instant until = calls.clock().instant().plus(calls.length());
+        final ForgeAccess access = lent.get();
         final String about =
                 switch (view) {
                     case View.Comments comments -> comments.issue().value();
@@ -207,16 +207,20 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     @Override
     public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
-        final ForgeAccess access = lent.get();
         final Instant until = calls.clock().instant().plus(within);
+        final WriteLine line = new WriteLine(batches);
+        final ForgeAccess access = lent.get();
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
+        line.waiting();
         // One refresh or write of a board at a time, so each checks against the board as it is.
         synchronized (cache.refreshing()) {
+            line.held();
             try {
-                return write(access, key, cache, batches, until);
+                return write(access, key, cache, batches, until, line);
             } finally {
                 caches.save(key, cache);
+                caches.log(line.end(board));
             }
         }
     }
@@ -227,11 +231,13 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Caches.Key key,
             final Cache cache,
             final List<Batch> batches,
-            final Instant until) {
+            final Instant until,
+            final WriteLine line) {
         final IssueCall call;
         final ProjectFieldsRead fields;
         try {
             call = started(access, until);
+            line.counted(call.meter());
             final References.Project project = References.project(board.value());
             if (!cache.loaded()) {
                 // Only a whole read fills the cache; the caller reads the board whole and sends
@@ -254,6 +260,8 @@ public final class GitHubIssueTracker implements IssueTracker {
                 none.add(new BatchResult.NotWritten(batch.id(), null, why.failure()));
             }
             return none;
+        } finally {
+            line.looked();
         }
         try {
             return Executor.execute(
@@ -287,6 +295,8 @@ public final class GitHubIssueTracker implements IssueTracker {
                                 List.of()));
             }
             return unknown;
+        } finally {
+            line.wrote();
         }
     }
 

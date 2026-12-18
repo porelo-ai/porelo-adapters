@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.github.tracker;
 
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -411,7 +412,12 @@ final class Executor {
             sendUpdates();
             sendPieces();
             sendRest();
-            settle();
+            final long settling = System.nanoTime();
+            try {
+                settle();
+            } finally {
+                call.meter().lookedUp(Duration.ofNanos(System.nanoTime() - settling));
+            }
             return answer(laid(cache));
         }
 

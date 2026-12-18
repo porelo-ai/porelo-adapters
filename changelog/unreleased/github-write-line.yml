@@ -1,0 +1,2 @@
+title: The GitHub adapter logs one line for each write call with how long it waited, looked for changes, wrote and looked up unclear answers, how many requests it sent and which statuses GitHub answered.
+type: added

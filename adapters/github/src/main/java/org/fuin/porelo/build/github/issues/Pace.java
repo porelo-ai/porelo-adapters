@@ -292,7 +292,7 @@ public class Pace {
         try {
             ReadFault.Provided.before();
             // The call's meter is told of the answer's bytes on whatever thread the read runs.
-            answer = meter.during(read);
+            answer = meter.sending(read);
         } catch (final GitHubException e) {
             meter.answered(null);
             throw limited(limit, e, false, began);
@@ -362,6 +362,7 @@ public class Pace {
                 stopped.initCause(e);
                 throw stopped;
             }
+            call.meter().paced(wait);
             synchronized (shared) {
                 // A hold set while this write slept covers it as well.
                 final Duration held = heldFor(limit);
@@ -383,7 +384,7 @@ public class Pace {
         }
         final T answer;
         try {
-            answer = write.get();
+            answer = call.meter().sending(write);
         } catch (final GitHubException e) {
             call.meter().answered(null);
             throw limited(limit, e, creates, began);

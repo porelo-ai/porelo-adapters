@@ -72,6 +72,18 @@ public class Pace {
      */
     static final List<Duration> AGAIN = List.of(Duration.ofSeconds(2), Duration.ofSeconds(8));
 
+    /** The longest one writing request may take; GitHub cuts its own work on one at about 10 s. */
+    static final Duration WRITE_REQUEST = Duration.ofSeconds(20);
+
+    /**
+     * The pause before what an unclear create left is looked up again, before the factor {@code
+     * retries}: GitHub's lists may lag behind a write.
+     */
+    static final Duration LOOK_AGAIN = Duration.ofSeconds(10);
+
+    /** How long what was named is kept, longer than any call may take. */
+    private static final Duration NAMED = Duration.ofDays(2);
+
     /** The most tokens and instances kept; the one used least lately is forgotten first. */
     static final int MOST_KEPT = 256;
 
@@ -133,6 +145,9 @@ public class Pace {
 
         private final byte[] salt = new byte[32];
 
+        /** The issues and comments made or found, by node id, since when. */
+        private final Map<String, Instant> named = new LinkedHashMap<>();
+
         private final Map<String, Limit> limits =
                 new LinkedHashMap<>(16, 0.75f, true) {
                     private static final long serialVersionUID = 1L;
@@ -156,6 +171,10 @@ public class Pace {
     private final Duration withoutAWord;
 
     private final Duration mostWait;
+
+    private final Duration writeRequest;
+
+    private final Duration lookAgain;
 
     /** The pauses before a read GitHub did not answer is sent again, the factor applied. */
     private final List<Duration> again;
@@ -199,6 +218,8 @@ public class Pace {
         this.shared = shared;
         this.withoutAWord = limits.retryPause(WITHOUT_A_WORD);
         this.mostWait = limits.retryPause(MOST_WAIT);
+        this.writeRequest = limits.services(WRITE_REQUEST);
+        this.lookAgain = limits.retryPause(LOOK_AGAIN);
         this.again = AGAIN.stream().map(limits::retryPause).toList();
     }
 
@@ -219,6 +240,70 @@ public class Pace {
      */
     Clock clock() {
         return shared.clock;
+    }
+
+    /** {@return what time it is, for when a write was sent} */
+    public Instant now() {
+        return shared.clock.instant();
+    }
+
+    /**
+     * Bounds one client call that writes, so that time is left in its call to look up an answer
+     * that never comes.
+     *
+     * @param call The call.
+     * @param requests How many requests the client may make of it, one after the other.
+     * @return The call with clients that give up in time; its own deadline stays.
+     */
+    public IssueCall writing(final IssueCall call, final int requests) {
+        final Instant until = now().plus(writeRequest.multipliedBy(requests));
+        return new IssueCall(
+                call.web(),
+                call.token(),
+                call.rest().within(until),
+                call.projects().within(until),
+                call.deadline(),
+                call.meter());
+    }
+
+    /**
+     * Waits before a lookup is made again, when the call has the time for it and a write after it.
+     *
+     * @param call The call.
+     * @return Whether it waited; false when the time is too short or the call was stopped.
+     */
+    public boolean pause(final IssueCall call) {
+        if (!now().plus(lookAgain).plus(writeRequest).isBefore(call.deadline())) {
+            return false;
+        }
+        try {
+            shared.sleeper.sleep(lookAgain);
+            return true;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Takes an issue or a comment as the one a write made, for every board of this process.
+     *
+     * @param node Its node id.
+     * @return Whether no other write took it before.
+     */
+    public boolean name(final String node) {
+        synchronized (shared) {
+            final Instant now = shared.clock.instant();
+            shared.named.values().removeIf(at -> at.plus(NAMED).isBefore(now));
+            return shared.named.putIfAbsent(node, now) == null;
+        }
+    }
+
+    /** {@return whether a write took an issue or a comment as its own} */
+    boolean named(final @Nullable String node) {
+        synchronized (shared) {
+            return node != null && shared.named.containsKey(node);
+        }
     }
 
     /** {@return the way this pace waits, a test's moving its clock} */

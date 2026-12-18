@@ -216,13 +216,17 @@ public final class SideBySideChanges {
         }
         final Batch<String> answer;
         final List<GitHubGraphQl.@Nullable ProjectItem> items = new ArrayList<>();
+        // An issue of more changes than a request takes goes in several, one after the other.
+        final int most = readBack ? MOST_READ_BACK_CHANGES : MOST_CHANGES;
+        final int requests = (asked.size() + most - 1) / most;
         try {
             if (readBack) {
                 final GitHubGraphQl.Written written =
                         pace.write(
                                 call,
                                 () ->
-                                        call.projects()
+                                        pace.writing(call, requests)
+                                                .projects()
                                                 .changeIssuesReadBack(
                                                         call.token(),
                                                         projectId,
@@ -239,7 +243,8 @@ public final class SideBySideChanges {
                         pace.write(
                                 call,
                                 () ->
-                                        call.projects()
+                                        pace.writing(call, requests)
+                                                .projects()
                                                 .changeIssues(
                                                         call.token(),
                                                         projectId,

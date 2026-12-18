@@ -253,6 +253,9 @@ class ExecutorTest {
                             // The fake's calls one at a time: a look goes beside a read.
                             synchronized (projects) {
                                 try {
+                                    if (method.getName().equals("within")) {
+                                        return proxy;
+                                    }
                                     if (!method.getName().equals("changeIssuesReadBack")) {
                                         return method.invoke(projects, args);
                                     }
@@ -941,6 +944,37 @@ class ExecutorTest {
     }
 
     // ------------------------------------------------------------------ outcomes
+
+    @Test
+    void aLinkRefusedAsAlreadyThereAfterALostAnswerIsDone() {
+        // Harm: a link that stands told as failed, since GitHub's read did not show it yet.
+        for (final String words :
+                List.of(
+                        "An error occurred while adding the blocking issue to the issue. Validation"
+                                + " failed: Target issue has already been taken",
+                        "Failed to add sub-issue #8 to parent #7. Issue may not contain duplicate"
+                                + " sub-issues and Sub issue may only have one parent")) {
+            new Held(7);
+            new Held(8);
+            projects.changeAnswers.add(
+                    changes -> {
+                        throw GitHubException.of(
+                                FailureKind.WRITE_OUTCOME_UNKNOWN, "The line broke", null);
+                    });
+            projects.changeAnswers.add(changes -> answer(List.of(Batch.Outcome.refused(words))));
+            final IssueRef eight = new IssueRef(REPOSITORY + "#8");
+            final Command link =
+                    words.contains("sub-issue")
+                            ? new Command.SetParent(id(), eight, SEVEN)
+                            : new Command.SetBlockers(id(), SEVEN, Members.add(eight));
+
+            final BatchResult.Written result = written(execute(batch("link", link)).getFirst());
+
+            assertThat(result.commands())
+                    .as("the link GitHub says is there")
+                    .containsExactly(new CommandResult.Done(link.id()));
+        }
+    }
 
     @Test
     void aPartGitHubRefusesFailsWithGitHubsWordsAndTheRestOfTheBatchIsNotSent() {

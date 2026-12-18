@@ -367,8 +367,8 @@ it asks in as many requests as GitHub's limits on repositories and issues need. 
   read of GitHub's without it takes it off the board. While the count lacks one the project time held stays, so an item
   somebody else removed meanwhile is found once GitHub showed the adapter's own or that minute is over; an adapter that
   goes on putting issues on the board while GitHub's lists lag may show such an item until a minute after the last one.
-  This minute is not stored: a restart within it, or a create with an unclear answer, costs one read of every item's
-  time.
+  GitHub's count may follow its lists by some seconds, so an item they show is taken as uncounted for ten seconds. This
+  minute is not stored: a restart within it costs one read of every item's time.
 - **Every item's time** is read instead, and the items whose time differs are read with their values, when the count
   of items fell or does not add up with what the filter brought, or a week passed since the items were last compared
   whole.
@@ -401,8 +401,21 @@ and leaves the cache as it was.
 
 An answer that leaves unclear whether a change stands reads the issues concerned once, together: a change that stands
 is saved, one that is missing is sent once more, and what stays unclear is answered `Unknown` and its issue read again
-at the next refresh. A value GitHub refuses is answered failed and not sent again. A failure before the first write
-answers every batch `NotWritten`; after it, each command is answered as it stands.
+at the next refresh. A rank, which no read of an issue shows, is sent once more without a look. A value GitHub refuses
+is answered failed and not sent again. A failure before the first write answers every batch `NotWritten`; after it,
+each command is answered as it stands.
+
+An issue or comment whose answer never came is looked for in GitHub's lists since the request was sent: the same text,
+by the token's account, and not already told to another write of this process. The adapter looks, waits 10 seconds,
+looks again, sends it once more, waits and looks a last time; it never sends a third one. One match counts as made and
+its batch goes on. With several matches, or when GitHub does not tell whose the token is, nothing more is sent: the command is `Unknown` with the references in
+`matches`, for a person to choose. `lookedUp` says that this ended without a certain answer; it is false when the time
+ran out or GitHub did not answer the lookup. One writing request may take 20 seconds, under `limits.services`, so that
+time is left for the lookup.
+
+The issues a batch answers are never older than its commands. Where GitHub answered no item, as in a batch with a
+comment, the column and fields come from the commands themselves; an issue whose state after the write nothing tells,
+such as one just ranked, is left out of the answer.
 
 A field the project lacks, such as Priority, is the organization's issue field. It is set by the issue's one REST
 update from the definitions and values the cache holds, every other value the issue holds sent back as it stands,

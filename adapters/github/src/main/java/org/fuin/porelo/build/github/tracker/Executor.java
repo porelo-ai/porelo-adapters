@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.fuin.porelo.build.github.issues.BoardIssueReads;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.IssueFieldUpdates;
@@ -21,6 +22,7 @@ import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
 import org.fuin.porelo.build.github.issues.SideBySideChanges;
+import org.fuin.porelo.build.github.issues.WriteLookup;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
@@ -163,6 +165,16 @@ final class Executor {
         return true;
     }
 
+    /** What was found, but another write was told it in the same moment. */
+    private static final Outcomes.Result TAKEN =
+            Outcomes.Result.unknown("Another write was told what it may have made.");
+
+    /** GitHub's refusal of a link between the same two issues that stands. */
+    private static final java.util.regex.Pattern ALREADY_LINKED =
+            java.util.regex.Pattern.compile(
+                    "target issue has already been taken|duplicate sub-issues",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+
     /** One command of one batch, and what became of its parts. */
     private static final class Job {
 
@@ -175,6 +187,15 @@ final class Executor {
         boolean unchanged;
 
         @Nullable CommentRef comment;
+
+        /** When its create was sent, after which what it made is looked for. */
+        Instant sent = Instant.MAX;
+
+        /** Whether an unclear create was looked up to the end. */
+        boolean lookedUp;
+
+        /** What an unclear create may have made, when several match. */
+        List<String> matches = List.of();
 
         Job(final int batch, final Command command) {
             this.batch = batch;
@@ -291,6 +312,8 @@ final class Executor {
 
         private final BoardIssueReads reads;
 
+        private final WriteLookup lookup;
+
         private final @Nullable BatchResult[] results;
 
         private final boolean[] stopped;
@@ -368,6 +391,12 @@ final class Executor {
         /** The issues, by key, as read after an unclear answer and not written since. */
         private final Map<String, Issue> reread = new HashMap<>();
 
+        /** The issues, by key, a write changed in a way neither it nor GitHub's answer tells. */
+        private final Set<String> untold = new HashSet<>();
+
+        /** Whether what unclear answers left is being settled. */
+        private boolean settling;
+
         /** The issues, by key, whose own issue field values a write set. */
         private final Set<String> ownSet = new HashSet<>();
 
@@ -385,6 +414,7 @@ final class Executor {
             this.board = board;
             this.batches = List.copyOf(batches);
             this.reads = new BoardIssueReads(pace);
+            this.lookup = new WriteLookup(pace);
             this.results = new BatchResult[batches.size()];
             this.stopped = new boolean[batches.size()];
             for (int b = 0; b < batches.size(); b++) {
@@ -863,13 +893,77 @@ final class Executor {
         private void made(final Job job, final Command.CreateIssue create) {
             final References.Repository repository =
                     Objects.requireNonNull(repository(create.scope()));
-            Outcomes.Result result;
+            job.sent = pace.now();
+            Outcomes.Result result = sendCreate(job, create, repository);
+            if (result.kind() == Outcomes.Kind.UNKNOWN) {
+                // Looked up before the rest is planned: what follows names the issue by its id.
+                wrote = true;
+                told(job, result);
+                final long looking = System.nanoTime();
+                try {
+                    result =
+                            lookedUp(
+                                    job,
+                                    result,
+                                    equalUnclear(create) ? 0 : 1,
+                                    () ->
+                                            unheld(
+                                                    lookup.issues(
+                                                            call,
+                                                            repository,
+                                                            create.title(),
+                                                            create.body(),
+                                                            job.sent)),
+                                    issue ->
+                                            pace.name(Objects.requireNonNull(issue.nodeId()))
+                                                    ? took(job, create, repository, issue)
+                                                    : TAKEN,
+                                    issue -> ref(repository, issue.number()).value(),
+                                    () -> sendCreate(job, create, repository));
+                } finally {
+                    call.meter().lookedUp(Duration.ofNanos(System.nanoTime() - looking));
+                }
+            }
+            record(job, result);
+        }
+
+        /** Leaves out the issues the board showed before, none of which the create made. */
+        private WriteLookup.Found<org.fuin.porelo.forge.github.model.Issue> unheld(
+                final WriteLookup.Found<org.fuin.porelo.forge.github.model.Issue> found) {
+            return new WriteLookup.Found<>(
+                    found.items().stream()
+                            .filter(one -> cache.issue(one.nodeId()) == null)
+                            .toList(),
+                    found.ours());
+        }
+
+        /**
+         * {@return whether an equal create before stayed unclear, which what is found may be of}
+         */
+        private boolean equalUnclear(final Command.CreateIssue create) {
+            return jobs.stream()
+                    .flatMap(List::stream)
+                    .filter(Run::unclear)
+                    .map(job -> job.command)
+                    .anyMatch(
+                            command ->
+                                    command instanceof Command.CreateIssue other
+                                            && other.scope().equals(create.scope())
+                                            && other.title().equals(create.title())
+                                            && Objects.equals(other.body(), create.body()));
+        }
+
+        private Outcomes.Result sendCreate(
+                final Job job,
+                final Command.CreateIssue create,
+                final References.Repository repository) {
             try {
                 final org.fuin.porelo.forge.github.model.Issue answer =
                         pace.write(
                                 call,
                                 () ->
-                                        call.rest()
+                                        pace.writing(call, 1)
+                                                .rest()
                                                 .createIssue(
                                                         call.token(),
                                                         repository.owner(),
@@ -885,36 +979,114 @@ final class Executor {
                                                                 null)),
                                 true);
                 wrote = true;
-                final @Nullable String node = answer.nodeId();
-                final @Nullable Integer number = answer.number();
-                if (node == null || number == null) {
-                    // Made, but not to be named: it must not be made again unseen.
-                    result = Outcomes.Result.UNKNOWN;
-                } else {
-                    final IssueRef ref =
-                            new IssueRef(
-                                    repository.owner() + "/" + repository.name() + "#" + number);
-                    final @Nullable URI url = answer.htmlUrl();
-                    created.put(
-                            local(job.batch, create.as()),
-                            new Created(
-                                    ref,
-                                    node,
-                                    blank(
-                                            ref,
-                                            number,
-                                            url,
-                                            answer.createdAt().toInstant(),
-                                            create)));
-                    nodes.put(key(ref), node);
-                    madeAnswers.put(node, answer);
-                    result = Outcomes.Result.saved(ref.value());
-                }
+                return took(job, create, repository, answer);
             } catch (final RuntimeException e) {
-                result = Outcomes.thrown(e, null);
-                wrote |= result.kind() == Outcomes.Kind.UNKNOWN;
+                return Outcomes.thrown(e, null);
             }
-            record(job, result);
+        }
+
+        private static IssueRef ref(final References.Repository repository, final int number) {
+            return new IssueRef(repository.owner() + "/" + repository.name() + "#" + number);
+        }
+
+        /** Takes an issue as the one a command made. */
+        private Outcomes.Result took(
+                final Job job,
+                final Command.CreateIssue create,
+                final References.Repository repository,
+                final org.fuin.porelo.forge.github.model.Issue answer) {
+            final @Nullable String node = answer.nodeId();
+            final @Nullable Integer number = answer.number();
+            if (node == null || number == null) {
+                // Made, but not to be named: it must not be made again unseen.
+                return Outcomes.Result.UNKNOWN;
+            }
+            pace.name(node);
+            final IssueRef ref = ref(repository, number);
+            created.put(
+                    local(job.batch, create.as()),
+                    new Created(
+                            ref,
+                            node,
+                            blank(
+                                    ref,
+                                    number,
+                                    answer.htmlUrl(),
+                                    answer.createdAt().toInstant(),
+                                    create)));
+            nodes.put(key(ref), node);
+            madeAnswers.put(node, answer);
+            return Outcomes.Result.saved(ref.value());
+        }
+
+        /**
+         * Finds out what became of a create with an unclear answer: looks, waits, looks again,
+         * sends it once more, waits and looks a last time. One match of the token's own account
+         * counts as made; several, and those nobody's account is known of, are left to a person.
+         * Nothing is sent a third time, and whatever stops the lookup leaves the first send
+         * unclear, never refused or unsent.
+         *
+         * @param job The command.
+         * @param unclear What is known of its first send.
+         * @param expected How many equal creates may each have made one of what is found.
+         * @param look Finds what it may have made.
+         * @param take Takes one of it as made.
+         * @param name Names one of it.
+         * @param send Sends it once more.
+         * @return What became of it.
+         */
+        private <T> Outcomes.Result lookedUp(
+                final Job job,
+                final Outcomes.Result unclear,
+                final int expected,
+                final Supplier<WriteLookup.Found<T>> look,
+                final Function<T, Outcomes.Result> take,
+                final Function<T, String> name,
+                final Supplier<Outcomes.Result> send) {
+            try {
+                WriteLookup.Found<T> found = look.get();
+                if (found.items().isEmpty()) {
+                    if (!pace.pause(call)) {
+                        return unclear;
+                    }
+                    found = look.get();
+                }
+                if (found.items().isEmpty()) {
+                    if (unclear == Outcomes.Result.UNKNOWN) {
+                        // GitHub said it made one: only its lists lag.
+                        return unclear;
+                    }
+                    final Outcomes.Result second = send.get();
+                    if (second.kind() == Outcomes.Kind.SAVED) {
+                        return second;
+                    }
+                    if (!pace.pause(call)) {
+                        return unclear;
+                    }
+                    found = look.get();
+                    if (found.items().isEmpty()) {
+                        // A second send refused says nothing of the first.
+                        job.lookedUp = second.kind() == Outcomes.Kind.UNKNOWN;
+                        return unclear;
+                    }
+                }
+                if (!found.ours() || found.items().size() > expected) {
+                    job.lookedUp = true;
+                    job.matches = found.items().stream().map(name).toList();
+                    return unclear;
+                }
+                return take.apply(found.items().getFirst());
+            } catch (final RuntimeException e) {
+                System.err.println(
+                        ("github write: "
+                                        + batches.get(job.batch).id().value()
+                                        + "/"
+                                        + job.command.id().value()
+                                        + " not looked up: "
+                                        + Outcomes.words(e))
+                                .replace(call.token(), "<token>"));
+                return unclear;
+            }
         }
 
         /**
@@ -1479,7 +1651,8 @@ final class Executor {
                     pace.write(
                             call,
                             () ->
-                                    call.rest()
+                                    pace.writing(call, 1)
+                                            .rest()
                                             .updateIssue(
                                                     call.token(),
                                                     issue.owner(),
@@ -1660,13 +1833,18 @@ final class Executor {
             final List<String> issues = chains(groups, asked);
             // Each issue's changes stay together and in order; the issues go side by side. A round
             // without a comment reads its items back with its mutation, so nothing is read after.
+            final Instant now = pace.now();
+            for (final Group group : groups) {
+                group.pieces.forEach(piece -> piece.job().sent = now);
+            }
             final List<SideBySideChanges.Sent> answers =
                     new ArrayList<>(sent(issues, asked, creates));
             for (int at = 0; at < groups.size(); at++) {
                 final SideBySideChanges.Sent answer = answers.get(at);
                 keep(groups.get(at).pieces.getFirst().issue(), answer.item());
                 for (final Piece piece : groups.get(at).pieces) {
-                    final Outcomes.Result result = result(answer, piece.job().part());
+                    final Outcomes.Result result =
+                            settled(asked.get(at), result(answer, piece.job().part()));
                     wrote |=
                             result.kind() == Outcomes.Kind.SAVED
                                     || result.kind() == Outcomes.Kind.UNKNOWN;
@@ -1680,12 +1858,36 @@ final class Executor {
                             items.put(piece.issue(), value);
                             added.add(piece.issue());
                         } else if (piece.job().command instanceof Command.AddComment) {
+                            pace.name(value);
                             piece.job().comment = new CommentRef(value);
                         }
+                    }
+                    if (creates
+                            && result.kind() == Outcomes.Kind.SAVED
+                            && !(piece.job().command instanceof Command.AddComment)) {
+                        // Read back by an earlier round, its item is older than this change.
+                        backItems.remove(piece.issue());
                     }
                     record(piece.job(), result);
                 }
             }
+        }
+
+        /**
+         * {@return the outcome of a change sent once more: a link GitHub refuses as already there
+         * is the one the first send made, which a read that lags did not show}
+         */
+        private Outcomes.Result settled(
+                final GitHubGraphQl.ItemChange change, final Outcomes.Result result) {
+            final boolean links =
+                    change instanceof GitHubGraphQl.ItemChange.AddBlocker
+                            || change instanceof GitHubGraphQl.ItemChange.AddSub;
+            return settling
+                            && links
+                            && result.failure() instanceof Failure.Refused refused
+                            && ALREADY_LINKED.matcher(refused.message()).find()
+                    ? Outcomes.Result.saved(null)
+                    : result;
         }
 
         /** Logs why a command's part failed or is not known, the token never. */
@@ -1789,31 +1991,8 @@ final class Executor {
         private Outcomes.Result restWrite(final Job job) {
             switch (job.command) {
                 case Command.AddComment comment -> {
-                    final References.Issue issue =
-                            References.issue(
-                                    Objects.requireNonNull(ref(job.batch, comment.issue()))
-                                            .value());
-                    final IssueComment made =
-                            pace.write(
-                                    call,
-                                    () ->
-                                            call.rest()
-                                                    .createIssueComment(
-                                                            call.token(),
-                                                            issue.owner(),
-                                                            issue.repository(),
-                                                            issue.number(),
-                                                            new IssuesUpdateCommentRequest(
-                                                                    comment.text())),
-                                    true);
-                    final @Nullable String node = made.nodeId();
-                    final @Nullable Long id = made.id();
-                    if (node != null && !node.isBlank()) {
-                        job.comment = new CommentRef(node);
-                    } else if (id != null) {
-                        job.comment = new CommentRef(String.valueOf(id));
-                    }
-                    return Outcomes.Result.saved(null);
+                    job.sent = pace.now();
+                    return took(job, sendComment(job, comment));
                 }
                 case Command.CreateLabel label -> {
                     final References.Repository at =
@@ -1821,7 +2000,8 @@ final class Executor {
                     pace.write(
                             call,
                             () ->
-                                    call.rest()
+                                    pace.writing(call, 1)
+                                            .rest()
                                             .createLabel(
                                                     call.token(),
                                                     at.owner(),
@@ -1839,7 +2019,8 @@ final class Executor {
                     pace.write(
                             call,
                             () ->
-                                    call.rest()
+                                    pace.writing(call, 1)
+                                            .rest()
                                             .updateLabel(
                                                     call.token(),
                                                     at.owner(),
@@ -1859,7 +2040,8 @@ final class Executor {
                     pace.write(
                             call,
                             () -> {
-                                call.rest()
+                                pace.writing(call, 1)
+                                        .rest()
                                         .deleteLabel(
                                                 call.token(), at.owner(), at.name(), label.name());
                                 return Boolean.TRUE;
@@ -1869,6 +2051,43 @@ final class Executor {
                 }
                 default -> throw new IllegalStateException("No REST write for " + job.command);
             }
+        }
+
+        private IssueComment sendComment(final Job job, final Command.AddComment comment) {
+            final References.Issue issue = commented(job, comment);
+            return pace.write(
+                    call,
+                    () ->
+                            pace.writing(call, 1)
+                                    .rest()
+                                    .createIssueComment(
+                                            call.token(),
+                                            issue.owner(),
+                                            issue.repository(),
+                                            issue.number(),
+                                            new IssuesUpdateCommentRequest(comment.text())),
+                    true);
+        }
+
+        private References.Issue commented(final Job job, final Command.AddComment comment) {
+            return References.issue(
+                    Objects.requireNonNull(ref(job.batch, comment.issue())).value());
+        }
+
+        /** Takes a comment as the one a command made. */
+        private Outcomes.Result took(final Job job, final IssueComment made) {
+            final String name = named(made);
+            if (!name.isEmpty()) {
+                pace.name(name);
+                job.comment = new CommentRef(name);
+            }
+            return Outcomes.Result.saved(null);
+        }
+
+        private static String named(final IssueComment made) {
+            final @Nullable String node = made.nodeId();
+            final @Nullable Long id = made.id();
+            return node != null && !node.isBlank() ? node : id != null ? String.valueOf(id) : "";
         }
 
         /** Keeps a part's outcome; a part that did not stand stops its batch. */
@@ -1947,6 +2166,7 @@ final class Executor {
                             // Its organization field values are as GitHub replaced them: read
                             // again.
                             marks.add(node);
+                            untold.add(key);
                         }
                     });
             for (final String key : uncertain) {
@@ -1976,6 +2196,10 @@ final class Executor {
                         continue;
                     }
                     final @Nullable Issue issue = node == null ? null : held.answer(node);
+                    if (issue != null && untold.contains(key)) {
+                        // The copy is from before the write: the caller reads the issue anew.
+                        continue;
+                    }
                     if (issue != null) {
                         back.put(key, issue);
                     } else if (!back.containsKey(key) && !onlyLeft.contains(key)) {
@@ -2016,11 +2240,14 @@ final class Executor {
         }
 
         /**
-         * Reads once, together, every issue a command with an unclear answer names: a command whose
-         * change stands is saved, one whose change is missing is sent once more, and the batch goes
-         * on with what it had not sent; what stays unclear is answered unknown and read again.
+         * Looks up each comment with an unclear answer, then reads once, together, every issue a
+         * command with an unclear answer names: a command whose change stands is saved, one whose
+         * change is missing is sent once more, and the batch goes on with what it had not sent;
+         * what stays unclear is answered unknown and read again.
          */
         private void settle() {
+            settling = true;
+            final boolean commented = settleComments();
             final List<Job> unclear = new ArrayList<>();
             final Map<String, IssueRef> refs = new LinkedHashMap<>();
             for (int b = 0; b < batches.size(); b++) {
@@ -2039,13 +2266,17 @@ final class Executor {
                     }
                 }
             }
-            if (unclear.isEmpty()) {
+            if (unclear.isEmpty() && !commented) {
                 return;
             }
             final List<IssueRef> asked = List.copyOf(refs.values());
             final List<BoardIssueReads.@Nullable Placed> placed;
             try {
-                placed = reads.readBack(call, fields, asked.stream().map(IssueRef::value).toList());
+                placed =
+                        asked.isEmpty()
+                                ? List.of()
+                                : reads.readBack(
+                                        call, fields, asked.stream().map(IssueRef::value).toList());
             } catch (final RuntimeException e) {
                 // Not read: the commands stay unknown and their issues are read again.
                 return;
@@ -2057,7 +2288,13 @@ final class Executor {
                     final Issue read =
                             IssueModel.of(
                                     cache.linksAsHeld(one.issue()), one.itemId() != null, board);
-                    now.put(key, read);
+                    // A link a command names counts though the board shows its other end no more.
+                    now.put(
+                            key,
+                            IssueModel.of(
+                                    cache.linksAsHeld(one.issue(), mentionedBy(unclear)),
+                                    one.itemId() != null,
+                                    board));
                     reread.put(key, read);
                     final @Nullable String item = one.itemId();
                     if (item != null) {
@@ -2138,7 +2375,85 @@ final class Executor {
             }
         }
 
-        /** {@return whether a read of its issue tells whether a command's change stands} */
+        /**
+         * Looks up the comments whose answer is unclear, each made at most once more.
+         *
+         * @return Whether one of them is known to stand now, so its batch may go on.
+         */
+        private boolean settleComments() {
+            final List<Job> lost = new ArrayList<>();
+            for (int b = 0; b < batches.size(); b++) {
+                if (results[b] == null) {
+                    for (final Job job : jobs.get(b)) {
+                        if (job.command instanceof Command.AddComment && unclear(job)) {
+                            lost.add(job);
+                        }
+                    }
+                }
+            }
+            boolean made = false;
+            for (int at = 0; at < lost.size(); at++) {
+                final Job job = lost.get(at);
+                final Command.AddComment comment = (Command.AddComment) job.command;
+                final References.Issue issue = commented(job, comment);
+                // Equal comments still unclear may each have made one of those found.
+                final int equal =
+                        (int)
+                                lost.subList(at, lost.size()).stream()
+                                        .filter(other -> equalComments(job, other))
+                                        .count();
+                final Outcomes.Result result =
+                        lookedUp(
+                                job,
+                                job.parts.getFirst(),
+                                equal,
+                                () -> lookup.comments(call, issue, comment.text(), job.sent),
+                                found -> pace.name(named(found)) ? took(job, found) : TAKEN,
+                                Run::named,
+                                () -> {
+                                    try {
+                                        return took(job, sendComment(job, comment));
+                                    } catch (final RuntimeException e) {
+                                        return Outcomes.thrown(e, null);
+                                    }
+                                });
+                job.parts.clear();
+                job.parts.add(result);
+                made |= result.kind() == Outcomes.Kind.SAVED;
+            }
+            return made;
+        }
+
+        private boolean equalComments(final Job one, final Job other) {
+            final Command.AddComment first = (Command.AddComment) one.command;
+            final Command.AddComment second = (Command.AddComment) other.command;
+            return first.text().equals(second.text())
+                    && Objects.equals(
+                            ref(one.batch, first.issue()), ref(other.batch, second.issue()));
+        }
+
+        private static boolean unclear(final Job job) {
+            return job.parts.stream().anyMatch(part -> part.kind() == Outcomes.Kind.UNKNOWN);
+        }
+
+        /** {@return the keys of every issue the commands name} */
+        private Set<String> mentionedBy(final List<Job> commands) {
+            final Set<String> keys = new HashSet<>();
+            for (final Job job : commands) {
+                for (final IssueId id : mentioned(job.command)) {
+                    final @Nullable IssueRef ref = ref(job.batch, id);
+                    if (ref != null) {
+                        keys.add(key(ref));
+                    }
+                }
+            }
+            return keys;
+        }
+
+        /**
+         * {@return whether a read of its issue tells whether a command's change stands, or sending
+         * it again does no harm, as with a rank}
+         */
         private static boolean checkable(final Command command) {
             return command instanceof Command.SetTitle
                     || command instanceof Command.SetBody
@@ -2148,7 +2463,12 @@ final class Executor {
                     || command instanceof Command.SetLabels
                     || command instanceof Command.SetAssignees
                     || command instanceof Command.MoveTo
-                    || command instanceof Command.SetField;
+                    || command instanceof Command.SetField
+                    || command instanceof Command.SetParent
+                    || command instanceof Command.SetChildren
+                    || command instanceof Command.SetBlockers
+                    || command instanceof Command.PutOnBoard
+                    || command instanceof Command.Rank;
         }
 
         /** {@return whether an issue as read shows a command's change} */
@@ -2164,7 +2484,38 @@ final class Executor {
                         holds(assignees.assignees(), issue.assignees());
                 case Command.MoveTo move -> move.column().equals(issue.column());
                 case Command.SetField set -> stands(set, issue);
+                case Command.PutOnBoard ignored -> issue.onBoard();
+                case Command.SetParent set -> {
+                    final @Nullable IssueId wanted = set.parent();
+                    final @Nullable IssueRef to = wanted == null ? null : ref(b, wanted);
+                    final @Nullable IssueRef held = issue.parent();
+                    yield Objects.equals(
+                            to == null ? null : key(to), held == null ? null : key(held));
+                }
+                case Command.SetChildren set -> {
+                    final List<String> held = issue.children().stream().map(Executor::key).toList();
+                    final Members<IssueRef> wanted = refs(b, set.children());
+                    yield wanted instanceof Members.Exactly<IssueRef> exactly
+                            ? exactly.all().stream().map(Executor::key).toList().equals(held)
+                            : holds(keys(wanted), held);
+                }
+                case Command.SetBlockers set ->
+                        holds(
+                                keys(refs(b, set.blockedBy())),
+                                issue.blockedBy().stream().map(Executor::key).toList());
+                // An issue's read does not tell its rank.
                 default -> false;
+            };
+        }
+
+        private static Members<String> keys(final Members<IssueRef> members) {
+            return switch (members) {
+                case Members.Exactly<IssueRef> exactly ->
+                        new Members.Exactly<>(exactly.all().stream().map(Executor::key).toList());
+                case Members.Changed<IssueRef> changed ->
+                        new Members.Changed<>(
+                                changed.added().stream().map(Executor::key).toList(),
+                                changed.removed().stream().map(Executor::key).toList());
             };
         }
 
@@ -2291,10 +2642,10 @@ final class Executor {
                     }
                     held.layBlockers(self, blockers);
                 }
-                case Command.MoveTo ignored -> layItem(held, b, on.issue(), self);
-                case Command.SetField ignored -> layItem(held, b, on.issue(), self);
-                case Command.PutOnBoard ignored -> layItem(held, b, on.issue(), self);
-                case Command.Rank ignored -> layItem(held, b, on.issue(), self);
+                case Command.MoveTo ignored -> layItem(held, b, on.issue(), self, command);
+                case Command.SetField ignored -> layItem(held, b, on.issue(), self, command);
+                case Command.PutOnBoard ignored -> layItem(held, b, on.issue(), self, command);
+                case Command.Rank ignored -> layItem(held, b, on.issue(), self, command);
                 default -> {
                     // The REST parts are laid merged after every command; a comment moves no
                     // version.
@@ -2302,8 +2653,67 @@ final class Executor {
             }
         }
 
+        /**
+         * Lays the value a command set from the command itself; {@return whether the cache then
+         * holds what it wrote}
+         */
+        private boolean layValue(final Cache held, final String self, final Command command) {
+            final ProjectFieldsRead.@Nullable Field field;
+            final @Nullable FieldValue value;
+            switch (command) {
+                case Command.MoveTo move -> {
+                    field = column(move.column());
+                    value = new FieldValue.Option(move.column());
+                }
+                case Command.SetField set -> {
+                    field = fields.field(set.field().value());
+                    value = set.value();
+                    if (field == null) {
+                        // An organization's field, laid with the issue's update.
+                        return true;
+                    }
+                }
+                default -> {
+                    return false;
+                }
+            }
+            if (field == null) {
+                return false;
+            }
+            final String id = field.id();
+            return switch (value) {
+                case null -> held.layValue(self, id, null);
+                case FieldValue.Text text ->
+                        held.layValue(
+                                self, id, new Cached.Value(id, null, text.value(), null, null));
+                case FieldValue.Number number ->
+                        held.layValue(
+                                self,
+                                id,
+                                new Cached.Value(
+                                        id, null, null, number.value().doubleValue(), null));
+                case FieldValue.Option option ->
+                        held.layValue(
+                                self,
+                                id,
+                                new Cached.Value(
+                                        id,
+                                        field.options().get(option.name()),
+                                        option.name(),
+                                        null,
+                                        null));
+                case FieldValue.Date date -> false;
+                case FieldValue.Iteration iteration -> false;
+            };
+        }
+
         /** Lays the item a change answered with; an issue with none is read again. */
-        private void layItem(final Cache held, final int b, final IssueId id, final String self) {
+        private void layItem(
+                final Cache held,
+                final int b,
+                final IssueId id,
+                final String self,
+                final Command command) {
             final @Nullable IssueRef ref = ref(b, id);
             final GitHubGraphQl.@Nullable ProjectItem item =
                     ref == null ? null : backItems.get(key(ref));
@@ -2314,6 +2724,9 @@ final class Executor {
                     held.placedUnanswered(self);
                 }
                 marks.add(self);
+                if (ref != null && (put || !layValue(held, self, command))) {
+                    untold.add(key(ref));
+                }
                 return;
             }
             final List<GitHubGraphQl.ItemValue> values =
@@ -2474,10 +2887,15 @@ final class Executor {
             boolean anything = false;
             CommandResult.@Nullable Failed first = null;
             for (final Job job : jobs.get(b)) {
-                final CommandResult result =
+                CommandResult result =
                         job.unchanged
                                 ? new CommandResult.Unchanged(job.command.id())
                                 : Outcomes.command(job.command.id(), job.parts);
+                if (result instanceof CommandResult.Unknown unknown) {
+                    result =
+                            new CommandResult.Unknown(
+                                    unknown.command(), unknown.why(), job.lookedUp, job.matches);
+                }
                 commands.add(result);
                 anything |=
                         result instanceof CommandResult.Done
@@ -2529,7 +2947,7 @@ final class Executor {
                 case IssueRef ref -> now.get(key(ref));
                 case LocalId local -> {
                     final @Nullable Created made = created.get(local(b, local));
-                    yield made == null ? null : made.model();
+                    yield made == null ? null : now.getOrDefault(key(made.ref()), made.model());
                 }
             };
         }

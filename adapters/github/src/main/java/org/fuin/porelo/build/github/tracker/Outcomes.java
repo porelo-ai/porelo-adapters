@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import org.fuin.porelo.forge.github.Batch;
+import org.fuin.porelo.forge.github.Delivery;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
@@ -125,7 +126,9 @@ final class Outcomes {
                                         words(github)));
                 // A write whose answer failed may stand: it is never sent again unseen.
                 case WRITE_OUTCOME_UNKNOWN, UNAVAILABLE, MALFORMED ->
-                        Result.unknown(github.kind() + ": " + words(github));
+                        github.delivery() == Delivery.NOT_SENT
+                                ? Result.NOT_SENT
+                                : Result.unknown(github.kind() + ": " + words(github));
             };
         }
         // A failure of the adapter's own: whatever was sent may stand.

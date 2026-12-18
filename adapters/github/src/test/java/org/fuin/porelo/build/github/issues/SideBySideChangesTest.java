@@ -82,6 +82,9 @@ class SideBySideChangesTest {
                                         GitHubProjects.class.getClassLoader(),
                                         new Class<?>[] {GitHubProjects.class},
                                         (proxy, method, args) -> {
+                                            if (method.getName().equals("within")) {
+                                                return proxy;
+                                            }
                                             synchronized (scene.projects) {
                                                 if (method.getName().equals("changeIssues")) {
                                                     CallMeter.heard(

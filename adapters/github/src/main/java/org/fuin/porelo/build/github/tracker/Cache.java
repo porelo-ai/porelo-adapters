@@ -617,8 +617,21 @@ final class Cache {
      * @return The issue, its links as the cache's answer names them.
      */
     synchronized TrackerIssue linksAsHeld(final TrackerIssue read) {
-        final List<String> children = linkableOf(read.children());
-        final List<String> blockedBy = linkableOf(read.blockedBy());
+        return linksAsHeld(read, java.util.Set.of());
+    }
+
+    /**
+     * Keeps an issue's links as {@link #linksAsHeld(TrackerIssue)} does, and those to the issues
+     * given, which a write names.
+     *
+     * @param read The issue as read.
+     * @param named The issues whose links stay, by lower-case reference.
+     * @return It with the links kept.
+     */
+    synchronized TrackerIssue linksAsHeld(
+            final TrackerIssue read, final java.util.Set<String> named) {
+        final List<String> children = linkableOf(read.children(), named);
+        final List<String> blockedBy = linkableOf(read.blockedBy(), named);
         if (children.size() == read.children().size()
                 && blockedBy.size() == read.blockedBy().size()) {
             return read;
@@ -649,7 +662,8 @@ final class Cache {
                 read.number());
     }
 
-    private List<String> linkableOf(final List<String> references) {
+    private List<String> linkableOf(
+            final List<String> references, final java.util.Set<String> named) {
         final List<String> kept = new ArrayList<>(references.size());
         for (final String reference : references) {
             @Nullable String id = index().idByReference.get(reference);
@@ -657,7 +671,9 @@ final class Cache {
                 id = index().idByLowerReference.get(reference.toLowerCase(java.util.Locale.ROOT));
             }
             final Cached.@Nullable Issue held = id == null ? null : issues.get(id);
-            if (held == null || linkable(held, items.get(held.id()))) {
+            if (held == null
+                    || linkable(held, items.get(held.id()))
+                    || named.contains(reference.toLowerCase(java.util.Locale.ROOT))) {
                 kept.add(reference);
             }
         }
@@ -929,6 +945,31 @@ final class Cache {
      */
     static int countWith(final int count, final int listed, final int kept, final int uncounted) {
         return count + Math.clamp((long) listed + kept - count, 0, Math.max(kept, uncounted));
+    }
+
+    /**
+     * Takes one value of an issue's item as a write set it, where GitHub answered no item.
+     *
+     * @param id The issue's node id.
+     * @param field The project field's id.
+     * @param value The value; null when the write cleared it.
+     * @return Whether it was taken; false when the cache holds no item of the issue.
+     */
+    synchronized boolean layValue(
+            final String id, final String field, final Cached.@Nullable Value value) {
+        final Cached.@Nullable Issue issue = issues.get(id);
+        final Cached.@Nullable Item item = items.get(id);
+        if (issue == null || item == null) {
+            return false;
+        }
+        final List<Cached.Value> values = new ArrayList<>();
+        item.values().stream().filter(v -> !v.fieldId().equals(field)).forEach(values::add);
+        if (value != null) {
+            values.add(value);
+        }
+        store(issue, new Cached.Item(item.id(), id, item.archived(), item.updatedAt(), values));
+        wrote(id);
+        return true;
     }
 
     /**

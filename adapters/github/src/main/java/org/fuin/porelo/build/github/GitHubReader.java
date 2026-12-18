@@ -85,6 +85,7 @@ public final class GitHubReader
                                     "keys",
                                     "membership",
                                     "reach",
+                                    "reachable",
                                     "installation",
                                     "revision"),
                             AdapterDescription.Service.of(

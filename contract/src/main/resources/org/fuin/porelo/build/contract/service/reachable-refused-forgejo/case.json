@@ -1,0 +1,10 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "forge": "forgejo",
+  "parameters": {},
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

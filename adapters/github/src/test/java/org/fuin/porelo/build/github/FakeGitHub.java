@@ -48,6 +48,7 @@ import org.fuin.porelo.forge.github.model.PullsCreateReviewCommentRequest;
 import org.fuin.porelo.forge.github.model.ReposCreateDeployKeyRequest;
 import org.fuin.porelo.forge.github.model.ReposCreateForkRequest;
 import org.fuin.porelo.forge.github.model.ReposCreateInOrgRequest;
+import org.fuin.porelo.forge.github.model.Repository;
 import org.fuin.porelo.forge.github.model.SshSigningKey;
 import org.fuin.porelo.forge.github.model.UsersGetAuthenticated200Response;
 import org.fuin.porelo.forge.github.model.WorkflowRun;
@@ -922,6 +923,18 @@ public final class FakeGitHub implements GitHub {
             installationRepositories(final String token, final int page, final int perPage) {
         asked("installationRepositories", token, "", "", page, perPage);
         return new Page<>(installed.stream().limit(perPage).toList(), installed.size() > perPage);
+    }
+
+    /** The repositories the token reaches, in GitHub's order. */
+    public final List<Repository> reached = new ArrayList<>();
+
+    @Override
+    public Page<Repository> userRepositories(
+            final String token, final int page, final int perPage) {
+        asked("userRepositories", token, "", "", page, perPage);
+        final int from = Math.min(reached.size(), (page - 1) * perPage);
+        final int to = Math.min(reached.size(), from + perPage);
+        return new Page<>(reached.subList(from, to), to < reached.size());
     }
 
     @Override

@@ -59,6 +59,7 @@ class ForgejoContractTest extends AdapterContract {
                                 "keys",
                                 "membership",
                                 "reach",
+                                "reachable",
                                 "repositories",
                                 "revision"),
                         AdapterDescription.Service.of(

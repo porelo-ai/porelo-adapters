@@ -103,6 +103,7 @@ No answer or error may carry the token.
 | review | `Resolve`, `OpenPullRequest`, `Account`, `SignIn` | `thread-resolve`, `open`, `account`, `sign-in` |
 | review | `PullRequests`, `Close`, `Fork` | `list`, `close`, `fork` |
 | directory | `Profile`, `Keys`, `Membership`, `Reach` | `profile`, `keys`, `membership`, `reach` |
+| directory | `Reachable` | `reachable` |
 | directory | `Repositories`, `Installation`, `Revision` | `repositories`, `installation`, `revision` |
 | admin | `DeployKeys`, `AddDeployKey`, `RemoveDeployKey` | `deploy-keys` |
 | admin | `CreateRepository` | `repository-create` |
@@ -171,6 +172,9 @@ The cases for the directory service, each for GitHub and Forgejo by its suffix u
 | `reach-<forge>` | one entry per need in order, with the forge's own permission names; GitHub takes the token's scopes from the client |
 | `reach-missing-<forge>` | a read refused for want of the permission, `missing` for that need alone |
 | `reach-refused-<forge>` | a 401 on the account read, `CredentialRefused` |
+| `reachable-<forge>`, `reachable-search-<forge>` | the repositories the token reaches, a missing push right left out and Forgejo's empty repository without a default branch; only the full names that hold the search, case ignored |
+| `reachable-second-page-<forge>` | the page a cursor names, the last repository of 51, with no cursor after it |
+| `reachable-refused-<forge>` | a refused credential, `CredentialRefused` |
 | `installation-github`, `installation-none-github` | an installation token that sees a repository, `seesRepositories` true; one that sees none, false |
 | `repositories-forgejo`, `repositories-missing-forgejo` | an organization's repositories, with a mirror's origin only for a mirror; an unknown organization, `NoSuchOrganization` |
 | `repositories-second-page-forgejo` | the page a cursor names, the last repository of 51, with no cursor after it |

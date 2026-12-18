@@ -13,6 +13,8 @@ import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
 import org.fuin.porelo.build.api.PersonProfile;
+import org.fuin.porelo.build.api.ReachablePage;
+import org.fuin.porelo.build.api.ReachableRepository;
 import org.fuin.porelo.build.api.Repository;
 import org.fuin.porelo.build.api.RepositoryPage;
 import org.fuin.porelo.build.api.TokenReach;
@@ -23,6 +25,7 @@ import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.build.http.directory.ForgeDirectory;
 import org.fuin.porelo.build.http.directory.Names;
+import org.fuin.porelo.build.http.directory.ReachedPages;
 import org.fuin.porelo.build.http.directory.SshKeys;
 import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.Forgejo;
@@ -30,6 +33,7 @@ import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.Page;
 import org.fuin.porelo.forge.forgejo.model.Commit;
 import org.fuin.porelo.forge.forgejo.model.OrganizationPermissions;
+import org.fuin.porelo.forge.forgejo.model.Permission;
 import org.fuin.porelo.forge.forgejo.model.PublicKey;
 import org.fuin.porelo.forge.forgejo.model.User;
 import org.jspecify.annotations.Nullable;
@@ -291,6 +295,54 @@ public final class ForgejoDirectory implements ForgeDirectory {
         } catch (URISyntaxException ex) {
             return null;
         }
+    }
+
+    /**
+     * Lists one page of the repositories the token reaches: its account's own, those it
+     * collaborates on and those of its organizations.
+     *
+     * @param api The instance's web address.
+     * @param token The token lent for this call.
+     * @param search What a repository's full name holds, case ignored, or {@code null}.
+     * @param cursor Where to start, or {@code null} for the first page.
+     * @return The page and the cursor of the next, {@code null} after the last.
+     * @throws DirectoryFailure CredentialRefused when Forgejo refuses the token; Failed for a
+     *     cursor this adapter did not give, before any request.
+     */
+    @Override
+    public ReachablePage reachable(
+            String api, String token, @Nullable String search, @Nullable String cursor) {
+        final int number = ReachedPages.number(cursor);
+        final Forgejo client = client(api);
+        final Page<org.fuin.porelo.forge.forgejo.model.Repository> read =
+                reading(
+                        () -> client.userRepositories(token, number, ReachedPages.SIZE),
+                        Kind.FAILED);
+        return ReachedPages.answer(
+                number,
+                read.more(),
+                read.items().stream().map(ForgejoDirectory::reached).toList(),
+                search);
+    }
+
+    private static ReachableRepository reached(
+            org.fuin.porelo.forge.forgejo.model.Repository each) {
+        final String fullName = shown(each.fullName());
+        final String https = shown(each.cloneUrl());
+        final Boolean hidden = each._private();
+        if (fullName == null || https == null || hidden == null) {
+            throw new DirectoryFailure(
+                    Kind.FAILED,
+                    "Forgejo listed a repository with no name, no address or no visibility");
+        }
+        final Permission permissions = each.permissions();
+        return new ReachableRepository(
+                fullName,
+                https,
+                shown(each.sshUrl()),
+                Boolean.TRUE.equals(each.empty()) ? null : shown(each.defaultBranch()),
+                hidden,
+                permissions == null ? null : permissions.push());
     }
 
     /**

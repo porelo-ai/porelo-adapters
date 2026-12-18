@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.forgejo.directory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
+import org.fuin.porelo.build.api.ReachableRepository;
 import org.fuin.porelo.build.api.TokenReach;
 import org.fuin.porelo.build.api.TokenReach.State;
 import org.fuin.porelo.build.forgejo.FakeForgejo;
@@ -21,6 +23,7 @@ import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.Commit;
 import org.fuin.porelo.forge.forgejo.model.Organization;
 import org.fuin.porelo.forge.forgejo.model.OrganizationPermissions;
+import org.fuin.porelo.forge.forgejo.model.Permission;
 import org.fuin.porelo.forge.forgejo.model.PublicKey;
 import org.fuin.porelo.forge.forgejo.model.Repository;
 import org.fuin.porelo.forge.forgejo.model.User;
@@ -466,6 +469,134 @@ class ForgejoDirectoryTest {
 
         assertThat(failureOf(() -> directory.repositories(WEB, TOKEN, "acme", null)).kind())
                 .isEqualTo(Kind.NO_SUCH_ORGANIZATION);
+    }
+
+    // --- reachable ---
+
+    private static Repository reached(String fullName, Object... more) {
+        final List<Object> named =
+                new ArrayList<>(
+                        List.of(
+                                "fullName",
+                                fullName,
+                                "cloneUrl",
+                                WEB + fullName + ".git",
+                                "_private",
+                                false));
+        named.addAll(List.of(more));
+        return FakeForgejo.make(Repository.class, named.toArray());
+    }
+
+    @Test
+    void whatTheTokenReachesIsAnsweredWithWhatTheForgeSaysAndNothingGuessed() {
+        forge.answer(
+                "reachable",
+                List.of(
+                        reached(
+                                "acme/app",
+                                "sshUrl",
+                                "git@forge:acme/app.git",
+                                "defaultBranch",
+                                "main",
+                                "_private",
+                                true,
+                                "permissions",
+                                FakeForgejo.make(Permission.class, "push", false)),
+                        reached("ann/bare", "sshUrl", "", "defaultBranch", "main", "empty", true)));
+
+        final var page = directory.reachable(WEB, TOKEN, null, null);
+
+        assertThat(page.repositories())
+                .containsExactly(
+                        new ReachableRepository(
+                                "acme/app",
+                                WEB + "acme/app.git",
+                                "git@forge:acme/app.git",
+                                "main",
+                                true,
+                                false),
+                        new ReachableRepository(
+                                "ann/bare", WEB + "ann/bare.git", null, null, false, null));
+        assertThat(page.cursor()).isNull();
+    }
+
+    @Test
+    void theReachableRepositoriesGoOnAtTheCursorUntilNoneIsLeft() {
+        final List<Repository> all = new ArrayList<>();
+        for (int index = 0; index < 51; index++) {
+            all.add(reached("acme/r" + index));
+        }
+        forge.answer("reachable", all);
+
+        final var first = directory.reachable(WEB, TOKEN, null, null);
+        final var last = directory.reachable(WEB, TOKEN, null, first.cursor());
+
+        assertThat(first.repositories()).hasSize(50);
+        assertThat(first.cursor()).isEqualTo("2");
+        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
+        assertThat(last.cursor()).isNull();
+    }
+
+    @Test
+    void aSearchKeepsMatchingNamesAndAnEmptyPageStillNamesTheNext() {
+        final List<Repository> all = new ArrayList<>();
+        for (int index = 0; index < 51; index++) {
+            all.add(reached("acme/r" + index));
+        }
+        forge.answer("reachable", all);
+
+        final var first = directory.reachable(WEB, TOKEN, "ACME/R50", null);
+        final var last = directory.reachable(WEB, TOKEN, "ACME/R50", first.cursor());
+
+        assertThat(first.repositories()).isEmpty();
+        assertThat(first.cursor()).as("the caller must not stop here").isEqualTo("2");
+        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
+    }
+
+    @Test
+    void aReachableCursorThisAdapterDidNotGiveIsRefusedBeforeAnyRequest() {
+        for (final String cursor : List.of("", "0", "-1", "../x", "1000000")) {
+            assertThat(failureOf(() -> directory.reachable(WEB, TOKEN, null, cursor)).kind())
+                    .as(cursor)
+                    .isEqualTo(Kind.FAILED);
+        }
+        assertThat(forge.calls()).isEmpty();
+    }
+
+    @Test
+    void aRefusedTokenReachesNothingAndIsNotNamed() {
+        forge.answer("reachable", new Failure(FailureKind.CREDENTIAL_REFUSED));
+
+        assertThatThrownBy(() -> directory.reachable(WEB, TOKEN, null, null))
+                .isInstanceOfSatisfying(
+                        DirectoryFailure.class,
+                        failure -> assertThat(failure.kind()).isEqualTo(Kind.CREDENTIAL_REFUSED))
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void aReachableRepositoryWithoutANameFailsThePage() {
+        forge.answer("reachable", List.of(reached(" ")));
+
+        assertThat(failureOf(() -> directory.reachable(WEB, TOKEN, null, null)).kind())
+                .isEqualTo(Kind.FAILED);
+    }
+
+    @Test
+    void aRepositoryWhoseVisibilityForgejoDoesNotSayFailsThePage() {
+        forge.answer(
+                "reachable",
+                List.of(
+                        FakeForgejo.make(
+                                Repository.class,
+                                "fullName",
+                                "acme/app",
+                                "cloneUrl",
+                                WEB + "acme/app.git")));
+
+        assertThat(failureOf(() -> directory.reachable(WEB, TOKEN, null, null)).kind())
+                .as("a private repository is never shown as public")
+                .isEqualTo(Kind.FAILED);
     }
 
     // --- installation ---

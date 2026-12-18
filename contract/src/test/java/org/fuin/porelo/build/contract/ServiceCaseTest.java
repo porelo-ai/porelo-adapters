@@ -171,7 +171,15 @@ class ServiceCaseTest {
                         "close-pull-request-comment-forgejo",
                         "close-pull-request-comment-posted-forgejo",
                         "close-pull-request-closed-comment-forgejo",
-                        "close-pull-request-comment-lost-answer-forgejo");
+                        "close-pull-request-comment-lost-answer-forgejo",
+                        "reachable-github",
+                        "reachable-search-github",
+                        "reachable-refused-github",
+                        "reachable-second-page-github",
+                        "reachable-forgejo",
+                        "reachable-search-forgejo",
+                        "reachable-refused-forgejo",
+                        "reachable-second-page-forgejo");
         assertThat(cases)
                 .as("a case holds no forge exchange: a faked client answers it")
                 .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));
@@ -192,6 +200,7 @@ class ServiceCaseTest {
                         tuple("github", "keys"),
                         tuple("github", "membership"),
                         tuple("github", "reach"),
+                        tuple("github", "reachable"),
                         tuple("github", "installation"),
                         tuple("github", "revision"),
                         tuple("github", "deploy-keys"),
@@ -203,6 +212,7 @@ class ServiceCaseTest {
                         tuple("forgejo", "keys"),
                         tuple("forgejo", "membership"),
                         tuple("forgejo", "reach"),
+                        tuple("forgejo", "reachable"),
                         tuple("forgejo", "repositories"),
                         tuple("forgejo", "revision"),
                         tuple("forgejo", "deploy-keys"),

@@ -21,6 +21,8 @@ import org.fuin.porelo.forge.github.model.PullRequestBase;
 import org.fuin.porelo.forge.github.model.PullRequestSimple;
 import org.fuin.porelo.forge.github.model.PullRequestSimpleBase;
 import org.fuin.porelo.forge.github.model.PullRequestSimpleHead;
+import org.fuin.porelo.forge.github.model.Repository;
+import org.fuin.porelo.forge.github.model.RepositoryPermissions;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.forge.github.model.SshSigningKey;
 
@@ -269,6 +271,53 @@ final class GitHubServiceScenes {
                             GitHubException.refused(403, "Resource not accessible by integration"));
                 }
             }
+            case "reachable-github", "reachable-search-github" -> {
+                rest.reached.add(
+                        Models.of(
+                                Repository.class,
+                                "fullName",
+                                "acme/app",
+                                "cloneUrl",
+                                "https://github.com/acme/app.git",
+                                "sshUrl",
+                                "git@github.com:acme/app.git",
+                                "defaultBranch",
+                                "main",
+                                "_private",
+                                true,
+                                "permissions",
+                                Models.of(RepositoryPermissions.class, "push", true)));
+                rest.reached.add(
+                        Models.of(
+                                Repository.class,
+                                "fullName",
+                                "ann/Tools",
+                                "cloneUrl",
+                                "https://github.com/ann/Tools.git",
+                                "sshUrl",
+                                "git@github.com:ann/Tools.git",
+                                "defaultBranch",
+                                "main",
+                                "_private",
+                                false));
+            }
+            case "reachable-second-page-github" -> {
+                for (int each = 1; each <= 51; each++) {
+                    rest.reached.add(
+                            Models.of(
+                                    Repository.class,
+                                    "fullName",
+                                    "acme/repo-" + each,
+                                    "cloneUrl",
+                                    "https://github.com/acme/repo-" + each + ".git",
+                                    "sshUrl",
+                                    "git@github.com:acme/repo-" + each + ".git",
+                                    "defaultBranch",
+                                    "main"));
+                }
+            }
+            case "reachable-refused-github" ->
+                    rest.failing.put("userRepositories", failure(FailureKind.CREDENTIAL_REFUSED));
             case "installation-none-github" -> {
                 // The installation sees no repository.
             }

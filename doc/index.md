@@ -43,8 +43,8 @@ The Forgejo adapter answers on one line, shown here wrapped:
      "credentialKinds": ["token"]},
     {"name": "build", "contract": "Build", "version": 3,
      "functions": ["read-status", "read-log"], "credentialKinds": ["token"]},
-    {"name": "directory", "contract": "Directory", "version": 1,
-     "functions": ["profile", "keys", "membership", "reach", "repositories", "revision"],
+    {"name": "directory", "contract": "Directory", "version": 1, "minor": 1,
+     "functions": ["profile", "keys", "membership", "reach", "reachable", "repositories", "revision"],
      "credentialKinds": ["token"]},
     {"name": "admin", "contract": "Admin", "version": 1,
      "functions": ["deploy-keys", "repository-create"], "credentialKinds": ["token"]}
@@ -61,8 +61,8 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Directory functions | Administration functions |
 |---|---|---|
-| `github` | `profile`, `keys`, `membership`, `reach`, `installation`, `revision` | `deploy-keys`, `repository-create` |
-| `forgejo` | `profile`, `keys`, `membership`, `reach`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
+| `github` | `profile`, `keys`, `membership`, `reach`, `reachable`, `installation`, `revision` | `deploy-keys`, `repository-create` |
+| `forgejo` | `profile`, `keys`, `membership`, `reach`, `reachable`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
 The `github` adapter also serves the issues service (contract `Issues`, version 1) with `read`, `create`, `edit`,
 `comment`, `board`, `labels`, `label-edit`, `account` and `sign-in`; the `forgejo` adapter serves none.

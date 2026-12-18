@@ -147,7 +147,7 @@ jobs:
                       "github": {
                           "review": ("Review", 2, {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in", "list", "close", "fork"}),
                           "build": ("Build", 3, {"read-status", "read-log"}),
-                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "installation", "revision"}),
+                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "reachable", "installation", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "issues": ("Issues", 1, {"read", "labels", "unlisted", "comments", "execute"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
@@ -160,7 +160,7 @@ jobs:
                       "forgejo": {
                           "review": ("Review", 2, {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
                           "build": ("Build", 3, {"read-status", "read-log"}),
-                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "repositories", "revision"}),
+                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "reachable", "repositories", "revision"}),
                           "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
                           "git": {"https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/", "http://localhost:<port>/"},
                           "keySettingsPage": "user/settings/keys",

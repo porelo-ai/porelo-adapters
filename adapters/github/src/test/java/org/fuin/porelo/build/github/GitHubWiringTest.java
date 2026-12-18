@@ -144,6 +144,7 @@ class GitHubWiringTest {
         assertThat(shipped).isInstanceOf(DirectoryReader.class);
         assertThat(shipped.describe().serves("directory", "keys")).isTrue();
         assertThat(shipped.describe().serves("directory", "repositories")).isFalse();
+        assertThat(shipped.describe().serves("directory", "reachable")).isTrue();
         assertThat(shipped.describe().serves("admin", "deploy-keys")).isTrue();
         assertThat(shipped.describe().serves("review", "fork")).isTrue();
     }

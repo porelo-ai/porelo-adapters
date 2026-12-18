@@ -9,6 +9,8 @@ import java.util.function.Supplier;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
 import org.fuin.porelo.build.api.PersonProfile;
+import org.fuin.porelo.build.api.ReachablePage;
+import org.fuin.porelo.build.api.ReachableRepository;
 import org.fuin.porelo.build.api.RepositoryPage;
 import org.fuin.porelo.build.api.TokenReach;
 import org.fuin.porelo.build.github.review.GitHubInstance;
@@ -18,6 +20,7 @@ import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.build.http.directory.ForgeDirectory;
 import org.fuin.porelo.build.http.directory.Names;
+import org.fuin.porelo.build.http.directory.ReachedPages;
 import org.fuin.porelo.build.http.directory.SshKeys;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHub;
@@ -26,6 +29,8 @@ import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.model.Commit;
 import org.fuin.porelo.forge.github.model.PrivateUser;
 import org.fuin.porelo.forge.github.model.PublicUser;
+import org.fuin.porelo.forge.github.model.Repository;
+import org.fuin.porelo.forge.github.model.RepositoryPermissions;
 import org.fuin.porelo.forge.github.model.SshSigningKey;
 import org.fuin.porelo.forge.github.model.UsersGetAuthenticated200Response;
 import org.jspecify.annotations.Nullable;
@@ -194,6 +199,51 @@ public final class GitHubDirectory implements ForgeDirectory {
     public RepositoryPage repositories(
             String api, String token, String organization, @Nullable String cursor) {
         throw new DirectoryFailure(Kind.NOT_SUPPORTED, "repositories");
+    }
+
+    /**
+     * Lists one page of the repositories the token reaches: its account's own, those it
+     * collaborates on and those of its organizations.
+     *
+     * @param api The instance's web address.
+     * @param token The token lent for this call.
+     * @param search What a repository's full name holds, case ignored, or {@code null}.
+     * @param cursor Where to start, or {@code null} for the first page.
+     * @return The page and the cursor of the next, {@code null} after the last.
+     * @throws DirectoryFailure CredentialRefused when GitHub refuses the token; Failed for a cursor
+     *     this adapter did not give, before any request.
+     */
+    @Override
+    public ReachablePage reachable(
+            String api, String token, @Nullable String search, @Nullable String cursor) {
+        final int number = ReachedPages.number(cursor);
+        final GitHub client = client(api);
+        final Page<Repository> read =
+                reading(
+                        () -> client.userRepositories(token, number, ReachedPages.SIZE),
+                        Kind.FAILED);
+        return ReachedPages.answer(
+                number,
+                read.more(),
+                read.items().stream().map(GitHubDirectory::reached).toList(),
+                search);
+    }
+
+    private static ReachableRepository reached(Repository each) {
+        final String fullName = shown(each.fullName());
+        final String https = shown(each.cloneUrl());
+        if (fullName == null || https == null) {
+            throw new DirectoryFailure(
+                    Kind.FAILED, "GitHub listed a repository with no name or address");
+        }
+        final RepositoryPermissions permissions = each.permissions();
+        return new ReachableRepository(
+                fullName,
+                https,
+                shown(each.sshUrl()),
+                shown(each.defaultBranch()),
+                each._private(),
+                permissions == null ? null : permissions.push());
     }
 
     /**

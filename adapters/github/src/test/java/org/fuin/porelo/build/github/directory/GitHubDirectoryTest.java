@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
+import org.fuin.porelo.build.api.ReachableRepository;
 import org.fuin.porelo.build.api.TokenReach;
 import org.fuin.porelo.build.api.TokenReach.State;
 import org.fuin.porelo.build.github.FakeGitHub;
@@ -25,6 +26,8 @@ import org.fuin.porelo.forge.github.model.AppsListReposAccessibleToInstallation2
 import org.fuin.porelo.forge.github.model.Commit;
 import org.fuin.porelo.forge.github.model.OrgMembership;
 import org.fuin.porelo.forge.github.model.PublicUser;
+import org.fuin.porelo.forge.github.model.Repository;
+import org.fuin.porelo.forge.github.model.RepositoryPermissions;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.forge.github.model.SshSigningKey;
 import org.junit.jupiter.api.Test;
@@ -433,6 +436,123 @@ class GitHubDirectoryTest {
         assertThat(states(reach)).containsOnly(State.UNKNOWN);
         assertThat(reach).hasSize(4);
         assertThat(forge.calls("membership")).isEmpty();
+    }
+
+    // --- reachable ---
+
+    private static Repository reached(String fullName, Object... more) {
+        final List<Object> named =
+                new ArrayList<>(
+                        List.of(
+                                "fullName",
+                                fullName,
+                                "cloneUrl",
+                                WEB + fullName + ".git",
+                                "_private",
+                                false));
+        named.addAll(List.of(more));
+        return Models.of(Repository.class, named.toArray());
+    }
+
+    @Test
+    void whatTheTokenReachesIsAnsweredWithWhatTheForgeSaysAndNothingGuessed() {
+        forge.reached.add(
+                reached(
+                        "acme/app",
+                        "sshUrl",
+                        "git@forge:acme/app.git",
+                        "defaultBranch",
+                        "main",
+                        "_private",
+                        true,
+                        "permissions",
+                        Models.of(RepositoryPermissions.class, "push", false)));
+        forge.reached.add(reached("ann/bare", "sshUrl", "", "defaultBranch", ""));
+
+        final var page = directory.reachable(WEB, TOKEN, null, null);
+
+        assertThat(page.repositories())
+                .containsExactly(
+                        new ReachableRepository(
+                                "acme/app",
+                                WEB + "acme/app.git",
+                                "git@forge:acme/app.git",
+                                "main",
+                                true,
+                                false),
+                        new ReachableRepository(
+                                "ann/bare", WEB + "ann/bare.git", null, null, false, null));
+        assertThat(page.cursor()).isNull();
+    }
+
+    @Test
+    void theReachableRepositoriesGoOnAtTheCursorUntilNoneIsLeft() {
+        for (int index = 0; index < 51; index++) {
+            forge.reached.add(reached("acme/r" + index));
+        }
+
+        final var first = directory.reachable(WEB, TOKEN, null, null);
+        final var last = directory.reachable(WEB, TOKEN, null, first.cursor());
+
+        assertThat(first.repositories()).hasSize(50);
+        assertThat(first.cursor()).isEqualTo("2");
+        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
+        assertThat(last.cursor()).isNull();
+    }
+
+    @Test
+    void aSearchKeepsMatchingNamesAndAnEmptyPageStillNamesTheNext() {
+        for (int index = 0; index < 51; index++) {
+            forge.reached.add(reached("acme/r" + index));
+        }
+
+        final var first = directory.reachable(WEB, TOKEN, "ACME/R50", null);
+        final var last = directory.reachable(WEB, TOKEN, "ACME/R50", first.cursor());
+
+        assertThat(first.repositories()).isEmpty();
+        assertThat(first.cursor()).as("the caller must not stop here").isEqualTo("2");
+        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
+    }
+
+    @Test
+    void aReachableCursorThisAdapterDidNotGiveIsRefusedBeforeAnyRequest() {
+        for (final String cursor : List.of("", "0", "-1", "../x", "1000000")) {
+            assertThat(kindOf(() -> directory.reachable(WEB, TOKEN, null, cursor)))
+                    .as(cursor)
+                    .isEqualTo(Kind.FAILED);
+        }
+        assertThat(forge.calls).isEmpty();
+    }
+
+    @Test
+    void aRefusedTokenReachesNothingAndIsNotNamed() {
+        forge.failing.put(
+                "userRepositories",
+                GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "no " + TOKEN, null));
+
+        assertThatThrownBy(() -> directory.reachable(WEB, TOKEN, null, null))
+                .isInstanceOfSatisfying(
+                        DirectoryFailure.class,
+                        failure -> assertThat(failure.kind()).isEqualTo(Kind.CREDENTIAL_REFUSED))
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    void anInstallationTokenIsRefusedAndNeverAnsweredAsReachingNothing() {
+        forge.failing.put(
+                "userRepositories",
+                GitHubException.refused(403, "Resource not accessible by integration"));
+
+        assertThat(kindOf(() -> directory.reachable(WEB, TOKEN, null, null)))
+                .isEqualTo(Kind.CREDENTIAL_REFUSED);
+    }
+
+    @Test
+    void aReachableRepositoryWithoutANameFailsThePage() {
+        forge.reached.add(reached(" "));
+
+        assertThat(kindOf(() -> directory.reachable(WEB, TOKEN, null, null)))
+                .isEqualTo(Kind.FAILED);
     }
 
     // --- repositories, installation ---

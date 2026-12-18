@@ -88,6 +88,7 @@ public final class ForgejoReader
                                     "keys",
                                     "membership",
                                     "reach",
+                                    "reachable",
                                     "repositories",
                                     "revision"),
                             AdapterDescription.Service.of(

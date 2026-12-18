@@ -54,6 +54,7 @@ record ServiceCase(
                     Map.entry("Keys", "keys"),
                     Map.entry("Membership", "membership"),
                     Map.entry("Reach", "reach"),
+                    Map.entry("Reachable", "reachable"),
                     Map.entry("Repositories", "repositories"),
                     Map.entry("Installation", "installation"),
                     Map.entry("Revision", "revision"),
@@ -88,6 +89,7 @@ record ServiceCase(
                     "Keys",
                     "Membership",
                     "Reach",
+                    "Reachable",
                     "Repositories",
                     "Installation",
                     "Revision");

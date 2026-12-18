@@ -743,6 +743,17 @@ public final class FakeForgejo implements Forgejo {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public Page<Repository> userRepositories(final String token, final int page, final int limit) {
+        ask("userRepositories", token, "", "", "page " + page + " limit " + limit);
+        if (script.keyed.get("reachable") instanceof Page<?> fixed) {
+            return (Page<Repository>) fixed;
+        }
+        return page(
+                list(token, script.keyed.get("reachable"), Repository.class), page, limit, false);
+    }
+
+    @Override
     public Page<Commit> commits(
             final String token,
             final String owner,

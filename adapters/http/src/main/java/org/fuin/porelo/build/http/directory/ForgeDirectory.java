@@ -4,6 +4,7 @@ import java.util.List;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
 import org.fuin.porelo.build.api.PersonProfile;
+import org.fuin.porelo.build.api.ReachablePage;
 import org.fuin.porelo.build.api.RepositoryPage;
 import org.fuin.porelo.build.api.TokenReach;
 import org.jspecify.annotations.Nullable;
@@ -68,6 +69,18 @@ public interface ForgeDirectory {
      */
     RepositoryPage repositories(
             String api, String token, String organization, @Nullable String cursor);
+
+    /**
+     * Lists one page of the repositories the token reaches, across owners.
+     *
+     * @param api The instance's web address.
+     * @param token The token lent for this call.
+     * @param search What a repository's full name holds, case ignored, or {@code null}.
+     * @param cursor Where to start, or {@code null}.
+     * @return The page; it may hold no row and still name the next.
+     */
+    ReachablePage reachable(
+            String api, String token, @Nullable String search, @Nullable String cursor);
 
     /**
      * Tells whether an installation token sees at least one repository.

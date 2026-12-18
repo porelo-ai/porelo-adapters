@@ -5,6 +5,7 @@ import org.fuin.porelo.build.api.DirectoryReader;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.OptionalAccess;
 import org.fuin.porelo.build.api.PersonProfile;
+import org.fuin.porelo.build.api.ReachablePage;
 import org.fuin.porelo.build.api.RepositoryPage;
 import org.fuin.porelo.build.api.TokenReach;
 import org.jspecify.annotations.Nullable;
@@ -61,6 +62,15 @@ public interface DirectoryServing extends DirectoryReader {
                 () ->
                         forgeDirectory()
                                 .repositories(access.api(), access.token(), organization, cursor));
+    }
+
+    @Override
+    default ReachablePage reachable(
+            final ForgeAccess access,
+            final @Nullable String search,
+            final @Nullable String cursor) {
+        return DirectoryRefusals.answering(
+                () -> forgeDirectory().reachable(access.api(), access.token(), search, cursor));
     }
 
     @Override

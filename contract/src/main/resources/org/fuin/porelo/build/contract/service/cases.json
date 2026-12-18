@@ -155,5 +155,13 @@
   "close-pull-request-comment-forgejo",
   "close-pull-request-comment-posted-forgejo",
   "close-pull-request-closed-comment-forgejo",
-  "close-pull-request-comment-lost-answer-forgejo"
+  "close-pull-request-comment-lost-answer-forgejo",
+  "reachable-github",
+  "reachable-search-github",
+  "reachable-refused-github",
+  "reachable-second-page-github",
+  "reachable-forgejo",
+  "reachable-search-forgejo",
+  "reachable-refused-forgejo",
+  "reachable-second-page-forgejo"
 ]

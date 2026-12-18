@@ -18,6 +18,7 @@ import org.fuin.porelo.forge.forgejo.model.DeployKey;
 import org.fuin.porelo.forge.forgejo.model.Organization;
 import org.fuin.porelo.forge.forgejo.model.OrganizationPermissions;
 import org.fuin.porelo.forge.forgejo.model.PRBranchInfo;
+import org.fuin.porelo.forge.forgejo.model.Permission;
 import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.Repository;
 import org.fuin.porelo.forge.forgejo.model.User;
@@ -244,6 +245,58 @@ final class ForgejoServiceScenes {
                             .answer("permissions", permissions())
                             .answer("organization", make(Organization.class))
                             .repository(repository("acme/app", "main"));
+            case "reachable-forgejo", "reachable-search-forgejo" ->
+                    forge.answer(
+                            "reachable",
+                            List.of(
+                                    make(
+                                            Repository.class,
+                                            "fullName",
+                                            "acme/app",
+                                            "cloneUrl",
+                                            "https://git.example/acme/app.git",
+                                            "sshUrl",
+                                            "git@git.example:acme/app.git",
+                                            "defaultBranch",
+                                            "main",
+                                            "_private",
+                                            true,
+                                            "permissions",
+                                            make(Permission.class, "push", true)),
+                                    make(
+                                            Repository.class,
+                                            "fullName",
+                                            "ann/Tools",
+                                            "cloneUrl",
+                                            "https://git.example/ann/Tools.git",
+                                            "sshUrl",
+                                            "git@git.example:ann/Tools.git",
+                                            "defaultBranch",
+                                            "main",
+                                            "empty",
+                                            true,
+                                            "_private",
+                                            false)));
+            case "reachable-second-page-forgejo" ->
+                    forge.answer(
+                            "reachable",
+                            java.util.stream.IntStream.rangeClosed(1, 51)
+                                    .mapToObj(
+                                            each ->
+                                                    make(
+                                                            Repository.class,
+                                                            "fullName",
+                                                            "acme/repo-" + each,
+                                                            "cloneUrl",
+                                                            "https://git.example/acme/repo-"
+                                                                    + each
+                                                                    + ".git",
+                                                            "_private",
+                                                            false))
+                                    .toList());
+            case "reachable-refused-forgejo" ->
+                    forge.answer(
+                            "reachable", new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
             case "repositories-forgejo" ->
                     forge.answer(
                             "repositories",

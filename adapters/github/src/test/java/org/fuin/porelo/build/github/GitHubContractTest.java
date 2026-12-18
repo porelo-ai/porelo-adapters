@@ -59,6 +59,7 @@ class GitHubContractTest extends AdapterContract {
                                 "keys",
                                 "membership",
                                 "reach",
+                                "reachable",
                                 "installation",
                                 "revision"),
                         AdapterDescription.Service.of(

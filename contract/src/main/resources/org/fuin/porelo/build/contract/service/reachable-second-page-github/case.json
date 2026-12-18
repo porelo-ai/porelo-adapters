@@ -1,0 +1,21 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "forge": "github",
+  "parameters": {
+    "cursor": "2"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "fullName": "acme/repo-51",
+          "https": "https://github.com/acme/repo-51.git",
+          "ssh": "git@github.com:acme/repo-51.git",
+          "defaultBranch": "main",
+          "private": false
+        }
+      ]
+    }
+  }
+}

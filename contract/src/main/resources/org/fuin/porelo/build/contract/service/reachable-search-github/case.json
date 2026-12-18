@@ -1,0 +1,21 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "forge": "github",
+  "parameters": {
+    "search": "tOOL"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "fullName": "ann/Tools",
+          "https": "https://github.com/ann/Tools.git",
+          "ssh": "git@github.com:ann/Tools.git",
+          "defaultBranch": "main",
+          "private": false
+        }
+      ]
+    }
+  }
+}

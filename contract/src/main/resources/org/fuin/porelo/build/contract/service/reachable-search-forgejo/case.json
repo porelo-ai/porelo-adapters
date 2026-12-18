@@ -1,0 +1,20 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "forge": "forgejo",
+  "parameters": {
+    "search": "tOOL"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "fullName": "ann/Tools",
+          "https": "https://git.example/ann/Tools.git",
+          "ssh": "git@git.example:ann/Tools.git",
+          "private": false
+        }
+      ]
+    }
+  }
+}

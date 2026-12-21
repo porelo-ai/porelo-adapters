@@ -164,7 +164,9 @@ class ForgejoReviewProcessTest {
         return new InstalledReviewReader(
                 "forgejo",
                 JavaExecutable.catalog(scratch.resolve("sc"), "forgejo", executable()),
-                scratch.resolve("s"));
+                scratch.resolve("s"),
+                // An empty hold for every address: each one here is https.
+                address -> () -> {});
     }
 
     /**

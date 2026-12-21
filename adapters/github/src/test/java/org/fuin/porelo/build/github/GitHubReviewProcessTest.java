@@ -122,7 +122,9 @@ class GitHubReviewProcessTest {
         return new InstalledReviewReader(
                 "github",
                 JavaExecutable.catalog(scratch, "github", executable()),
-                scratch.resolve("s"));
+                scratch.resolve("s"),
+                // An empty hold for every address: each one here is https.
+                address -> () -> {});
     }
 
     /**

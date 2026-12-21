@@ -12,6 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -939,5 +944,184 @@ class HardRefreshTest {
                                 .count())
                 .as("the changed item read again by its issue's id")
                 .isEqualTo(1);
+    }
+
+    /**
+     * Has the read of the organization's issue fields refused, its answer held until {@code begun}
+     * holds.
+     *
+     * @return The read's thread, once it is asked.
+     */
+    private static AtomicReference<@Nullable Thread> refuseFields(
+            final TrackerScene scene, final BooleanSupplier begun) {
+        final AtomicReference<@Nullable Thread> failing = new AtomicReference<>();
+        scene.rest.failing.put(
+                "issueFields",
+                GitHubException.of(FailureKind.REFUSED, "refused by the fake", null));
+        scene.rest.beforeAnswer =
+                call -> {
+                    if (call.method().equals("issueFields")) {
+                        failing.set(Thread.currentThread());
+                        waitFor(begun);
+                    }
+                };
+        return failing;
+    }
+
+    /** {@return whether the lane of the read that failed has ended, its failure known} */
+    private static boolean ended(final AtomicReference<@Nullable Thread> failing) {
+        final @Nullable Thread thread = failing.get();
+        return thread != null && !thread.isAlive();
+    }
+
+    /** {@return whether the projects fake was asked a method} */
+    private static boolean askedOnce(final TrackerScene scene, final String method) {
+        synchronized (scene.projects) {
+            return !scene.projects.calls(method).isEmpty();
+        }
+    }
+
+    /**
+     * Waits until the condition holds, parked between its checks, so a lane's virtual thread that
+     * waits leaves its carrier to the others; fails the test when it never holds.
+     */
+    private static void waitFor(final BooleanSupplier condition) {
+        final long until = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > until) {
+                throw new AssertionError("the fakes' order never came about");
+            }
+            LockSupport.parkNanos(java.time.Duration.ofMillis(1).toNanos());
+        }
+    }
+
+    /**
+     * Runs a hard refresh on the fakes as they are, not taken in turn, into a cache that holds
+     * nothing, and expects it to answer the refusal of the issue fields and leave the cache empty.
+     */
+    private static void runFails(final TrackerScene scene) {
+        final Cache cache = new Cache(Cached.State.empty(), java.time.Clock.systemUTC());
+        final org.fuin.porelo.build.github.issues.IssueCall call =
+                new org.fuin.porelo.build.github.issues.IssueCall(
+                        TrackerScene.WEB,
+                        TrackerScene.TOKEN,
+                        scene.rest,
+                        scene.projects,
+                        Instant.now().plus(java.time.Duration.ofMinutes(5)));
+        assertThatThrownBy(
+                        () ->
+                                HardRefresh.run(
+                                        call,
+                                        new org.fuin.porelo.build.github.issues.Pace(),
+                                        org.fuin.porelo.build.github.issues.References.project(
+                                                TrackerScene.BOARD.value()),
+                                        cache,
+                                        read -> {}))
+                .as("the refusal beside the reads is answered")
+                .rootCause()
+                .isInstanceOf(GitHubException.class)
+                .hasMessageContaining("refused by the fake");
+        assertThat(cache.projectId()).as("the cache holds nothing still").isBlank();
+    }
+
+    @Test
+    void aListRunningWhenAReadBesideItFailsAsksForNoFurtherPage() {
+        // Harm: a refresh that has already failed goes on reading a large repository page after
+        // page, spending the token's requests on answers it throws away.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new TrackerScene.Built(1));
+        for (int number = 2; number <= 250; number++) {
+            scene.offBoard(new TrackerScene.Built(number));
+        }
+        final AtomicReference<@Nullable Thread> failing =
+                refuseFields(scene, () -> !scene.rest.calls("issues").isEmpty());
+        final Consumer<FakeGitHub.Call> fields =
+                java.util.Objects.requireNonNull(scene.rest.beforeAnswer);
+        scene.rest.beforeAnswer =
+                call -> {
+                    fields.accept(call);
+                    if (call.method().equals("issues")) {
+                        // The list's first page is answered once the refusal beside it is known.
+                        waitFor(() -> ended(failing));
+                    }
+                };
+
+        runFails(scene);
+
+        assertThat(scene.rest.calls("issues"))
+                .as("the first of the list's three pages alone")
+                .hasSize(1);
+    }
+
+    @Test
+    void aLinkReadRunningWhenAReadBesideItFailsAsksForNoFurtherPageOfBlockers() {
+        // Harm: a refresh that has already failed goes on reading the blockers of its issues page
+        // after page, spending the token's requests on answers it throws away.
+        final TrackerScene scene = new TrackerScene(copies);
+        final TrackerScene.Built blocked = new TrackerScene.Built(1);
+        blocked.blockedBy = List.of(TrackerScene.ref(2));
+        blocked.blockedByPage = new GitHubGraphQl.PageInfo(true, "b1");
+        blocked.blockedByTotal = 3;
+        scene.onBoard(blocked);
+        for (int number = 2; number <= 4; number++) {
+            scene.offBoard(new TrackerScene.Built(number));
+        }
+        scene.projects.blockerPages.put(
+                "I_1 b1",
+                new GitHubGraphQl.ListPage<>(
+                        List.of(TrackerScene.ref(3)),
+                        new GitHubGraphQl.PageInfo(true, "b2"),
+                        FakeGitHubProjects.COST));
+        scene.projects.blockerPages.put(
+                "I_1 b2",
+                new GitHubGraphQl.ListPage<>(
+                        List.of(TrackerScene.ref(4)), TrackerScene.END, FakeGitHubProjects.COST));
+        final AtomicReference<@Nullable Thread> failing =
+                refuseFields(scene, () -> askedOnce(scene, "issueBoard"));
+        scene.projects.beforeAnswer =
+                call -> {
+                    if (call.method().equals("issueBoard")) {
+                        // The links' batch is answered once the refusal beside it is known.
+                        waitFor(() -> ended(failing));
+                    }
+                };
+
+        runFails(scene);
+
+        synchronized (scene.projects) {
+            assertThat(scene.projects.calls("issueBlockedBy"))
+                    .as("no further page of the blockers")
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    void anItemPageTooCostlyWhenAReadBesideItFailsIsNotAskedAgainSmaller() {
+        // Harm: a refresh that has already failed asks GitHub again and again for ever smaller
+        // pages, spending the token's requests on answers it throws away.
+        final TrackerScene scene = new TrackerScene(copies);
+        for (int number = 1; number <= 3; number++) {
+            scene.onBoard(new TrackerScene.Built(number));
+        }
+        scene.projects.mostItemsPerPage = 1;
+        final AtomicReference<@Nullable Thread> failing =
+                refuseFields(scene, () -> askedOnce(scene, "projectItemValues"));
+        scene.projects.beforeAnswer =
+                call -> {
+                    if (call.method().equals("projectItemValues")) {
+                        // The page GitHub finds too costly fails once the refusal beside it is
+                        // known.
+                        waitFor(() -> ended(failing));
+                    }
+                };
+
+        runFails(scene);
+
+        synchronized (scene.projects) {
+            assertThat(scene.projects.calls("projectItemValues"))
+                    .as("each range's first page of a hundred alone, none asked again smaller")
+                    .isNotEmpty()
+                    .allSatisfy(call -> assertThat(call.arguments().get(3)).isEqualTo(100));
+        }
     }
 }

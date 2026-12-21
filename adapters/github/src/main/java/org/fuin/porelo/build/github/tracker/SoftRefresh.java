@@ -220,7 +220,8 @@ final class SoftRefresh {
                                                     pace,
                                                     itemId,
                                                     one.values(),
-                                                    one.valuesPage())));
+                                                    one.valuesPage(),
+                                                    null)));
                 } else if (!lags && cache.item(one.issue().id()) != null) {
                     cache.dropItem(one.issue().id());
                 }
@@ -371,14 +372,14 @@ final class SoftRefresh {
                     cache.takeChildren(
                             one.issue().id(),
                             HardRefresh.children(
-                                    call, pace, one.issue().id(), one.issue().subIssues()));
+                                    call, pace, one.issue().id(), one.issue().subIssues(), null));
                 }
                 if (!blockersMoved.contains(one.issue().id())) {
                     continue;
                 }
                 final List<String> blockedBy =
                         HardRefresh.blockedBy(
-                                call, pace, one.issue().id(), one.issue().blockedBy());
+                                call, pace, one.issue().id(), one.issue().blockedBy(), null);
                 final Cached.@Nullable Issue held = cache.issue(one.issue().id());
                 if (held != null && !held.blockedBy().equals(blockedBy)) {
                     for (final String id : blockedBy) {
@@ -689,14 +690,14 @@ final class SoftRefresh {
             final Map<String, Instant> times) {
         // A hundred a request, fewer while GitHub finds that too costly.
         for (final GitHubGraphQl.IssueOnBoard one :
-                HardRefresh.byId(call, pace, cache.projectId(), issues)) {
+                HardRefresh.byId(call, pace, cache.projectId(), issues, null)) {
             final @Nullable String itemId = one.itemId();
             if (itemId == null) {
                 continue;
             }
             final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
             final List<GitHubGraphQl.ItemValue> values =
-                    HardRefresh.values(call, pace, itemId, one.values(), one.valuesPage());
+                    HardRefresh.values(call, pace, itemId, one.values(), one.valuesPage(), null);
             takeItem(
                     call,
                     pace,

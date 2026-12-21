@@ -127,7 +127,8 @@ final class HardRefresh {
                                                         pace,
                                                         repository,
                                                         progress,
-                                                        links::offer));
+                                                        links::offer,
+                                                        lanes::failed));
                                         ended.run();
                                     });
                         }
@@ -168,7 +169,7 @@ final class HardRefresh {
         for (final String repository : repositories) {
             if (listing.add(repository)) {
                 // Only an item no range held names it: read after the lanes.
-                listed.put(repository, list(call, pace, repository, progress, links::offer));
+                listed.put(repository, list(call, pace, repository, progress, links::offer, null));
             }
         }
         links.rest();
@@ -234,7 +235,9 @@ final class HardRefresh {
                     found.accept(repository);
                     final Ranged one =
                             new Ranged(
-                                    cached(call, pace, item, issue), repository, item.updatedAt());
+                                    cached(call, pace, item, issue, stopped),
+                                    repository,
+                                    item.updatedAt());
                     ranged.merge(
                             item.id(),
                             one,
@@ -277,7 +280,7 @@ final class HardRefresh {
             }
         }
         final Map<String, Ranged> byIssue = new HashMap<>();
-        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, missing)) {
+        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, missing, null)) {
             final @Nullable String itemId = one.itemId();
             if (itemId == null || one.archived()) {
                 // Taken off the project or archived since: an item list shows neither.
@@ -285,7 +288,7 @@ final class HardRefresh {
             }
             final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
             final List<GitHubGraphQl.ItemValue> values =
-                    values(call, pace, itemId, one.values(), one.valuesPage());
+                    values(call, pace, itemId, one.values(), one.valuesPage(), null);
             byIssue.put(
                     one.issue().id(),
                     new Ranged(
@@ -418,7 +421,7 @@ final class HardRefresh {
                 null,
                 (item, issue, repository) -> {
                     repositories.add(repository);
-                    items.add(cached(call, pace, item, issue));
+                    items.add(cached(call, pace, item, issue, null));
                 });
     }
 
@@ -428,14 +431,18 @@ final class HardRefresh {
         void take(GitHubGraphQl.ItemValues item, String issue, String repository);
     }
 
-    /** {@return an item as the cache keeps it, with every value, the rest read page by page} */
+    /**
+     * {@return an item as the cache keeps it, with every value, the rest read page by page; once a
+     * read beside it failed, with those read so far}
+     */
     private static Cached.Item cached(
             final IssueCall call,
             final Pace pace,
             final GitHubGraphQl.ItemValues item,
-            final String issue) {
+            final String issue,
+            final @Nullable BooleanSupplier stopped) {
         final List<GitHubGraphQl.ItemValue> values =
-                values(call, pace, item.id(), item.values(), item.valuesPage());
+                values(call, pace, item.id(), item.values(), item.valuesPage(), stopped);
         return new Cached.Item(
                 item.id(),
                 issue,
@@ -467,6 +474,10 @@ final class HardRefresh {
         @Nullable String after = null;
         int size = PAGE;
         for (int page = 0; page < MOST_PAGES; ) {
+            if (stopped(stopped)) {
+                // A read beside it failed, whose failure the caller throws.
+                return listed;
+            }
             final @Nullable String cursor = after;
             final int first = size;
             final GitHubGraphQl.ProjectItemValues answer;
@@ -503,9 +514,7 @@ final class HardRefresh {
                 }
                 sink.take(item, issue, repository);
             }
-            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
-                    || (stopped != null && stopped.getAsBoolean())) {
-                // The last page, or a read beside it failed, whose failure the caller throws.
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
                 return listed;
             }
             after = answer.pageInfo().endCursor();
@@ -535,6 +544,10 @@ final class HardRefresh {
         @Nullable String after = null;
         int size = PAGE;
         for (int page = 0; page < MOST_PAGES; ) {
+            if (stopped(stopped)) {
+                // A read beside it failed, whose failure the caller throws.
+                return stamps;
+            }
             final @Nullable String cursor = after;
             final int first = size;
             final GitHubGraphQl.ItemStamps answer;
@@ -562,9 +575,7 @@ final class HardRefresh {
             }
             page++;
             stamps.addAll(answer.items());
-            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())
-                    || (stopped != null && stopped.getAsBoolean())) {
-                // The last page, or a read beside it failed, whose failure the caller throws.
+            if (!Boolean.TRUE.equals(answer.pageInfo().hasNextPage())) {
                 return stamps;
             }
             after = answer.pageInfo().endCursor();
@@ -576,16 +587,23 @@ final class HardRefresh {
         throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
     }
 
-    /** {@return an item's values, the first page as read and the rest page by page} */
+    /**
+     * {@return an item's values, the first page as read and the rest page by page; once a read
+     * beside it failed, those read so far}
+     *
+     * @param stopped Whether a read beside this one failed, so no further page is read; null for
+     *     none.
+     */
     static List<GitHubGraphQl.ItemValue> values(
             final IssueCall call,
             final Pace pace,
             final String itemId,
             final List<GitHubGraphQl.ItemValue> first,
-            final GitHubGraphQl.PageInfo page) {
+            final GitHubGraphQl.PageInfo page,
+            final @Nullable BooleanSupplier stopped) {
         final List<GitHubGraphQl.ItemValue> values = new ArrayList<>(first);
         @Nullable String more = next(page);
-        for (int pages = 0; more != null; pages++) {
+        for (int pages = 0; more != null && !stopped(stopped); pages++) {
             final String from = more;
             if (pages == MOST_PAGES) {
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
@@ -598,19 +616,27 @@ final class HardRefresh {
         return values;
     }
 
-    /** Reads every issue of a repository, of every state, pull requests left out. */
+    /**
+     * Reads every issue of a repository, of every state, pull requests left out; once a read beside
+     * it failed, those read so far.
+     */
     private static List<Issue> list(
             final IssueCall call,
             final Pace pace,
             final String repository,
             final IntConsumer progress,
-            final Consumer<String> linked) {
+            final Consumer<String> linked,
+            final @Nullable BooleanSupplier stopped) {
         final int slash = repository.indexOf('/');
         final References.Repository named =
                 new References.Repository(
                         repository.substring(0, slash), repository.substring(slash + 1));
         final List<Issue> issues = new ArrayList<>();
         for (int page = 1; page <= MOST_PAGES; page++) {
+            if (stopped(stopped)) {
+                // A read beside it failed, whose failure the caller throws.
+                return issues;
+            }
             final int number = page;
             final Page<Issue> answer =
                     read(
@@ -669,53 +695,69 @@ final class HardRefresh {
                         .filter(i -> i.children().size() < i.subIssues())
                         .map(Cached.Issue::id)
                         .toList();
-        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, partial)) {
+        for (final GitHubGraphQl.IssueOnBoard one : byId(call, pace, projectId, partial, null)) {
             final Cached.@Nullable Issue held = issues.get(one.issue().id());
             if (held != null) {
                 issues.put(
                         held.id(),
                         Cache.withChildren(
                                 held,
-                                children(call, pace, one.issue().id(), one.issue().subIssues())));
+                                children(
+                                        call,
+                                        pace,
+                                        one.issue().id(),
+                                        one.issue().subIssues(),
+                                        null)));
             }
         }
     }
 
-    /** Every blocker of an issue, the first page as read and the rest page by page. */
+    /**
+     * Every blocker of an issue, the first page as read and the rest page by page; once a read
+     * beside it failed, those read so far.
+     */
     static List<String> blockedBy(
             final IssueCall call,
             final Pace pace,
             final String issueId,
-            final GitHubGraphQl.IssueRefs first) {
+            final GitHubGraphQl.IssueRefs first,
+            final @Nullable BooleanSupplier stopped) {
         return pages(
                 call,
                 pace,
                 first,
-                from -> call.projects().issueBlockedBy(call.token(), issueId, from));
+                from -> call.projects().issueBlockedBy(call.token(), issueId, from),
+                stopped);
     }
 
-    /** Every sub-issue of an issue in GitHub's order, the first page as read, the rest by page. */
+    /**
+     * Every sub-issue of an issue in GitHub's order, the first page as read, the rest by page; once
+     * a read beside it failed, those read so far.
+     */
     static List<String> children(
             final IssueCall call,
             final Pace pace,
             final String issueId,
-            final GitHubGraphQl.IssueRefs first) {
+            final GitHubGraphQl.IssueRefs first,
+            final @Nullable BooleanSupplier stopped) {
         return pages(
                 call,
                 pace,
                 first,
-                from -> call.projects().issueSubIssues(call.token(), issueId, from));
+                from -> call.projects().issueSubIssues(call.token(), issueId, from),
+                stopped);
     }
 
     private static List<String> pages(
             final IssueCall call,
             final Pace pace,
             final GitHubGraphQl.IssueRefs first,
-            final Function<String, GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef>> nextPage) {
+            final Function<String, GitHubGraphQl.ListPage<GitHubGraphQl.IssueRef>> nextPage,
+            final @Nullable BooleanSupplier stopped) {
         final List<String> ids = new ArrayList<>();
         first.nodes().forEach(ref -> ids.add(ref.id()));
         @Nullable String more = next(first.pageInfo());
-        for (int page = 0; more != null; page++) {
+        for (int page = 0; more != null && !stopped(stopped); page++) {
             final String from = more;
             if (page == MOST_PAGES) {
                 throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
@@ -758,9 +800,8 @@ final class HardRefresh {
                         call,
                         pace,
                         numbers,
-                        some ->
-                                call.projects()
-                                        .issueBoardByNumber(call.token(), some, projectId))) {
+                        some -> call.projects().issueBoardByNumber(call.token(), some, projectId),
+                        null)) {
             final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
             issues.putIfAbsent(outside.id(), outside);
             byReference.put(outside.reference(), outside.id());
@@ -804,7 +845,7 @@ final class HardRefresh {
             }
         }
         for (final GitHubGraphQl.IssueOnBoard one :
-                byId(call, pace, projectId, List.copyOf(missing))) {
+                byId(call, pace, projectId, List.copyOf(missing), null)) {
             final Cached.Issue outside = CacheParts.outside(one.issue(), call.web());
             issues.putIfAbsent(outside.id(), outside);
         }
@@ -812,11 +853,22 @@ final class HardRefresh {
         return issues.keySet().stream().anyMatch(missing::contains);
     }
 
-    /** {@return the issues of the ids GitHub answers, read as {@link #board} reads them} */
+    /**
+     * {@return the issues of the ids GitHub answers, read as {@link #board} reads them; once a read
+     * beside it failed, those read so far}
+     */
     static List<GitHubGraphQl.IssueOnBoard> byId(
-            final IssueCall call, final Pace pace, final String projectId, final List<String> ids) {
+            final IssueCall call,
+            final Pace pace,
+            final String projectId,
+            final List<String> ids,
+            final @Nullable BooleanSupplier stopped) {
         return board(
-                call, pace, ids, some -> call.projects().issueBoard(call.token(), some, projectId));
+                call,
+                pace,
+                ids,
+                some -> call.projects().issueBoard(call.token(), some, projectId),
+                stopped);
     }
 
     /**
@@ -825,18 +877,21 @@ final class HardRefresh {
      *
      * @param keys What names each issue to read.
      * @param request The request for some of the keys.
+     * @param stopped Whether a read beside this one failed, so no further request is sent; null for
+     *     none.
      * @param <K> What names an issue.
      * @return The issues GitHub answers, in the keys' order; a key GitHub answers none for is left
-     *     out.
+     *     out. Once a read beside it failed, those answered so far.
      */
     private static <K> List<GitHubGraphQl.IssueOnBoard> board(
             final IssueCall call,
             final Pace pace,
             final List<K> keys,
-            final Function<List<K>, GitHubGraphQl.IssueBoard> request) {
+            final Function<List<K>, GitHubGraphQl.IssueBoard> request,
+            final @Nullable BooleanSupplier stopped) {
         final List<GitHubGraphQl.IssueOnBoard> answered = new ArrayList<>();
         int size = PAGE;
-        for (int from = 0; from < keys.size(); ) {
+        for (int from = 0; from < keys.size() && !stopped(stopped); ) {
             final List<K> some =
                     List.copyOf(keys.subList(from, Math.min(keys.size(), from + size)));
             final GitHubGraphQl.IssueBoard answer;
@@ -857,6 +912,11 @@ final class HardRefresh {
             from += some.size();
         }
         return answered;
+    }
+
+    /** {@return whether a read beside this one failed, so no further request is sent} */
+    private static boolean stopped(final @Nullable BooleanSupplier stopped) {
+        return stopped != null && stopped.getAsBoolean();
     }
 
     /**

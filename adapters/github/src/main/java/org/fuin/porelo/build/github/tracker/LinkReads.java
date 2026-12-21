@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ParallelReads;
@@ -59,7 +60,7 @@ final class LinkReads {
         if (waiting.size() >= PAGE && to != null) {
             final List<String> some = List.copyOf(waiting);
             waiting.clear();
-            to.addGraphQl(() -> read(some));
+            to.addGraphQl(() -> read(some, to::failed));
         }
     }
 
@@ -69,7 +70,7 @@ final class LinkReads {
         if (!waiting.isEmpty() && to != null) {
             final List<String> some = List.copyOf(waiting);
             waiting.clear();
-            to.addGraphQl(() -> read(some));
+            to.addGraphQl(() -> read(some, to::failed));
         }
     }
 
@@ -80,18 +81,28 @@ final class LinkReads {
             some = List.copyOf(waiting);
             waiting.clear();
         }
-        read(some);
+        read(some, null);
     }
 
-    private void read(final List<String> ids) {
-        for (final GitHubGraphQl.IssueOnBoard one : HardRefresh.byId(call, pace, projectId, ids)) {
+    /**
+     * Reads the links of some issues; once a read beside it failed, it sends no further request.
+     *
+     * @param stopped Whether a read beside this one failed; null for none.
+     */
+    private void read(final List<String> ids, final @Nullable BooleanSupplier stopped) {
+        for (final GitHubGraphQl.IssueOnBoard one :
+                HardRefresh.byId(call, pace, projectId, ids, stopped)) {
             read.put(
                     one.issue().id(),
                     new Links(
                             HardRefresh.blockedBy(
-                                    call, pace, one.issue().id(), one.issue().blockedBy()),
+                                    call, pace, one.issue().id(), one.issue().blockedBy(), stopped),
                             HardRefresh.children(
-                                    call, pace, one.issue().id(), one.issue().subIssues())));
+                                    call,
+                                    pace,
+                                    one.issue().id(),
+                                    one.issue().subIssues(),
+                                    stopped)));
         }
     }
 

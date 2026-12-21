@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.forge.github.Conditional;
@@ -267,19 +268,29 @@ public final class FakeGitHub implements GitHub {
                     "deleteLabel",
                     "updateLabel");
 
+    /**
+     * Runs once a call is recorded, before it answers or fails, with the call; null for nothing.
+     */
+    public volatile @Nullable Consumer<Call> beforeAnswer;
+
     private void asked(
             final String method,
             final String token,
             final String owner,
             final String repo,
             final @Nullable Object... arguments) {
+        final Call call = new Call(method, token, owner, repo, java.util.Arrays.asList(arguments));
         synchronized (calls) {
-            calls.add(new Call(method, token, owner, repo, java.util.Arrays.asList(arguments)));
+            calls.add(call);
         }
         if (WRITES.contains(method)) {
             FakedCase.wrote(method);
         }
         guard.check(token, owner, repo);
+        final @Nullable Consumer<Call> hook = beforeAnswer;
+        if (hook != null) {
+            hook.accept(call);
+        }
         failIfScripted(method);
     }
 

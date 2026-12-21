@@ -1,0 +1,2 @@
+title: Stop sending a GitHub hard refresh's further list pages, link reads and smaller requests once one of its reads has failed.
+type: changed

@@ -57,11 +57,28 @@ public final class FakeGitHubProjects implements GitHubProjects {
         return calls.stream().filter(call -> call.method().equals(method)).toList();
     }
 
-    private synchronized void asked(
-            final String method, final String token, final @Nullable Object... args) {
-        calls.add(new FakeGitHub.Call(method, token, "", "", Arrays.asList(args)));
-        reads.add(new Read(method, token, Arrays.asList(args)));
-        guard.check(token, "", "");
+    /**
+     * Runs once a call is recorded, before it answers or fails, outside the fake's lock, with the
+     * call; null for nothing.
+     */
+    public volatile @Nullable Consumer<FakeGitHub.Call> beforeAnswer;
+
+    private void asked(final String method, final String token, final @Nullable Object... args) {
+        final FakeGitHub.Call call =
+                new FakeGitHub.Call(method, token, "", "", Arrays.asList(args));
+        synchronized (this) {
+            calls.add(call);
+            reads.add(new Read(method, token, Arrays.asList(args)));
+            guard.check(token, "", "");
+        }
+        final @Nullable Consumer<FakeGitHub.Call> hook = beforeAnswer;
+        if (hook != null) {
+            hook.accept(call);
+        }
+        failIfScripted(method);
+    }
+
+    private synchronized void failIfScripted(final String method) {
         final GitHubException readOnce = readFailingOnce.remove(method);
         if (readOnce != null) {
             throw readOnce;

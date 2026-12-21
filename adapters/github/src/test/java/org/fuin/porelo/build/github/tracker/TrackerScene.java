@@ -270,6 +270,11 @@ final class TrackerScene {
 
         List<GitHubGraphQl.IssueRef> blockedBy = List.of();
 
+        /** Where GitHub's first page of its blockers ends, and how many it has in all. */
+        GitHubGraphQl.PageInfo blockedByPage = END;
+
+        int blockedByTotal = -1;
+
         @Nullable String type = "Task";
 
         List<String> assignees = List.of();
@@ -304,7 +309,10 @@ final class TrackerScene {
                             children,
                             childrenPage,
                             childrenTotal < 0 ? children.size() : childrenTotal),
-                    new GitHubGraphQl.IssueRefs(blockedBy, END, blockedBy.size()),
+                    new GitHubGraphQl.IssueRefs(
+                            blockedBy,
+                            blockedByPage,
+                            blockedByTotal < 0 ? blockedBy.size() : blockedByTotal),
                     END,
                     type,
                     null,

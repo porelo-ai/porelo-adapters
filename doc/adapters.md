@@ -335,11 +335,14 @@ GitHub allows. Each repository's mark, its newest issue time and count of
 open issues, is taken from its list as read. The project's time is read before the items, so a change made during the
 read moves it past the cache's and the next soft refresh reads that change. The cache is replaced whole only when
 every read succeeded, and it starts a new cache id, so every token handed out before is answered `whole`. Each hard
-refresh is logged in one line with its project, its length and its cause. Once loaded, the cache is the source: every
-other view answers from it alone, `WholeBoard` and `Schema` included, so a caller that asks `WholeBoard` and then
-`Schema` reads the project from GitHub once, and an adapter started anew answers `WholeBoard` from its file without a
-request. GitHub is asked only by the soft refresh, which runs for `ChangedSince` and as one quick check before a batch
-is executed.
+refresh is logged in one line with its project, its length and its cause. Once one of its reads has failed, no other
+read of the refresh sends a further request: no further page of an item range, a repository's list, the items' times,
+an item's values or an issue's blockers and sub-issues, no further batch of issues read by id, and no smaller request
+in place of one GitHub found too costly; requests already sent end on their own, and the refresh answers the first
+failure. Once loaded, the cache is the source: every other view answers from it alone, `WholeBoard` and `Schema`
+included, so a caller that asks `WholeBoard` and then `Schema` reads the project from GitHub once, and an adapter
+started anew answers `WholeBoard` from its file without a request. GitHub is asked only by the soft refresh, which
+runs for `ChangedSince` and as one quick check before a batch is executed.
 
 A read GitHub gives no answer to, or answers with a server error, is sent again twice, 2 s and then 8 s later, as long as the
 call's deadline allows, and each time is logged in one line with GitHub's words; a refusal for the rate is never sent again early, and a write is never sent again blind.

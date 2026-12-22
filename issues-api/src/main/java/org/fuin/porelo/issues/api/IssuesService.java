@@ -5,7 +5,9 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,9 +18,43 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.ExtraService;
+import org.fuin.porelo.contracts.adapter.issues.Asked;
+import org.fuin.porelo.contracts.adapter.issues.ChangedSinceAnswer;
+import org.fuin.porelo.contracts.adapter.issues.ChangedSinceRequest;
+import org.fuin.porelo.contracts.adapter.issues.CommentsAnswer;
+import org.fuin.porelo.contracts.adapter.issues.CommentsRequest;
+import org.fuin.porelo.contracts.adapter.issues.ExecuteAnswer;
+import org.fuin.porelo.contracts.adapter.issues.ExecuteRequest;
+import org.fuin.porelo.contracts.adapter.issues.IssuesAnswer;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.IssuesRequest;
+import org.fuin.porelo.contracts.adapter.issues.IssuesRoutes;
+import org.fuin.porelo.contracts.adapter.issues.IssuesServer;
+import org.fuin.porelo.contracts.adapter.issues.LabelsAnswer;
+import org.fuin.porelo.contracts.adapter.issues.LabelsRequest;
+import org.fuin.porelo.contracts.adapter.issues.Operation;
+import org.fuin.porelo.contracts.adapter.issues.ReloadAnswer;
+import org.fuin.porelo.contracts.adapter.issues.ReloadRequest;
+import org.fuin.porelo.contracts.adapter.issues.SchemaAnswer;
+import org.fuin.porelo.contracts.adapter.issues.SchemaRequest;
+import org.fuin.porelo.contracts.adapter.issues.UnlistedAnswer;
+import org.fuin.porelo.contracts.adapter.issues.UnlistedRequest;
+import org.fuin.porelo.contracts.adapter.issues.WholeBoardAnswer;
+import org.fuin.porelo.contracts.adapter.issues.WholeBoardRequest;
+import org.fuin.porelo.contracts.base.Contract;
+import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.contracts.base.WireRecord;
+import org.fuin.porelo.contracts.http.Allowed;
+import org.fuin.porelo.contracts.http.Answers;
+import org.fuin.porelo.contracts.http.Call;
+import org.fuin.porelo.contracts.http.ContractException;
+import org.fuin.porelo.contracts.http.ContractRoutes;
+import org.fuin.porelo.contracts.http.Guard;
+import org.fuin.porelo.contracts.http.InvalidParameter;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.CommandResult;
@@ -27,56 +63,47 @@ import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
-import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.IssueSet;
+import org.fuin.porelo.issues.api.view.Related;
 import org.fuin.porelo.issues.api.view.UnlistedContent;
 import org.fuin.porelo.issues.api.view.View;
-import org.fuin.porelo.wire.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
-import org.fuin.porelo.wire.adapter.FunctionNotSupported;
-import org.fuin.porelo.wire.adapter.ServiceContract;
-import org.fuin.porelo.wire.varlink.Allowed;
-import org.fuin.porelo.wire.varlink.VarlinkException;
-import org.fuin.porelo.wire.varlink.VarlinkServer;
-import org.fuin.porelo.wire.varlink.VarlinkServer.Replies;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The commands-and-views issues service, {@code org.fuin.porelo.Issues1}, as an adapter built on
+ * The commands-and-views issues service, the contract {@code Issues}, as an adapter built on
  * porelo-build-api serves it beside Porelo's own: given to {@code BuildMain.run} or {@code
- * BuildServer}, it holds the describe to {@link IssuesContract#ISSUES} and answers the methods from
- * the tracker its source opens for each call, since the board and the token come with every call
- * and the adapter keeps neither.
+ * BuildServer}, it holds the describe to {@link IssuesContract#CONTRACT} and answers the calls from
+ * the tracker its source opens for each, since the board and the token come with every call and the
+ * adapter keeps neither.
  *
- * <p>A read is answered with varlink {@code more}: each reply holds under 1 MiB of JSON, {@code
- * continues} says whether another follows, {@code read} counts the issues sent so far and {@code
- * token} comes with the last reply alone. A call that did not ask for {@code more} is answered in
- * one reply. A {@link TrackerException} answers the interface's error of its failure's case, with
- * the lent token taken out of every text. A batch is answered with its results always; what an
- * adapter that fails is not, since nothing says what was written, answers {@code Internal}.
+ * <p>A read may be asked as a stream: each answer holds under 1 MiB of JSON, {@code continues} says
+ * whether another follows, {@code read} counts the issues sent so far and {@code token} comes with
+ * the last answer alone. A call that did not ask for a stream is answered in one answer. A {@link
+ * TrackerException} answers the contract's error of its failure's case, with the lent token taken
+ * out of every text. A batch is answered with its results always; what an adapter that fails is
+ * not, since nothing says what was written, answers {@code Internal}.
  *
- * <p>While the tracker works on a call asked with {@code more}, a reply of nothing new goes out at
- * least every {@link #BEAT}, which the interface allows: an empty page with {@code continues} true
- * and the count unchanged. A caller's wait for one reply therefore holds for a read or batch of any
- * length, as long as it is at least twice that.
+ * <p>While the tracker works on a call asked as a stream, an answer of nothing new goes out at
+ * least every {@link #BEAT}, which the contract allows: an empty page with {@code continues} true
+ * and the count unchanged. A caller's wait for one answer therefore holds for a read or batch of
+ * any length, as long as it is at least twice that.
  */
 public final class IssuesService implements ExtraService {
 
-    private static final String IFACE = IssuesContract.ISSUES.varlinkInterface();
-
-    /** The room a reply leaves for its envelope and for the members that are no list entries. */
+    /** The room an answer leaves for its envelope and for the members that are no list entries. */
     private static final int HEADROOM = 64 * 1024;
 
-    /** What the entries of one reply may add up to. */
+    /** What the entries of one answer may add up to. */
     static final int REPLY_BUDGET = IssuesProtocol.MAX_TEXT_BYTES - HEADROOM;
 
-    /** How long the tracker may work before a reply of nothing new goes out. */
+    /** How long the tracker may work before an answer of nothing new goes out. */
     static final Duration BEAT = Duration.ofSeconds(10);
 
-    /** What a failure's message in a result is cut to when the result would not fit a reply. */
+    /** What a failure's message in a result is cut to when the result would not fit an answer. */
     static final int CUT_MESSAGE = 200;
 
     private final BiFunction<Access, BoardRef, IssueTracker> trackers;
@@ -118,263 +145,386 @@ public final class IssuesService implements ExtraService {
     /**
      * Returns the issues contract.
      *
-     * @return {@link IssuesContract#ISSUES}
+     * @return {@link IssuesContract#CONTRACT}
      */
     @Override
-    public ServiceContract contract() {
-        return IssuesContract.ISSUES;
+    public Contract contract() {
+        return IssuesContract.CONTRACT;
     }
 
     /**
-     * Returns the IDL of {@code org.fuin.porelo.Issues1}, as this jar carries it.
+     * Returns the routes of every call of the contract. The server refuses a call of a function the
+     * describe leaves out before a route runs.
      *
-     * @return the IDL text
+     * @param description the adapter's describe, checked
+     * @return the routes, all open to the socket's owner alone
      */
     @Override
-    public String idl() {
-        return IssuesContract.idl();
+    public ContractRoutes routes(final AdapterDescription description) {
+        return IssuesRoutes.of(new Served(), operation -> Allowed.OWNER, Guard.none());
     }
 
-    /**
-     * Registers the methods of {@code org.fuin.porelo.Issues1}, each answering {@code NotSupported}
-     * for a function the describe leaves out.
-     *
-     * @param server the adapter's server
-     * @param description the adapter's checked describe
-     */
-    @Override
-    public void register(final VarlinkServer server, final AdapterDescription description) {
-        server.serving(IFACE, IssuesContract.idl());
-        serve(server, description, "Schema", "read", this::schema);
-        serve(server, description, "WholeBoard", "read", this::wholeBoard);
-        serve(server, description, "Reload", "read", this::reload);
-        serve(server, description, "Issues", "read", this::issues);
-        serve(server, description, "ChangedSince", "read", this::changedSince);
-        serve(server, description, "Unlisted", "unlisted", this::unlisted);
-        serve(server, description, "Comments", "comments", this::comments);
-        serve(server, description, "Labels", "labels", this::labels);
-        serve(server, description, "Execute", "execute", this::execute);
-    }
-
-    /**
-     * What answers one method: given the board's tracker, the call's parameters and the replies.
-     */
+    /** What answers one call once its access and board were read. */
     @FunctionalInterface
-    private interface Handler {
-        void answer(Supplier<IssueTracker> tracker, Map<String, Object> parameters, Replies replies)
-                throws IOException;
+    private interface Body<T> {
+        T answer(Supplier<IssueTracker> tracker, String token) throws IOException;
     }
 
-    private void serve(
-            final VarlinkServer server,
-            final AdapterDescription description,
-            final String method,
-            final String function,
-            final Handler handler) {
-        server.method(
-                IFACE,
-                method,
-                Allowed.OWNER,
-                (caller, parameters, replies) -> {
-                    if (!description.serves(IssuesContract.ISSUES.name(), function)) {
-                        throw new VarlinkException(
-                                IssuesContract.ISSUES.method(FunctionNotSupported.ERROR),
-                                Map.of("function", function));
-                    }
-                    final Access access =
-                            shaped("access", () -> IssuesWire.access(parameters.get("access")));
-                    final BoardRef board =
-                            shaped("board", () -> IssuesWire.board(parameters.get("board")));
-                    try {
-                        handler.answer(() -> trackers.apply(access, board), parameters, replies);
-                    } catch (VarlinkException | IOException passed) {
-                        throw passed;
-                    } catch (UncheckedIOException ex) {
-                        throw ex.getCause();
-                    } catch (TrackerException ex) {
-                        throw error(IssuesWire.scrubbed(ex.failure(), access.token()));
-                    } catch (RuntimeException ex) {
-                        final StackTraceElement[] at = ex.getStackTrace();
-                        told(
-                                method
-                                        + " failed in the adapter: "
-                                        + ex.getClass().getName()
-                                        + ": "
-                                        + ex.getMessage()
-                                        + (at.length > 0 ? " at " + at[0] : ""),
-                                access.token());
-                        throw error(new Failure.Internal(said(ex, access.token())));
-                    }
-                });
-    }
-
-    // ---------------------------------------------------------------- the reads
-
-    private void schema(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
+    /**
+     * Reads the access and the board, runs a call and makes its failures the contract's errors. The
+     * tracker is opened only when the body asks for it, so a misshapen parameter reaches no
+     * tracker.
+     */
+    private <T> T answering(
+            final Operation operation,
+            final org.fuin.porelo.contracts.adapter.issues.Access lent,
+            final String named,
+            final Body<T> body)
             throws IOException {
-        replies.last(
-                Map.of("schema", IssuesWire.schema(tracker.get().read(new View.BoardSchema()))));
+        final Access access = shaped("access", () -> IssuesWire.access(lent));
+        final BoardRef board = shaped("board", () -> IssuesWire.board(named));
+        try {
+            return body.answer(() -> trackers.apply(access, board), access.token());
+        } catch (ContractException | IOException passed) {
+            throw passed;
+        } catch (UncheckedIOException ex) {
+            // The caller is gone.
+            throw ex.getCause();
+        } catch (TrackerException ex) {
+            throw IssuesWire.error(IssuesWire.scrubbed(ex.failure(), access.token()));
+        } catch (RuntimeException ex) {
+            final StackTraceElement[] at = ex.getStackTrace();
+            told(
+                    operation.call()
+                            + " failed in the adapter: "
+                            + ex.getClass().getName()
+                            + ": "
+                            + ex.getMessage()
+                            + (at.length > 0 ? " at " + at[0] : ""),
+                    access.token());
+            throw IssuesWire.error(new Failure.Internal(said(ex, access.token())));
+        }
     }
 
-    private void wholeBoard(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        board(tracker, replies, new View.WholeBoard());
+    /** The calls of the contract. */
+    private final class Served implements IssuesServer {
+
+        // ------------------------------------------------------------ the reads
+
+        @Override
+        public SchemaAnswer schema(final Call<SchemaRequest> call) throws IOException {
+            final SchemaRequest request = call.request();
+            return answering(
+                    Operation.SCHEMA,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) ->
+                            new SchemaAnswer(
+                                    IssuesWire.schema(tracker.get().read(new View.BoardSchema()))));
+        }
+
+        @Override
+        public void wholeBoard(
+                final Call<WholeBoardRequest> call, final Answers<? super WholeBoardAnswer> answers)
+                throws IOException {
+            final WholeBoardRequest request = call.request();
+            answering(
+                    Operation.WHOLE_BOARD,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) ->
+                            board(tracker, answers, new View.WholeBoard(), WholeBoardAnswer::new));
+        }
+
+        @Override
+        public void reload(
+                final Call<ReloadRequest> call, final Answers<? super ReloadAnswer> answers)
+                throws IOException {
+            final ReloadRequest request = call.request();
+            answering(
+                    Operation.RELOAD,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) ->
+                            board(tracker, answers, new View.Reload(), ReloadAnswer::new));
+        }
+
+        @Override
+        public void unlisted(
+                final Call<UnlistedRequest> call, final Answers<? super UnlistedAnswer> answers)
+                throws IOException {
+            final UnlistedRequest request = call.request();
+            answering(
+                    Operation.UNLISTED,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final Entries<org.fuin.porelo.contracts.adapter.issues.Issue> issues =
+                                new Entries<>();
+                        final Pager<UnlistedAnswer> pager =
+                                new Pager<>(
+                                        answers,
+                                        read ->
+                                                new UnlistedAnswer(
+                                                        issues.page(), Map.of(), read, true),
+                                        issues);
+                        final UnlistedContent content =
+                                working(pager, () -> tracker.get().read(new View.Unlisted()));
+                        for (final Issue each : content.issues()) {
+                            pager.counted(issues, IssuesWire.issue(each));
+                        }
+                        pager.last(
+                                read ->
+                                        new UnlistedAnswer(
+                                                issues.page(),
+                                                failed(content.failed(), token),
+                                                read,
+                                                false));
+                        return DONE;
+                    });
+        }
+
+        @Override
+        public void issues(
+                final Call<IssuesRequest> call, final Answers<? super IssuesAnswer> answers)
+                throws IOException {
+            final IssuesRequest request = call.request();
+            answering(
+                    Operation.ISSUES,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final List<IssueRef> refs =
+                                shaped(
+                                        "refs",
+                                        () ->
+                                                IssuesWire.each(
+                                                        request.refs(), IssuesWire::reference));
+                        final Set<Related> related =
+                                shaped("related", () -> IssuesWire.related(request.related()));
+                        final Entries<Asked> issues = new Entries<>();
+                        final Entries<String> missing = new Entries<>();
+                        final Pager<IssuesAnswer> pager =
+                                new Pager<>(
+                                        answers,
+                                        read ->
+                                                new IssuesAnswer(
+                                                        issues.page(), missing.page(), read, true),
+                                        issues,
+                                        missing);
+                        final IssueSet set =
+                                working(
+                                        pager,
+                                        () -> tracker.get().read(new View.Issues(refs, related)));
+                        // The asked ones in the order asked, then what else came with them, in a
+                        // fixed order.
+                        final Set<IssueRef> sent = new HashSet<>();
+                        for (final IssueRef ask : refs) {
+                            final @Nullable Issue issue = set.issues().get(ask);
+                            if (issue != null && sent.add(ask)) {
+                                pager.counted(issues, asked(ask, issue));
+                            }
+                        }
+                        final List<Map.Entry<IssueRef, Issue>> others = new ArrayList<>();
+                        for (final Map.Entry<IssueRef, Issue> entry : set.issues().entrySet()) {
+                            if (!sent.contains(entry.getKey())) {
+                                others.add(entry);
+                            }
+                        }
+                        others.sort(Comparator.comparing(entry -> entry.getKey().value()));
+                        for (final Map.Entry<IssueRef, Issue> entry : others) {
+                            pager.counted(issues, asked(entry.getKey(), entry.getValue()));
+                        }
+                        for (final IssueRef each : set.missing()) {
+                            pager.add(missing, each.value());
+                        }
+                        pager.last(
+                                read ->
+                                        new IssuesAnswer(
+                                                issues.page(), missing.page(), read, false));
+                        return DONE;
+                    });
+        }
+
+        @Override
+        public void changedSince(
+                final Call<ChangedSinceRequest> call,
+                final Answers<? super ChangedSinceAnswer> answers)
+                throws IOException {
+            final ChangedSinceRequest request = call.request();
+            answering(
+                    Operation.CHANGED_SINCE,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final ChangeToken since =
+                                shaped("since", () -> IssuesWire.token(request.since()));
+                        final Entries<org.fuin.porelo.contracts.adapter.issues.Issue> changed =
+                                new Entries<>();
+                        final Entries<String> gone = new Entries<>();
+                        final Pager<ChangedSinceAnswer> pager =
+                                new Pager<>(
+                                        answers,
+                                        read ->
+                                                new ChangedSinceAnswer(
+                                                        changed.page(),
+                                                        gone.page(),
+                                                        false,
+                                                        Map.of(),
+                                                        read,
+                                                        true,
+                                                        null),
+                                        changed,
+                                        gone);
+                        final Changes changes =
+                                working(
+                                        pager,
+                                        () -> tracker.get().read(new View.ChangedSince(since)));
+                        for (final Issue each : changes.changed()) {
+                            wired(pager, changed, each);
+                        }
+                        for (final IssueRef each : changes.gone()) {
+                            pager.add(gone, each.value());
+                        }
+                        pager.last(
+                                read ->
+                                        new ChangedSinceAnswer(
+                                                changed.page(),
+                                                gone.page(),
+                                                changes.whole(),
+                                                failed(changes.failed(), token),
+                                                read,
+                                                false,
+                                                changeToken(changes.token().value())));
+                        return DONE;
+                    });
+        }
+
+        @Override
+        public void comments(
+                final Call<CommentsRequest> call, final Answers<? super CommentsAnswer> answers)
+                throws IOException {
+            final CommentsRequest request = call.request();
+            answering(
+                    Operation.COMMENTS,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final IssueRef issue =
+                                shaped("issue", () -> IssuesWire.reference(request.issue()));
+                        final Entries<org.fuin.porelo.contracts.adapter.issues.Comment> comments =
+                                new Entries<>();
+                        final Pager<CommentsAnswer> pager =
+                                new Pager<>(
+                                        answers,
+                                        read -> new CommentsAnswer(comments.page(), true),
+                                        comments);
+                        final List<Comment> all =
+                                working(pager, () -> tracker.get().read(new View.Comments(issue)));
+                        for (final Comment each : all) {
+                            pager.add(comments, IssuesWire.comment(each));
+                        }
+                        pager.last(read -> new CommentsAnswer(comments.page(), false));
+                        return DONE;
+                    });
+        }
+
+        @Override
+        public LabelsAnswer labels(final Call<LabelsRequest> call) throws IOException {
+            final LabelsRequest request = call.request();
+            return answering(
+                    Operation.LABELS,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final ScopeRef scope = new ScopeRef(request.scope());
+                        return new LabelsAnswer(
+                                IssuesWire.each(
+                                        tracker.get().read(new View.Labels(scope)),
+                                        IssuesWire::label));
+                    });
+        }
+
+        // ------------------------------------------------------------ the write
+
+        @Override
+        public void execute(
+                final Call<ExecuteRequest> call, final Answers<? super ExecuteAnswer> answers)
+                throws IOException {
+            final ExecuteRequest request = call.request();
+            answering(
+                    Operation.EXECUTE,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final List<Batch> batches =
+                                shaped(
+                                        "batches",
+                                        () ->
+                                                IssuesWire.each(
+                                                        request.batches(), IssuesWire::batch));
+                        final Duration within =
+                                shaped(
+                                        "withinMillis",
+                                        () -> IssuesWire.within(request.withinMillis()));
+                        final Entries<org.fuin.porelo.contracts.adapter.issues.BatchResult>
+                                entries = new Entries<>();
+                        final Pager<ExecuteAnswer> pager =
+                                new Pager<>(
+                                        answers,
+                                        read -> new ExecuteAnswer(entries.page(), true),
+                                        entries);
+                        final List<BatchResult> results =
+                                working(pager, () -> tracker.get().execute(batches, within));
+                        inPlace(results, batches, token);
+                        for (final BatchResult each : results) {
+                            pager.add(entries, fitting(scrubbed(each, token)));
+                        }
+                        pager.last(read -> new ExecuteAnswer(entries.page(), false));
+                        return DONE;
+                    });
+        }
     }
 
-    private void reload(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        board(tracker, replies, new View.Reload());
+    /** What a body that sent its answers itself gives back. */
+    private static final Object DONE = new Object();
+
+    /** Makes the answer of a whole board's page. */
+    @FunctionalInterface
+    private interface BoardPage<A> {
+        A of(
+                List<org.fuin.porelo.contracts.adapter.issues.Issue> issues,
+                long read,
+                boolean continues,
+                @Nullable String token);
     }
 
     /** Answers the whole board a view reads, in pages. */
-    private void board(
+    private <A extends WireRecord> Object board(
             final Supplier<IssueTracker> tracker,
-            final Replies replies,
-            final View<BoardContent> view)
+            final Answers<? super A> answers,
+            final View<BoardContent> view,
+            final BoardPage<A> page)
             throws IOException {
-        final Pager pager = new Pager(replies, List.of("issues"), "issues", Map.of());
+        final Entries<org.fuin.porelo.contracts.adapter.issues.Issue> issues = new Entries<>();
+        final Pager<A> pager =
+                new Pager<>(answers, read -> page.of(issues.page(), read, true, null), issues);
         final BoardContent content = working(pager, () -> tracker.get().read(view));
         for (final Issue each : content.issues()) {
-            wired(pager, "issues", each);
+            wired(pager, issues, each);
         }
-        pager.last(Map.of("token", changeToken(content.token().value())));
+        pager.last(
+                read -> page.of(issues.page(), read, false, changeToken(content.token().value())));
+        return DONE;
     }
 
-    private void unlisted(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final Pager pager =
-                new Pager(replies, List.of("issues"), "issues", Map.of("failed", Map.of()));
-        final UnlistedContent content =
-                working(pager, () -> tracker.get().read(new View.Unlisted()));
-        for (final Issue each : content.issues()) {
-            pager.add("issues", IssuesWire.issue(each));
-        }
-        pager.last(Map.of("failed", failed(content.failed(), token(parameters))));
+    private static Asked asked(final IssueRef asked, final Issue issue) {
+        return new Asked(asked.value(), IssuesWire.issue(issue));
     }
 
-    private void issues(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final List<IssueRef> refs = shaped("refs", () -> IssuesWire.references(parameters, "refs"));
-        final var related = shaped("related", () -> IssuesWire.related(parameters));
-        final Pager pager = new Pager(replies, List.of("issues", "missing"), "issues", Map.of());
-        final IssueSet set =
-                working(pager, () -> tracker.get().read(new View.Issues(refs, related)));
-        // The asked ones in the order asked, then what else came with them, in a fixed order.
-        final Set<IssueRef> sent = new HashSet<>();
-        for (final IssueRef ask : refs) {
-            final @Nullable Issue issue = set.issues().get(ask);
-            if (issue != null && sent.add(ask)) {
-                pager.add("issues", IssuesWire.asked(ask, issue));
-            }
-        }
-        final List<Map.Entry<IssueRef, Issue>> others = new ArrayList<>();
-        for (final Map.Entry<IssueRef, Issue> entry : set.issues().entrySet()) {
-            if (!sent.contains(entry.getKey())) {
-                others.add(entry);
-            }
-        }
-        others.sort(java.util.Comparator.comparing(entry -> entry.getKey().value()));
-        for (final Map.Entry<IssueRef, Issue> entry : others) {
-            pager.add("issues", IssuesWire.asked(entry.getKey(), entry.getValue()));
-        }
-        for (final IssueRef each : set.missing()) {
-            pager.add("missing", each.value());
-        }
-        pager.last(Map.of());
-    }
-
-    private void changedSince(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final @Nullable ChangeToken since =
-                shaped("since", () -> optionalToken(parameters, "since"));
-        if (since == null) {
-            throw Parameters.invalid("since");
-        }
-        final Map<String, Object> defaults = new LinkedHashMap<>();
-        defaults.put("whole", Boolean.FALSE);
-        defaults.put("failed", Map.of());
-        final Pager pager = new Pager(replies, List.of("changed", "gone"), "changed", defaults);
-        final Changes changes =
-                working(pager, () -> tracker.get().read(new View.ChangedSince(since)));
-        for (final Issue each : changes.changed()) {
-            wired(pager, "changed", each);
-        }
-        for (final IssueRef each : changes.gone()) {
-            pager.add("gone", each.value());
-        }
-        final Map<String, Object> last = new LinkedHashMap<>();
-        last.put("whole", Boolean.valueOf(changes.whole()));
-        last.put("failed", failed(changes.failed(), token(parameters)));
-        last.put("token", changeToken(changes.token().value()));
-        pager.last(last);
-    }
-
-    private void comments(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final IssueRef issue =
-                shaped("issue", () -> IssuesWire.issueRef(required(parameters, "issue")));
-        final Pager pager = new Pager(replies, List.of("comments"), null, Map.of());
-        final List<Comment> comments =
-                working(pager, () -> tracker.get().read(new View.Comments(issue)));
-        for (final Comment each : comments) {
-            pager.add("comments", IssuesWire.comment(each));
-        }
-        pager.last(Map.of());
-    }
-
-    private void labels(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final ScopeRef scope =
-                shaped(
-                        "scope",
-                        () ->
-                                new ScopeRef(
-                                        IssuesWire.string(required(parameters, "scope"), "scope")));
-        final List<Label> labels = tracker.get().read(new View.Labels(scope));
-        final List<Object> answer = new ArrayList<>();
-        for (final Label each : labels) {
-            answer.add(IssuesWire.label(each));
-        }
-        replies.last(Map.of("labels", answer));
-    }
-
-    // ---------------------------------------------------------------- the write
-
-    private void execute(
-            final Supplier<IssueTracker> tracker,
-            final Map<String, Object> parameters,
-            final Replies replies)
-            throws IOException {
-        final List<Batch> batches =
-                shaped("batches", () -> IssuesWire.each(parameters, "batches", IssuesWire::batch));
-        final Duration within = shaped("withinMillis", () -> IssuesWire.within(parameters));
-        final Pager pager = new Pager(replies, List.of("results"), null, Map.of());
-        final List<BatchResult> results =
-                working(pager, () -> tracker.get().execute(batches, within));
+    /** Refuses results that are not one for each batch, in the batches' order. */
+    private static void inPlace(
+            final List<BatchResult> results, final List<Batch> batches, final String token) {
         if (results.size() != batches.size()) {
             told(
                     "Execute: the tracker answered "
@@ -382,8 +532,8 @@ public final class IssuesService implements ExtraService {
                             + " result(s) for "
                             + batches.size()
                             + " batch(es)",
-                    token(parameters));
-            throw error(
+                    token);
+            throw IssuesWire.error(
                     new Failure.Internal(
                             "The tracker answered another number of results than batches"));
         }
@@ -394,16 +544,13 @@ public final class IssuesService implements ExtraService {
                                 + results.get(at).batch().value()
                                 + " in the place of "
                                 + batches.get(at).id().value(),
-                        token(parameters));
-                throw error(
+                        token);
+                throw IssuesWire.error(
                         new Failure.Internal(
-                                "The tracker answered the results in another order than the batches"));
+                                "The tracker answered the results in another order than the"
+                                        + " batches"));
             }
         }
-        for (final BatchResult each : results) {
-            pager.add("results", fitting(scrubbed(each, token(parameters))));
-        }
-        pager.last(Map.of());
     }
 
     /**
@@ -411,8 +558,10 @@ public final class IssuesService implements ExtraService {
      * past the reply's budget is sent without them, which the interface allows; the caller reads
      * them by name.
      */
-    private static Map<String, Object> fitting(final BatchResult result) {
-        final Map<String, Object> wire = IssuesWire.batchResult(result);
+    private static org.fuin.porelo.contracts.adapter.issues.BatchResult fitting(
+            final BatchResult result) {
+        final org.fuin.porelo.contracts.adapter.issues.BatchResult wire =
+                IssuesWire.batchResult(result);
         if (fits(wire)) {
             return wire;
         }
@@ -430,11 +579,13 @@ public final class IssuesService implements ExtraService {
                                     conflict.batch(), conflict.changed(), List.of());
                     case BatchResult.NotWritten not -> not;
                 };
-        final Map<String, Object> without = IssuesWire.batchResult(bare);
+        final org.fuin.porelo.contracts.adapter.issues.BatchResult without =
+                IssuesWire.batchResult(bare);
         if (fits(without)) {
             return without;
         }
-        final Map<String, Object> cut = IssuesWire.batchResult(cut(bare));
+        final org.fuin.porelo.contracts.adapter.issues.BatchResult cut =
+                IssuesWire.batchResult(cut(bare));
         if (fits(cut)) {
             return cut;
         }
@@ -444,15 +595,15 @@ public final class IssuesService implements ExtraService {
                 "issues Execute: the result of batch "
                         + result.batch().value()
                         + " took "
-                        + Json.write(cut).getBytes(StandardCharsets.UTF_8).length
+                        + size(cut)
                         + " bytes even cut, past a reply's "
                         + REPLY_BUDGET
                         + ": every command answered unknown");
         return IssuesWire.batchResult(unknown(bare));
     }
 
-    private static boolean fits(final Map<String, Object> wire) {
-        return Json.write(wire).getBytes(StandardCharsets.UTF_8).length < REPLY_BUDGET;
+    private static boolean fits(final org.fuin.porelo.contracts.adapter.issues.BatchResult wire) {
+        return size(wire) < REPLY_BUDGET;
     }
 
     /** A result whose failures say at most {@link #CUT_MESSAGE} characters each. */
@@ -528,12 +679,10 @@ public final class IssuesService implements ExtraService {
     }
 
     /** The failed scopes of a read as the wire holds them, without the lent token. */
-    private static Map<String, Object> failed(
+    private static Map<String, org.fuin.porelo.contracts.adapter.issues.Failure> failed(
             final Map<ScopeRef, Failure> failed, final String token) {
         final Map<ScopeRef, Failure> scrubbed = new LinkedHashMap<>();
-        for (final Map.Entry<ScopeRef, Failure> each : failed.entrySet()) {
-            scrubbed.put(each.getKey(), IssuesWire.scrubbed(each.getValue(), token));
-        }
+        failed.forEach((scope, why) -> scrubbed.put(scope, IssuesWire.scrubbed(why, token)));
         return IssuesWire.failed(scrubbed);
     }
 
@@ -541,7 +690,7 @@ public final class IssuesService implements ExtraService {
      * Runs the tracker's work, sending a reply of nothing new at least every {@link #beat} while it
      * works, so the caller's wait for one reply holds for work of any length.
      */
-    private <T> T working(final Pager pager, final Supplier<T> work) {
+    private <T> T working(final Pager<?> pager, final Supplier<T> work) {
         if (!pager.streaming()) {
             return work.get();
         }
@@ -562,7 +711,7 @@ public final class IssuesService implements ExtraService {
                 try {
                     return done.get(beat.toNanos(), TimeUnit.NANOSECONDS);
                 } catch (TimeoutException stillWorking) {
-                    pager.beat();
+                    beat(pager);
                 }
             }
         } catch (ExecutionException ex) {
@@ -580,9 +729,13 @@ public final class IssuesService implements ExtraService {
         }
     }
 
-    /** The token lent for the call, as its access names it. */
-    private static String token(final Map<String, Object> parameters) {
-        return IssuesWire.access(parameters.get("access")).token();
+    /** Tells a waiting caller that the tracker still works. */
+    private static void beat(final Pager<?> pager) {
+        try {
+            pager.beat();
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
     }
 
     /** A result without the lent token in any failure it carries. */
@@ -626,20 +779,6 @@ public final class IssuesService implements ExtraService {
 
     // ---------------------------------------------------------------- helpers
 
-    private static Object required(final Map<String, Object> parameters, final String name) {
-        final Object value = parameters.get(name);
-        if (value == null) {
-            throw Parameters.invalid(name);
-        }
-        return value;
-    }
-
-    private static @Nullable ChangeToken optionalToken(
-            final Map<String, Object> parameters, final String name) {
-        final @Nullable String token = IssuesWire.optionalText(parameters, name);
-        return token == null ? null : IssuesWire.token(token);
-    }
-
     /** A change token the tracker answered, which must hold to the contract's bound. */
     private static String changeToken(final String token) {
         if (!IssuesProtocol.isCursor(token)) {
@@ -648,16 +787,16 @@ public final class IssuesService implements ExtraService {
         return token;
     }
 
-    /** Reads a parameter, answering {@code InvalidParameter} naming it when it is misshapen. */
+    /** Reads a parameter, answering {@code InvalidParameter} naming it when its type refuses it. */
     private static <T> T shaped(final String name, final Supplier<T> read) {
         try {
             return read.get();
         } catch (BuildReaderException ex) {
-            throw Parameters.invalid(name);
+            // Named by its place alone: what was sent may hold the token.
+            throw new InvalidParameter(name);
         }
     }
 
-    /** What a failed call says of itself, without the lent token. */
     /** Logs on stderr why a call failed in the adapter, the token never. */
     private static void told(final String why, final String token) {
         System.err.println("issues " + IssuesProtocol.scrubbed(why, token));
@@ -670,29 +809,33 @@ public final class IssuesService implements ExtraService {
         return IssuesProtocol.scrubbed(said, token);
     }
 
-    /** The interface's error of a failure. */
-    private static VarlinkException error(final Failure failure) {
-        return new VarlinkException(
-                IFACE + "." + IssuesWire.errorName(failure), IssuesWire.errorParameters(failure));
+    /** How many bytes a value of an answer takes as JSON. */
+    private static int size(final Object value) {
+        final Object document = value instanceof WireRecord wire ? wire.toDocument() : value;
+        return Json.write(document).getBytes(StandardCharsets.UTF_8).length;
     }
 
     /** An issue on the wire with its size, kept while the tracker answers the same issue again. */
-    private record Wired(Map<String, Object> entry, int size) {}
+    private record Wired(org.fuin.porelo.contracts.adapter.issues.Issue entry, int size) {}
 
     /**
      * Issues as last put on the wire, by identity: a tracker that answers an unchanged issue with
-     * the same object has it written and measured once, not on every read.
+     * the same object has it mapped and measured once, not on every read.
      */
-    private final Map<Issue, Wired> wired = new java.util.IdentityHashMap<>();
+    private final Map<Issue, Wired> wired = new IdentityHashMap<>();
 
-    private void wired(final Pager pager, final String list, final Issue issue) throws IOException {
+    private void wired(
+            final Pager<?> pager,
+            final Entries<org.fuin.porelo.contracts.adapter.issues.Issue> list,
+            final Issue issue)
+            throws IOException {
         Wired known;
         synchronized (wired) {
             known = wired.get(issue);
         }
         if (known == null) {
-            final Map<String, Object> entry = IssuesWire.issue(issue);
-            known = new Wired(entry, Json.write(entry).getBytes(StandardCharsets.UTF_8).length + 1);
+            final org.fuin.porelo.contracts.adapter.issues.Issue entry = IssuesWire.issue(issue);
+            known = new Wired(entry, size(entry) + 1);
             synchronized (wired) {
                 if (wired.size() > 50_000) {
                     wired.clear();
@@ -700,110 +843,102 @@ public final class IssuesService implements ExtraService {
                 wired.put(issue, known);
             }
         }
-        pager.add(list, known.entry(), known.size());
+        pager.counted(list, known.entry(), known.size());
     }
 
-    /**
-     * Answers a list in replies under the bound. Entries are added to named lists; one that would
-     * take the reply past the budget ends it first, with {@code continues} true. Without {@code
-     * more} nothing is split: the whole answer is the one last reply.
-     */
-    private static final class Pager {
+    /** One list of an answer while its page fills. */
+    private static final class Entries<T> {
 
-        private final Replies replies;
+        private List<T> page = new ArrayList<>();
 
-        private final List<String> lists;
-
-        private final @Nullable String counted;
-
-        private final Map<String, Object> defaults;
-
-        private Map<String, List<Object>> current = new LinkedHashMap<>();
-
-        private long bytes;
-
-        private int read;
-
-        private boolean empty = true;
-
-        Pager(
-                final Replies replies,
-                final List<String> lists,
-                final @Nullable String counted,
-                final Map<String, Object> defaults) {
-            this.replies = replies;
-            this.lists = lists;
-            this.counted = counted;
-            this.defaults = defaults;
-            fresh();
+        List<T> page() {
+            return page;
         }
 
         private void fresh() {
-            current = new LinkedHashMap<>();
-            for (final String each : lists) {
-                current.put(each, new ArrayList<>());
-            }
-            bytes = 0;
-            empty = true;
+            page = new ArrayList<>();
+        }
+    }
+
+    /**
+     * Answers lists in pages under the bound. Entries are added to a list; one that would take the
+     * page past the budget ends it first, with {@code continues} true. A call that asked for no
+     * stream is not split: the whole answer is the one last page.
+     */
+    private static final class Pager<A extends WireRecord> {
+
+        private final Answers<? super A> answers;
+
+        private final LongFunction<A> more;
+
+        private final List<Entries<?>> lists;
+
+        private long bytes;
+
+        private long read;
+
+        private boolean empty = true;
+
+        /**
+         * Starts the first page.
+         *
+         * @param answers where the pages go
+         * @param more makes a page others follow from the lists and the count of what was read
+         * @param lists the lists a page holds, emptied once it is sent
+         */
+        Pager(
+                final Answers<? super A> answers,
+                final LongFunction<A> more,
+                final Entries<?>... lists) {
+            this.answers = answers;
+            this.more = more;
+            this.lists = List.of(lists);
         }
 
-        void add(final String list, final Object entry) throws IOException {
-            add(
-                    list,
-                    entry,
-                    replies.streaming()
-                            ? Json.write(entry).getBytes(StandardCharsets.UTF_8).length + 1
-                            : 0);
+        <T> void add(final Entries<T> list, final T entry) throws IOException {
+            add(list, entry, answers.streaming() ? size(entry) + 1 : 0);
         }
 
-        void add(final String list, final Object entry, final int size) throws IOException {
-            if (replies.streaming()) {
+        /** Adds an issue, which {@code read} counts. */
+        <T> void counted(final Entries<T> list, final T entry) throws IOException {
+            add(list, entry);
+            read++;
+        }
+
+        <T> void counted(final Entries<T> list, final T entry, final int size) throws IOException {
+            add(list, entry, size);
+            read++;
+        }
+
+        private <T> void add(final Entries<T> list, final T entry, final int size)
+                throws IOException {
+            if (answers.streaming()) {
                 if (size > REPLY_BUDGET) {
                     throw new IllegalArgumentException("An entry beyond what a reply holds");
                 }
                 if (!empty && bytes + size > REPLY_BUDGET) {
-                    send(false, Map.of());
+                    beat();
                 }
                 bytes += size;
             }
-            Objects.requireNonNull(current.get(list), "a list of the reply").add(entry);
+            list.page().add(entry);
             empty = false;
-            if (list.equals(counted)) {
-                read++;
-            }
-        }
-
-        void last(final Map<String, Object> extra) {
-            send(true, extra);
         }
 
         boolean streaming() {
-            return replies.streaming();
+            return answers.streaming();
         }
 
         /** Sends what the page holds so far, which is nothing before the tracker answered. */
-        void beat() {
-            send(false, Map.of());
+        void beat() throws IOException {
+            answers.more(more.apply(read));
+            lists.forEach(Entries::fresh);
+            bytes = 0;
+            empty = true;
         }
 
-        private void send(final boolean last, final Map<String, Object> extra) {
-            final Map<String, Object> reply = new LinkedHashMap<>(current);
-            reply.putAll(defaults);
-            if (counted != null) {
-                reply.put("read", Long.valueOf(read));
-            }
-            reply.put("continues", Boolean.valueOf(!last));
-            reply.putAll(extra);
-            try {
-                if (last) {
-                    replies.last(reply);
-                } else {
-                    replies.more(reply);
-                }
-            } catch (IOException ex) {
-                throw new UncheckedIOException(ex);
-            }
-            fresh();
+        void last(final LongFunction<A> last) throws IOException {
+            answers.last(last.apply(read));
         }
     }
 }

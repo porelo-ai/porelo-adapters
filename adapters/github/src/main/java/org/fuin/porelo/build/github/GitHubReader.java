@@ -31,7 +31,7 @@ import org.fuin.porelo.build.http.directory.DirectoryServing;
 import org.fuin.porelo.build.http.directory.ForgeDirectory;
 import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
-import org.fuin.porelo.issues.api.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.issues.api.IssuesService;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
@@ -94,7 +94,7 @@ public final class GitHubReader
                                     "deploy-keys",
                                     "repository-create"),
                             AdapterDescription.Service.of(
-                                    IssuesContract.ISSUES,
+                                    IssuesContract.CONTRACT,
                                     List.of("token"),
                                     "read",
                                     "unlisted",

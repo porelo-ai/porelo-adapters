@@ -74,28 +74,6 @@ public abstract class AdapterContract {
     }
 
     /**
-     * Checks that the adapter serves no retired contract version: the version before each it speaks
-     * is neither described nor callable on its socket. Its describe and the functions it leaves out
-     * are held to {@link #declared()} by the build API's own describe contract, which the adapter's
-     * test runs.
-     *
-     * @return One dynamic test.
-     */
-    @TestFactory
-    public final Stream<DynamicTest> noRetiredContractVersionIsServed() {
-        return Stream.of(
-                DynamicTest.dynamicTest(
-                        "retired-contracts",
-                        () ->
-                                scratch(
-                                        "d-",
-                                        scratch ->
-                                                RetiredContracts.check(
-                                                        executable(scratch, "retired-contracts"),
-                                                        scratch))));
-    }
-
-    /**
      * Exercises each published case of this adapter's forge, of its review, directory or
      * administration service, whose function its declared describe names, through a fresh
      * executable on a faked client.

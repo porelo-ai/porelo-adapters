@@ -9,8 +9,8 @@ public final class PlantedReach {
         return new org.fuin.porelo.planted.Unlisted();
     }
 
-    /** Reaches porelo-wire, which the review module does not declare. */
-    static String undeclared(final org.fuin.porelo.wire.JsonException failure) {
+    /** Reaches porelo-contracts-base, which the review module does not declare. */
+    static String undeclared(final org.fuin.porelo.contracts.base.JsonException failure) {
         return failure.getMessage();
     }
 }

@@ -13,38 +13,86 @@ import java.util.Set;
 import java.util.function.UnaryOperator;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
-import org.fuin.porelo.wire.Json;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
-import org.fuin.porelo.wire.varlink.VarlinkException;
+import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.contracts.base.JsonException;
+import org.fuin.porelo.contracts.http.HttpClient;
+import org.fuin.porelo.contracts.http.HttpClient.PlainAnswer;
 import org.jspecify.annotations.Nullable;
 
 /** Compares the actual wire reply before any installed reader can scrub or reshape it. */
 record ServiceExpectation(@Nullable String error, Map<String, Object> fields) {
 
-    static ServiceExpectation read(final Map<String, Object> definition, final String iface)
-            throws IOException {
+    static ServiceExpectation read(final Map<String, Object> definition) throws IOException {
         if (definition.keySet().equals(Set.of("answer"))) {
             return new ServiceExpectation(null, ServiceCase.object(definition.get("answer")));
         }
         if (definition.keySet().equals(Set.of("error", "fields"))
                 && definition.get("error") instanceof String name) {
-            return new ServiceExpectation(
-                    iface + "." + name, ServiceCase.object(definition.get("fields")));
+            return new ServiceExpectation(name, ServiceCase.object(definition.get("fields")));
         }
         throw new IOException("Expected either a service answer or an error with fields");
     }
 
-    void compare(final ServiceCase test, final VarlinkClient client, final FakedInstance forge)
+    void compare(final ServiceCase test, final HttpClient client, final FakedInstance forge)
             throws Exception {
-        Map<String, Object> answer;
-        try {
-            answer = client.call(test.method(), test.call(forge));
-        } catch (VarlinkException ex) {
-            secretFree(String.valueOf(ex.getMessage()), forge.token());
-            compareError(test.name(), ex.getErrorName(), ex.getParameters(), forge.token());
+        final PlainAnswer answer =
+                ServiceProcess.ask(client, test.route(), test.call(forge), forge.token());
+        compare(test.name(), answer, forge.token(), forge::substitute);
+    }
+
+    /** Holds an answer as it came to the case: its status first, then its body. */
+    void compare(
+            final String name,
+            final PlainAnswer answer,
+            final String token,
+            final UnaryOperator<String> substitute)
+            throws Exception {
+        if (error == null) {
+            compareAnswer(
+                    name, ServiceCase.object(answered(name, answer, token)), token, substitute);
             return;
         }
-        compareAnswer(test.name(), answer, forge.token(), forge::substitute);
+        final Map<?, ?> body = document(name, answer, token);
+        // Neither the library nor a contract's value tells an error's kind by its name, so only a
+        // status of success is refused.
+        assertThat(answer.status() / 100)
+                .as("%s refusal comes with status %s, body %s", name, answer.status(), body)
+                .isNotEqualTo(2);
+        assertThat(body.keySet())
+                .as("%s error body with status %s", name, answer.status())
+                .isEqualTo(Set.of("error", "parameters"));
+        compareError(
+                name,
+                body.get("error") instanceof String actual ? actual : null,
+                ServiceCase.object(body.get("parameters")),
+                token);
+    }
+
+    /** Reads the body of a call that must have been answered, with status 200. */
+    static Map<?, ?> answered(final String name, final PlainAnswer answer, final String token) {
+        final Map<?, ?> body = document(name, answer, token);
+        assertThat(answer.status()).as("%s answer status, body %s", name, body).isEqualTo(200);
+        return body;
+    }
+
+    private static Map<?, ?> document(
+            final String name, final PlainAnswer answer, final String token) {
+        final Object parsed;
+        try {
+            parsed = Json.parseExact(new String(answer.body(), StandardCharsets.UTF_8));
+        } catch (JsonException ex) {
+            secretFree(String.valueOf(ex.getMessage()), token);
+            throw new AssertionError(
+                    name + " answers status " + answer.status() + " with a body that is no JSON",
+                    ex);
+        }
+        // Once more after parsing: an escape in the raw body hides the token from a plain search.
+        secretFree(Json.write(parsed), token);
+        if (!(parsed instanceof Map<?, ?> body)) {
+            throw new AssertionError(
+                    name + " answers status " + answer.status() + " with a body that is no object");
+        }
+        return body;
     }
 
     void compareError(

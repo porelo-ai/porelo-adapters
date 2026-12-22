@@ -47,6 +47,14 @@
             <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-wire-adapter</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-base</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-adapter</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.jspecify</groupId>
@@ -383,7 +391,7 @@
                                     <group>root</group>
                                     <license>true</license>
                                 </entry>
-                                <!-- The classes of porelo-wire, porelo-wire-adapter and porelo-wire-varlink in the executable are under this one. -->
+                                <!-- The classes of porelo-wire, porelo-wire-adapter and porelo-contracts' libraries in the executable are under this one. -->
                                 <entry>
                                     <name>/usr/share/licenses/${package.name}/LICENSE.Apache-2.0</name>
                                     <file>${maven.multiModuleProjectDirectory}/LICENSE-Apache-2.0</file>

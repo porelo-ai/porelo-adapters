@@ -34,7 +34,7 @@ This repository serves an adapter for GitHub and one for Forgejo. **GitLab and B
 adapter**: every function there is not served. An adapter cell says `served` when the adapter's describe names the
 function, and `not served` when the adapter answers it `NotSupported` before its forge is asked anything.
 
-## Review (`org.fuin.porelo.Review2`)
+## Review (`Review 3.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|
@@ -51,14 +51,14 @@ function, and `not served` when the adapter answers it `NotSupported` before its
 | `close` | P R: `PATCH …/pulls/{pull_number}` | served | P R: `PATCH …/pulls/{index}` | served | D: `PUT …/merge_requests/:iid` ([merge_requests](https://docs.gitlab.com/api/merge_requests/)) | not yet read |
 | `fork` | P R: `POST …/forks`, `GET …/forks` | served | P R: `POST …/forks`, `GET …/forks` | served | D: `POST /projects/:id/fork` ([project_forks](https://docs.gitlab.com/api/project_forks/)) | not yet read |
 
-## Build (`org.fuin.porelo.Build3`)
+## Build (`Build 4.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|
 | `read-status` | P R: `GET …/git/ref/{ref}`, `GET …/actions/runs`, `GET …/actions/runs/{run_id}/jobs` | served | P R: `GET …/branches/{branch}`, `GET …/actions/runs`, `GET …/actions/runs/{run_id}/jobs` | served | D: `GET /projects/:id/repository/branches/:branch`, `GET /projects/:id/pipelines`, `GET …/pipelines/:pipeline_id/jobs` ([branches](https://docs.gitlab.com/api/branches/), [pipelines](https://docs.gitlab.com/api/pipelines/), [jobs](https://docs.gitlab.com/api/jobs/)) | not yet read |
 | `read-log` | P R: `GET …/actions/jobs/{job_id}/logs` | served | P R: `GET …/actions/jobs/{job_id}/logs` | served | D: `GET /projects/:id/jobs/:job_id/trace` ([jobs](https://docs.gitlab.com/api/jobs/)) | not yet read |
 
-## Directory (`org.fuin.porelo.Directory1`)
+## Directory (`Directory 2.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|
@@ -71,14 +71,14 @@ function, and `not served` when the adapter answers it `NotSupported` before its
 | `installation` | P R: `GET /installation/repositories` | served | P: none in the description | not served | not yet read | not yet read |
 | `revision` | P R: `GET …`, `GET …/commits` | served | P R: `GET …`, `GET …/commits` | served | D: `GET /projects/:id`, `GET /projects/:id/repository/branches/:branch` ([projects](https://docs.gitlab.com/api/projects/), [branches](https://docs.gitlab.com/api/branches/)) | not yet read |
 
-## Administration (`org.fuin.porelo.Admin1`)
+## Administration (`Admin 2.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|
 | `deploy-keys` | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{key_id}` | served | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{id}` | served | D: `GET /projects/:id/deploy_keys`, `POST /projects/:id/deploy_keys`, `DELETE /projects/:id/deploy_keys/:key_id` ([deploy_keys](https://docs.gitlab.com/api/deploy_keys/)) | not yet read |
 | `repository-create` | P R: `POST /orgs/{org}/repos` | served | P R: `POST /orgs/{org}/repos` | served | D: `POST /projects` ([projects](https://docs.gitlab.com/api/projects/)) | not yet read |
 
-## Issues (`org.fuin.porelo.Issues1`)
+## Issues (`Issues 2.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|

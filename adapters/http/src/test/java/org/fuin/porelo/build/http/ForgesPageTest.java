@@ -154,7 +154,7 @@ class ForgesPageTest {
                                         READS_STATUS,
                                         List.of(ForgeContracts.BUILD, ForgeContracts.ADMIN)))
                 .isInstanceOf(AssertionError.class)
-                .hasMessageContaining(ForgeContracts.ADMIN.varlinkInterface());
+                .hasMessageContaining(ForgesPage.named(ForgeContracts.ADMIN));
     }
 
     private Path page(final String rows) throws Exception {
@@ -162,7 +162,7 @@ class ForgesPageTest {
         Files.writeString(
                 page,
                 "# Forges\n\n## Build (`"
-                        + ForgeContracts.BUILD.varlinkInterface()
+                        + ForgesPage.named(ForgeContracts.BUILD)
                         + "`)\n\n| Function | X offers | X adapter |\n|---|---|---|\n"
                         + rows,
                 StandardCharsets.UTF_8);

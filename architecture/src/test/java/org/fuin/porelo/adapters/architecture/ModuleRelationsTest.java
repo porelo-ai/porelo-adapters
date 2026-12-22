@@ -69,8 +69,21 @@ class ModuleRelationsTest {
                             List.of(PORELO + ".build.api", PORELO + ".build.api.review")),
                     Map.entry("porelo-wire", List.of(PORELO + ".wire")),
                     Map.entry("porelo-wire-adapter", List.of(PORELO + ".wire.adapter")),
-                    Map.entry("porelo-wire-varlink", List.of(PORELO + ".wire.varlink")),
                     Map.entry("porelo-agent-api", List.of(PORELO + ".agent.api")),
+                    Map.entry("porelo-contracts-base", List.of(PORELO + ".contracts.base")),
+                    Map.entry("porelo-contracts-http", List.of(PORELO + ".contracts.http")),
+                    Map.entry(
+                            "porelo-contracts-adapter",
+                            List.of(
+                                    PORELO + ".contracts.adapter.adapter",
+                                    PORELO + ".contracts.adapter.admin",
+                                    PORELO + ".contracts.adapter.agent",
+                                    PORELO + ".contracts.adapter.build",
+                                    PORELO + ".contracts.adapter.common",
+                                    PORELO + ".contracts.adapter.directory",
+                                    PORELO + ".contracts.adapter.ecosystem",
+                                    PORELO + ".contracts.adapter.issues",
+                                    PORELO + ".contracts.adapter.review")),
                     Map.entry(
                             "porelo-forge-client-github",
                             List.of(PORELO + ".forge.github", PORELO + ".forge.github.model")),
@@ -98,16 +111,17 @@ class ModuleRelationsTest {
                 new Module(
                         "agent-wire",
                         "porelo-agent-wire",
-                        Set.of("porelo-agent-api", "porelo-wire")),
+                        Set.of("porelo-agent-api", "porelo-contracts-base")),
                 new Module(
                         "contract",
                         "porelo-build-contract",
                         Set.of(
-                                "porelo-issues-api",
                                 "porelo-build-api",
                                 "porelo-wire",
                                 "porelo-wire-adapter",
-                                "porelo-wire-varlink")),
+                                "porelo-contracts-base",
+                                "porelo-contracts-http",
+                                "porelo-contracts-adapter")),
                 new Module(
                         "issues-api",
                         "porelo-issues-api",
@@ -115,7 +129,9 @@ class ModuleRelationsTest {
                                 "porelo-build-api",
                                 "porelo-wire",
                                 "porelo-wire-adapter",
-                                "porelo-wire-varlink")),
+                                "porelo-contracts-base",
+                                "porelo-contracts-http",
+                                "porelo-contracts-adapter")),
                 new Module(
                         "adapters/http",
                         "porelo-adapter-http",
@@ -130,6 +146,8 @@ class ModuleRelationsTest {
                                 "porelo-build-api",
                                 "porelo-wire",
                                 "porelo-wire-adapter",
+                                "porelo-contracts-base",
+                                "porelo-contracts-adapter",
                                 "porelo-adapter-review",
                                 "porelo-forge-client-github")),
                 new Module(
@@ -140,6 +158,7 @@ class ModuleRelationsTest {
                                 "porelo-build-api",
                                 "porelo-wire",
                                 "porelo-wire-adapter",
+                                "porelo-contracts-base",
                                 "porelo-adapter-review",
                                 "porelo-forge-client-forgejo")));
     }

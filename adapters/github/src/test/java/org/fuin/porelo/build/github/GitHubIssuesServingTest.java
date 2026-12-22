@@ -6,6 +6,9 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
+import org.fuin.porelo.build.api.BuildServer;
+import org.fuin.porelo.contracts.http.HttpClient;
 import org.fuin.porelo.forge.github.model.Label;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.InstalledIssueTracker;
@@ -13,9 +16,6 @@ import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
-import org.fuin.porelo.wire.adapter.AdapterProtocol;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
-import org.fuin.porelo.wire.varlink.VarlinkServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,12 +37,14 @@ class GitHubIssuesServingTest {
                 Models.of(Label.class, "name", "bug", "color", "d73a4a", "description", "broken"));
         final GitHubReader reader =
                 new GitHubReader(limits -> clients, Clock.systemUTC(), LimitFactors.DEFAULT);
-        try (VarlinkServer server =
-                new VarlinkServer(directory.resolve("a.sock"), AdapterProtocol.INTERFACE)) {
-            // As BuildMain registers it: with the describe main answers.
-            reader.issues().register(server, reader.describe());
-            Thread.ofPlatform().daemon().start(server);
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+        // As BuildMain serves it: with the describe main answers.
+        try (BuildServer server =
+                new BuildServer(reader, directory.resolve("a.sock"), List.of(reader.issues()))) {
+            Thread.ofPlatform().daemon().start(server::serve);
+            try (HttpClient client =
+                    HttpClient.of(
+                            new HttpClient.Settings(
+                                    server.socketPath(), Duration.ofSeconds(20), null))) {
                 final var labels =
                         new InstalledIssueTracker(
                                         client,

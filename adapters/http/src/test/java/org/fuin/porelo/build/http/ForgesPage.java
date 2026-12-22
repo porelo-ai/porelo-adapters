@@ -11,8 +11,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.fuin.porelo.contracts.base.Contract;
+import org.fuin.porelo.contracts.base.Function;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
-import org.fuin.porelo.wire.adapter.ServiceContract;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,12 +34,12 @@ public final class ForgesPage {
     }
 
     /**
-     * Reads one adapter column: per service interface, each function's row and whether the cell
-     * says it is served.
+     * Reads one adapter column: per contract, each function's row and whether the cell says it is
+     * served.
      *
      * @param page The page to read.
      * @param column The column's heading, such as {@code GitHub adapter}.
-     * @return Per interface, as its heading names it, each function in page order and whether it is
+     * @return Per contract, as its heading names it, each function in page order and whether it is
      *     served.
      * @throws IOException When the page cannot be read.
      */
@@ -50,7 +51,7 @@ public final class ForgesPage {
         int width = -1;
         for (final String line : Files.readAllLines(page, StandardCharsets.UTF_8)) {
             if (line.startsWith("## ")) {
-                // A heading that names no interface ends the service's table.
+                // A heading that names no contract ends the service's table.
                 final Matcher heading = HEADING.matcher(line);
                 service = heading.matches() ? heading.group(1) : null;
                 index = -1;
@@ -120,25 +121,35 @@ public final class ForgesPage {
             final Path page,
             final String column,
             final AdapterDescription declared,
-            final List<ServiceContract> contracts)
+            final List<Contract> contracts)
             throws IOException {
         final Map<String, Map<String, Boolean>> served = served(page, column);
         assertThat(served.keySet())
                 .as("the page's services")
                 .containsExactlyInAnyOrderElementsOf(
-                        contracts.stream().map(ServiceContract::varlinkInterface).toList());
-        for (final ServiceContract contract : contracts) {
-            final Map<String, Boolean> rows = served.get(contract.varlinkInterface());
+                        contracts.stream().map(ForgesPage::named).toList());
+        for (final Contract contract : contracts) {
+            final Map<String, Boolean> rows = served.get(named(contract));
             final Map<String, Boolean> wanted = new LinkedHashMap<>();
-            for (final ServiceContract.Function function : contract.functions()) {
-                wanted.put(function.name(), declared.serves(contract.name(), function.name()));
+            for (final Function function : contract.functions()) {
+                wanted.put(function.name(), declared.serves(contract.service(), function.name()));
             }
             assertThat(rows)
                     .as(
                             "%s of %s: each function's row and whether it is served",
-                            column, contract.varlinkInterface())
+                            column, named(contract))
                     .containsExactlyInAnyOrderEntriesOf(wanted);
         }
+    }
+
+    /**
+     * Returns how the page's heading names a contract.
+     *
+     * @param contract The contract.
+     * @return Its name and number, such as {@code Build 4.0}.
+     */
+    static String named(final Contract contract) {
+        return contract.contract() + " " + contract.major() + "." + contract.minor();
     }
 
     private static List<String> cells(final String line) {

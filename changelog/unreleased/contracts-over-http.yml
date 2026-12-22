@@ -1,0 +1,2 @@
+title: The GitHub and Forgejo adapters, the contract suite and the issue trackers' client speak the contracts of porelo-contracts over HTTP on the adapter's Unix socket, and nothing speaks varlink any more.
+type: changed

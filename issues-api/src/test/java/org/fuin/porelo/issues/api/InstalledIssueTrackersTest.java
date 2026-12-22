@@ -11,7 +11,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -20,6 +22,7 @@ import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
@@ -49,13 +52,17 @@ class InstalledIssueTrackersTest {
 
     private static final BoardRef BOARD = new BoardRef("acme/board");
 
+    /** The shortest times for an answer that the factors allow. */
+    private static final LimitFactors HASTY = LimitFactors.parse("services=0.1");
+
     @TempDir Path directory;
 
     /**
      * The adapter {@code tracker} as the tests start it: a tracker that logs each call to the file
      * {@link #LOG} names, notes each start in it, ends its own process on the labels of the scope
-     * {@code end/now}, breaks its line on those of {@code break/now}, and holds a write until the
-     * file {@link #RELEASE} names exists.
+     * {@code end/now}, breaks its line on those of {@code break/now} and after the first result of
+     * a write whose first batch is {@code break}, takes {@link #SLOW} for a schema, and holds any
+     * other write until the file {@link #RELEASE} names exists.
      */
     public static final class Served implements BuildReader {
 
@@ -64,6 +71,9 @@ class InstalledIssueTrackersTest {
 
         /** The environment variable naming the file whose existence lets a write answer. */
         static final String RELEASE = "SERVED_RELEASE";
+
+        /** How long a schema takes: longer than {@link #HASTY} gives one answer of a stream. */
+        static final Duration SLOW = Duration.ofSeconds(4);
 
         /**
          * Serves the tracker.
@@ -86,7 +96,11 @@ class InstalledIssueTrackersTest {
                     "tracker",
                     List.of(),
                     AdapterDescription.Service.of(
-                            IssuesContract.ISSUES, List.of("token"), "read", "labels", "execute"));
+                            IssuesContract.CONTRACT,
+                            List.of("token"),
+                            "read",
+                            "labels",
+                            "execute"));
         }
 
         @Override
@@ -123,18 +137,40 @@ class InstalledIssueTrackersTest {
                         Runtime.getRuntime().halt(3);
                     }
                     if (labels.scope().value().equals("break/now")) {
-                        // More than one message may hold: the caller's side gives its line up.
-                        return (R) List.of(new Label("bug", "d73a4a", "x".repeat(20_000_000)));
+                        breakTheLineAtTheNextAnswer();
                     }
                     return (R) List.of(new Label("bug", "d73a4a", "A fault"));
+                }
+                if (view instanceof View.BoardSchema) {
+                    log("schema");
+                    pause(SLOW);
+                    return (R) IssuesExamples.SCHEMA;
                 }
                 throw new UnsupportedOperationException("not asked in these tests");
             }
 
+            /**
+             * Has the connection of the call on this thread closed when its next answer is written,
+             * with nothing of it sent: a channel closes under a thread interrupted as it writes.
+             */
+            private static void breakTheLineAtTheNextAnswer() {
+                Thread.currentThread().interrupt();
+            }
+
+            private static void pause(final Duration time) {
+                try {
+                    Thread.sleep(time);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
             @Override
-            public List<BatchResult> execute(
-                    final List<Batch> batches, final java.time.Duration within) {
+            public List<BatchResult> execute(final List<Batch> batches, final Duration within) {
                 log("execute");
+                if (batches.getFirst().id().value().equals("break")) {
+                    return new Breaking(batches);
+                }
                 final Path release = Path.of(System.getenv(RELEASE));
                 final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
                 while (!Files.exists(release) && System.nanoTime() < end) {
@@ -156,6 +192,57 @@ class InstalledIssueTrackersTest {
                                     batch.id(), done, Map.of(), Map.of(), List.of()));
                 }
                 return results;
+            }
+
+            /**
+             * The results of three batches, each but the last too large to share an answer: when
+             * the service comes to the last one, the first was sent, and the line breaks at the
+             * second.
+             */
+            private static final class Breaking extends AbstractList<BatchResult> {
+
+                private final List<Batch> batches;
+
+                Breaking(final List<Batch> batches) {
+                    this.batches = batches;
+                }
+
+                @Override
+                public BatchResult get(final int at) {
+                    return new BatchResult.Written(
+                            batches.get(at).id(),
+                            List.of(),
+                            Map.of(),
+                            Map.of(),
+                            at < 2 ? List.of(IssuesExamples.sized(at + 1, 700_000)) : List.of());
+                }
+
+                @Override
+                public int size() {
+                    return batches.size();
+                }
+
+                @Override
+                public Iterator<BatchResult> iterator() {
+                    final Iterator<BatchResult> all = super.iterator();
+                    return new Iterator<>() {
+
+                        private int given;
+
+                        @Override
+                        public boolean hasNext() {
+                            return all.hasNext();
+                        }
+
+                        @Override
+                        public BatchResult next() {
+                            if (++given == 3) {
+                                breakTheLineAtTheNextAnswer();
+                            }
+                            return all.next();
+                        }
+                    };
+                }
             }
         }
     }
@@ -204,7 +291,7 @@ class InstalledIssueTrackersTest {
         final IssueTracker board = trackers.open(ACCESS, BOARD);
         final CompletableFuture<List<BatchResult>> write =
                 CompletableFuture.supplyAsync(
-                        () -> board.execute(List.of(oneMove()), java.time.Duration.ofMinutes(5)));
+                        () -> board.execute(List.of(oneMove()), Duration.ofMinutes(5)));
         awaitLogged("execute");
 
         final CompletableFuture<Void> closing = CompletableFuture.runAsync(trackers::close);
@@ -229,15 +316,13 @@ class InstalledIssueTrackersTest {
     @Test
     void aReadWhileAWriteIsOutLeavesBothAnsweredAndTheAdapterRunning() throws Exception {
         // Harm: a poll of the board while a write is out shares the write's connection, their
-        // replies mix, the adapter is ended under the write, and every command comes back unknown
+        // answers mix, the adapter is ended under the write, and every command comes back unknown
         // although it may have been written.
         try (InstalledIssueTrackers trackers = trackers()) {
             final IssueTracker board = trackers.open(ACCESS, BOARD);
             final CompletableFuture<List<BatchResult>> write =
                     CompletableFuture.supplyAsync(
-                            () ->
-                                    board.execute(
-                                            List.of(oneMove()), java.time.Duration.ofMinutes(5)));
+                            () -> board.execute(List.of(oneMove()), Duration.ofMinutes(5)));
             awaitLogged("execute");
             final CompletableFuture<List<Label>> read =
                     CompletableFuture.supplyAsync(
@@ -310,8 +395,9 @@ class InstalledIssueTrackersTest {
             awaitLogged("execute");
 
             assertThatThrownBy(() -> other.read(new View.Labels(new ScopeRef("break/now"))))
-                    .as("the answer of the other board broke off")
-                    .isInstanceOf(RuntimeException.class);
+                    .as("the answer of the other board broke off, no failure of its tracker")
+                    .isInstanceOf(RuntimeException.class)
+                    .isNotInstanceOf(TrackerException.class);
             assertThat(other.read(new View.Labels(new ScopeRef("acme/app"))))
                     .as("the other board's next call, answered while the write is out")
                     .hasSize(1);
@@ -340,7 +426,7 @@ class InstalledIssueTrackersTest {
         final IssueTracker board = trackers.open(ACCESS, BOARD);
         trackers.close();
 
-        assertThatThrownBy(() -> board.execute(List.of(oneMove()), java.time.Duration.ofMinutes(5)))
+        assertThatThrownBy(() -> board.execute(List.of(oneMove()), Duration.ofMinutes(5)))
                 .as("a write after close is refused before it is sent")
                 .isInstanceOfSatisfying(
                         TrackerException.class,
@@ -348,15 +434,70 @@ class InstalledIssueTrackersTest {
         assertThat(log()).as("the adapter never saw the write").doesNotContain("execute");
     }
 
+    @Test
+    void aSchemaSlowerThanTheTimeForOneAnswerOfAStreamStillArrives() throws IOException {
+        // Harm: a board whose tracker is slow to give its schema can never be opened, since a call
+        // answered once has no beat to keep its caller waiting.
+        assertThat(HASTY.call())
+                .as("the time for one answer of a stream, which the schema must exceed")
+                .isLessThan(Served.SLOW);
+        try (InstalledIssueTrackers trackers = trackers(HASTY)) {
+            assertThat(trackers.open(ACCESS, BOARD).read(new View.BoardSchema()))
+                    .as("the schema of a slow tracker")
+                    .isEqualTo(IssuesExamples.SCHEMA);
+            assertThat(log()).as("asked once").containsExactly("start", "schema");
+        }
+    }
+
+    @Test
+    void aWriteBrokenAfterItsFirstResultClaimsNothingFalseAndTheBoardIsReadAfterwards()
+            throws IOException {
+        // Harm: what is left of a write's broken answer is read as the answer of the board's next
+        // call, or a batch that may be written is reported not written and sent again.
+        try (InstalledIssueTrackers trackers = trackers()) {
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            final List<Batch> batches = List.of(oneMove("break"), oneMove("b2"), oneMove("b3"));
+
+            final List<BatchResult> results = board.execute(batches, Duration.ofMinutes(5));
+
+            assertThat(results)
+                    .as("a result for each batch, none claimed not written")
+                    .hasSize(3)
+                    .allMatch(each -> each instanceof BatchResult.Written);
+            assertThat(results.subList(1, 3))
+                    .as("the batches whose results did not arrive")
+                    .allSatisfy(
+                            each ->
+                                    assertThat(((BatchResult.Written) each).commands())
+                                            .hasSize(1)
+                                            .allMatch(one -> one instanceof CommandResult.Unknown));
+            assertThat(board.read(new View.Labels(new ScopeRef("acme/app"))))
+                    .as("the same board read afterwards")
+                    .extracting(Label::name)
+                    .containsExactly("bug");
+            assertThat(log())
+                    .as("the write sent once, to an adapter that kept running")
+                    .containsExactly("start", "execute", "labels acme/app");
+        }
+    }
+
     private static Batch oneMove() {
+        return oneMove("b1");
+    }
+
+    private static Batch oneMove(final String id) {
         return new Batch(
-                new BatchId("b1"),
+                new BatchId(id),
                 List.of(
                         new Command.MoveTo(
                                 new CommandId("c1"), new IssueRef("acme/app#12"), "Done")));
     }
 
     private InstalledIssueTrackers trackers() throws IOException {
+        return trackers(LimitFactors.DEFAULT);
+    }
+
+    private InstalledIssueTrackers trackers(final LimitFactors limits) throws IOException {
         final Path catalog = directory.resolve("adapters");
         final Path home = catalog.resolve("tracker");
         Files.createDirectories(home);
@@ -383,7 +524,7 @@ class InstalledIssueTrackersTest {
                 "tracker",
                 new AdapterDirectory(List.of(catalog)),
                 directory.resolve("t.sock"),
-                LimitFactors.DEFAULT);
+                limits);
     }
 
     private List<String> log() throws IOException {

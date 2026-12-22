@@ -29,7 +29,20 @@
         </dependency>
         <dependency>
             <groupId>org.fuin.porelo</groupId>
-            <artifactId>porelo-wire-varlink</artifactId>
+            <artifactId>porelo-contracts-base</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-http</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-adapter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-http-stand-in</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.jspecify</groupId>

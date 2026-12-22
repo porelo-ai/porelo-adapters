@@ -1,2 +1,2 @@
-title: "Each module names porelo-wire-adapter and porelo-wire-varlink where it uses their packages, since porelo-wire no longer holds them."
+title: "Each module names porelo-wire-adapter where it uses its packages, since porelo-wire no longer holds them."
 type: changed

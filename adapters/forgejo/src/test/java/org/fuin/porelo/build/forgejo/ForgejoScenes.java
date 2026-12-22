@@ -224,7 +224,7 @@ final class ForgejoScenes {
                             .pulls(List.of())
                             .created(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
             default -> {
-                // The sign-in cases and the retired contracts ask the instance nothing.
+                // The sign-in cases ask the instance nothing.
                 ForgejoServiceScenes.apply(name, forge);
             }
         }

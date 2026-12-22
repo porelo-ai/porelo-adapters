@@ -169,7 +169,7 @@ class ReviewPageTest {
     }
 
     private static JsonSchema schema() {
-        final String name = "/org/fuin/porelo/build/api/review/review-profile-2.schema.json";
+        final String name = "/porelo-contracts/json-schema/review/review-profile-2.schema.json";
         try (InputStream in = ReviewPageTest.class.getResourceAsStream(name)) {
             return JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
                     .getSchema(Objects.requireNonNull(in, name));

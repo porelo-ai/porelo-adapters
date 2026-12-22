@@ -3,11 +3,13 @@ package org.fuin.porelo.build.contract;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import org.fuin.porelo.build.api.ReviewProtocol;
-import org.fuin.porelo.wire.Json;
+import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.contracts.http.HttpClient.PlainAnswer;
 import org.junit.jupiter.api.Test;
 
 class ServiceExpectationTest {
@@ -81,13 +83,12 @@ class ServiceExpectationTest {
     void aLeakedTokenIsRejectedWithoutPrintingIt() {
         final String token = "lent-only-in-memory";
         final ServiceExpectation expected =
-                new ServiceExpectation(
-                        ReviewProtocol.INTERFACE + ".Failed", Map.of("message", "{{message}}"));
+                new ServiceExpectation("Failed", Map.of("message", "{{message}}"));
         assertThatThrownBy(
                         () ->
                                 expected.compareError(
                                         "leak",
-                                        ReviewProtocol.INTERFACE + ".Failed",
+                                        "Failed",
                                         Map.of("message", "forge echoed " + token),
                                         token))
                 .as("a token leak must fail without copying the token into the test report")
@@ -103,6 +104,66 @@ class ServiceExpectationTest {
                                                 UnaryOperator.identity()))
                 .as("a successful reply is checked before an assertion can print it")
                 .isInstanceOf(AssertionError.class)
+                .hasMessageNotContaining(token);
+    }
+
+    /** Harm: a caller that reads the status takes a refused write as done. */
+    @Test
+    void anExpectedErrorThatComesWithStatus200Fails() throws Exception {
+        final ServiceExpectation expected = new ServiceExpectation("NoSuchThread", Map.of());
+        final String body = "{\"error\":\"NoSuchThread\",\"parameters\":{}}";
+        expected.compare("refusal", answer(404, body), "test-token", UnaryOperator.identity());
+        assertThatThrownBy(
+                        () ->
+                                expected.compare(
+                                        "refusal",
+                                        answer(200, body),
+                                        "test-token",
+                                        UnaryOperator.identity()))
+                .as("the right error name does not excuse a status of success")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("refusal comes with status 200");
+    }
+
+    /**
+     * Harm: a caller that reads the status takes a write that was done as failed, and repeats it.
+     */
+    @Test
+    void anExpectedAnswerThatComesWithStatus500Fails() throws Exception {
+        final ServiceExpectation expected = new ServiceExpectation(null, Map.of("thread", "101"));
+        final String body = "{\"thread\":\"101\"}";
+        expected.compare("answer", answer(200, body), "test-token", UnaryOperator.identity());
+        assertThatThrownBy(
+                        () ->
+                                expected.compare(
+                                        "answer",
+                                        answer(500, body),
+                                        "test-token",
+                                        UnaryOperator.identity()))
+                .as("the right body does not excuse a status of failure")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("answer status");
+    }
+
+    /** Harm: the lent token stands in a build's log because an adapter escaped it. */
+    @Test
+    void aTokenEscapedInAnErrorBodyIsNotPrinted() {
+        final String token = "lent-only-in-memory";
+        assertThatThrownBy(
+                        () ->
+                                new ServiceExpectation(null, Map.of())
+                                        .compare(
+                                                "leak",
+                                                answer(
+                                                        500,
+                                                        "{\"error\":\"\\u006c"
+                                                                + token.substring(1)
+                                                                + "\",\"parameters\":{}}"),
+                                                token,
+                                                UnaryOperator.identity()))
+                .as("the body is searched again once its escapes are read")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("the lent token never appears")
                 .hasMessageNotContaining(token);
     }
 
@@ -134,7 +195,7 @@ class ServiceExpectationTest {
                                 test.expected()
                                         .compareError(
                                                 test.name(),
-                                                ReviewProtocol.INTERFACE + ".WriteOutcomeUnknown",
+                                                "WriteOutcomeUnknown",
                                                 Map.of("retry", true),
                                                 "test-token"))
                 .as("a named error carries exactly the fields its contract declares")
@@ -162,6 +223,10 @@ class ServiceExpectationTest {
                 .as("nested JSON escapes cannot bypass the token guard or reveal it in a diff")
                 .isInstanceOf(AssertionError.class)
                 .hasMessageNotContaining(token);
+    }
+
+    private static PlainAnswer answer(final int status, final String body) {
+        return new PlainAnswer(status, List.of(), body.getBytes(StandardCharsets.UTF_8));
     }
 
     private static ServiceCase test(final String name) throws Exception {

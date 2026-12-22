@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Every GitHub request of each Issues1 call, counted by the client's method, against the cache
+ * Every GitHub request of each Issues call, counted by the client's method, against the cache
  * design's table: a call that asks more, or asks where the design asks nothing, turns this red.
  * Only a whole read fills an empty cache (one hard refresh, logged with its cause); a filled cache
  * answers the whole board, the schema, the named issues and the unlisted ones without asking; a

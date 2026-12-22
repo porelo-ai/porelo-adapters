@@ -35,6 +35,11 @@
             <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-wire-adapter</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-base</artifactId>
+            <scope>test</scope>
+        </dependency>
 
         <!-- test -->
         <dependency>

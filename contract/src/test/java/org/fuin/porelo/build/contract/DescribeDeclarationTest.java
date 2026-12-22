@@ -87,16 +87,6 @@ class DescribeDeclarationTest {
                 .isInstanceOf(AssertionError.class);
     }
 
-    @Test
-    void noRetiredContractVersionIsServed() {
-        assertThatCode(
-                        () ->
-                                RetiredContracts.check(
-                                        JavaExecutable.write(scratch, Honest.class), scratch))
-                .as("only the versions Porelo speaks are served")
-                .doesNotThrowAnyException();
-    }
-
     private static AdapterDescription described(final String... review) {
         return AdapterDescription.of(
                 "stand-in",

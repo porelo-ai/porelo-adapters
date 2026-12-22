@@ -51,6 +51,8 @@
              it is developed; a release depends only on releases. Everything else it builds with - the Java release,
              nothing published, the plugin and tool versions - comes from porelo-parent. -->
         <porelo.version>0.5.1-SNAPSHOT</porelo.version>
+        <!-- Porelo's contracts and the Json their Java stands on. A snapshot while they are developed. -->
+        <porelo.contracts.version>0.1.0-SNAPSHOT</porelo.contracts.version>
         <!-- The forge clients every forge call goes through. A snapshot while they are developed. -->
         <porelo.forge-clients.version>0.1.0-SNAPSHOT</porelo.forge-clients.version>
         <!-- The CommonMark parser that tells a review comment's code, HTML and text apart as GitHub renders them. -->
@@ -81,6 +83,27 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.fuin.porelo</groupId>
+                <artifactId>porelo-contracts-base</artifactId>
+                <version>${porelo.contracts.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.fuin.porelo</groupId>
+                <artifactId>porelo-contracts-http</artifactId>
+                <version>${porelo.contracts.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.fuin.porelo</groupId>
+                <artifactId>porelo-contracts-adapter</artifactId>
+                <version>${porelo.contracts.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.fuin.porelo</groupId>
+                <artifactId>porelo-contracts-http-stand-in</artifactId>
+                <version>${porelo.contracts.version}</version>
+                <scope>test</scope>
+            </dependency>
             <dependency>
                 <groupId>org.apache.fory</groupId>
                 <artifactId>fory-core</artifactId>

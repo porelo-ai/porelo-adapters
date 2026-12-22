@@ -10,7 +10,7 @@ import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
-import org.fuin.porelo.issues.api.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
@@ -68,7 +68,7 @@ class GitHubContractTest extends AdapterContract {
                                 "deploy-keys",
                                 "repository-create"),
                         AdapterDescription.Service.of(
-                                IssuesContract.ISSUES,
+                                IssuesContract.CONTRACT,
                                 List.of("token"),
                                 "read",
                                 "unlisted",
@@ -111,7 +111,7 @@ class GitHubContractTest extends AdapterContract {
                     JavaExecutable.write(scratch, GitHubReader.class),
                     declared(),
                     scratch,
-                    List.of(IssuesContract.ISSUES));
+                    List.of(IssuesContract.CONTRACT));
         } finally {
             try (Stream<Path> paths = Files.walk(scratch)) {
                 for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {

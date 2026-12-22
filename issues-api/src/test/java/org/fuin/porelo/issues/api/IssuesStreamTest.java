@@ -16,24 +16,27 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.fuin.porelo.build.api.BuildReaderException;
+import org.fuin.porelo.build.api.BuildServer;
+import org.fuin.porelo.contracts.adapter.issues.CommentsAnswer;
+import org.fuin.porelo.contracts.adapter.issues.ExecuteAnswer;
+import org.fuin.porelo.contracts.adapter.issues.Operation;
+import org.fuin.porelo.contracts.adapter.issues.WholeBoardAnswer;
+import org.fuin.porelo.contracts.base.WireRecord;
+import org.fuin.porelo.contracts.http.HttpClient;
+import org.fuin.porelo.contracts.http.HttpClient.PlainEvent;
+import org.fuin.porelo.contracts.http.standin.HttpStandIn;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.CommandResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.UnlistedContent;
 import org.fuin.porelo.issues.api.view.View;
-import org.fuin.porelo.wire.Json;
-import org.fuin.porelo.wire.adapter.AdapterDescription;
-import org.fuin.porelo.wire.adapter.AdapterProtocol;
-import org.fuin.porelo.wire.varlink.Allowed;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
-import org.fuin.porelo.wire.varlink.VarlinkException;
-import org.fuin.porelo.wire.varlink.VarlinkServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -46,16 +49,14 @@ class IssuesStreamTest {
 
     private static final BoardRef BOARD = new BoardRef("acme/board");
 
-    private static final String IFACE = IssuesContract.ISSUES.varlinkInterface();
-
     private static final ScopeRef SCOPE = new ScopeRef("acme/app");
 
     @TempDir Path directory;
 
     @Test
-    void aTrackerSlowerThanTheWaitForOneReplyIsStillAnsweredWhole() throws Exception {
-        // Harm: a first opening of a large board takes minutes; without a reply while the tracker
-        // works the caller gives up after one reply's wait, and a batch written meanwhile reads
+    void aTrackerSlowerThanTheWaitForOneAnswerIsStillAnsweredWhole() throws Exception {
+        // Harm: a first opening of a large board takes minutes; without an answer while the tracker
+        // works the caller gives up after one answer's wait, and a batch written meanwhile reads
         // unknown.
         final Batch batch = IssuesExamples.batch("b1");
         final BatchResult result = done(batch);
@@ -76,28 +77,29 @@ class IssuesStreamTest {
                         return List.of(result);
                     }
                 };
-        try (VarlinkServer server = served(new IssuesService((a, b) -> slow, ms(200)))) {
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+        try (BuildServer server = served(new IssuesService((a, b) -> slow, ms(200)))) {
+            try (HttpClient client = IssuesOverSocket.client(server.socketPath())) {
                 final InstalledIssueTracker tracker =
                         new InstalledIssueTracker(client, ACCESS, BOARD, ms(700));
                 assertThat(tracker.read(new View.WholeBoard()).token())
-                        .as("the board read in 1.5 s with 0.7 s for each reply")
+                        .as("the board read in 1.5 s with 0.7 s for each answer")
                         .isEqualTo(new ChangeToken("t1"));
                 assertThat(tracker.execute(List.of(batch), Duration.ofMinutes(5)))
-                        .as("the batch written in 1.5 s with 0.7 s for each reply")
+                        .as("the batch written in 1.5 s with 0.7 s for each answer")
                         .containsExactly(result);
             }
         }
     }
 
     @Test
-    void aReplyTheCallerCannotTakeGivesUpTheLine() {
+    void anAnswerTheCallerCannotTakeGivesUpTheLine() {
         // Harm: the rest of a stream left on the connection is read as the next call's answer.
         final FakeLine line = new FakeLine();
-        line.replies.add(page(true));
-        line.replies.add(page(false));
+        line.add(page(true), false);
+        line.add(page(false), true);
         final InstalledIssueTracker tracker =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10);
+                new InstalledIssueTracker(
+                        line, ACCESS, BOARD, ms(500), ms(500), ms(5000), ms(5000), 10);
         assertThatThrownBy(
                         () ->
                                 tracker.read(
@@ -111,7 +113,7 @@ class IssuesStreamTest {
     }
 
     @Test
-    void aResultWhoseFailuresAloneExceedAReplyArrivesWithTheirWordsCut() throws IOException {
+    void aResultWhoseFailuresAloneExceedAnAnswerArrivesWithTheirWordsCut() throws IOException {
         // Harm: a batch the adapter wrote, whose failures say much, is answered Internal after the
         // write, and the caller loses what it knew of every command.
         final Batch batch = IssuesExamples.batch("b1");
@@ -124,8 +126,8 @@ class IssuesStreamTest {
         final BatchResult result =
                 new BatchResult.Written(batch.id(), commands, Map.of(), Map.of(), List.of());
         final IssueTracker tracker = answering(List.of(result));
-        try (VarlinkServer server = served(new IssuesService((a, b) -> tracker))) {
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+        try (BuildServer server = served(new IssuesService((a, b) -> tracker))) {
+            try (HttpClient client = IssuesOverSocket.client(server.socketPath())) {
                 final List<BatchResult> answered =
                         new InstalledIssueTracker(client, ACCESS, BOARD, ms(20_000))
                                 .execute(List.of(batch), Duration.ofMinutes(5));
@@ -158,23 +160,18 @@ class IssuesStreamTest {
     }
 
     @Test
-    void aStreamWithoutEndIsCutAfterTheMostRepliesATrackerTakes() throws IOException {
+    void aStreamWithoutEndIsCutAfterTheMostAnswersATrackerTakes() throws IOException {
         // Harm: an adapter that keeps answering never ends the call and fills the caller's memory.
-        try (VarlinkServer server =
-                new VarlinkServer(directory.resolve("x.sock"), AdapterProtocol.INTERFACE)) {
-            server.serving(IFACE, IssuesContract.idl());
-            server.method(
-                    IFACE,
-                    "WholeBoard",
-                    Allowed.OWNER,
-                    (caller, parameters, replies) -> {
+        try (HttpStandIn adapter = HttpStandIn.at(directory.resolve("x.sock"))) {
+            adapter.on(
+                    Operation.WHOLE_BOARD,
+                    (received, answering) -> {
                         for (int at = 0; at < 50; at++) {
-                            replies.more(page(true));
+                            answering.more(page(true).toDocument());
                         }
-                        replies.last(page(false));
+                        answering.last(page(false).toDocument());
                     });
-            Thread.ofPlatform().daemon().start(server);
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
+            try (HttpClient client = IssuesOverSocket.client(adapter.socket())) {
                 final InstalledIssueTracker tracker =
                         new InstalledIssueTracker(
                                 InstalledIssueTracker.connection(client),
@@ -183,11 +180,12 @@ class IssuesStreamTest {
                                 ms(5000),
                                 ms(5000),
                                 ms(5000),
+                                ms(5000),
                                 10);
                 assertThatThrownBy(() -> tracker.read(new View.WholeBoard()))
-                        .as("fifty-one replies where ten are the most")
+                        .as("fifty-one answers where ten are the most")
                         .isInstanceOf(BuildReaderException.class)
-                        .hasMessageContaining("more than 10 replies");
+                        .hasMessageContaining("too many times");
             }
         }
     }
@@ -239,32 +237,38 @@ class IssuesStreamTest {
                     }
                 };
         final List<String> sent = new ArrayList<>();
-        try (VarlinkServer server = served(new IssuesService((a, b) -> tracker))) {
-            try (VarlinkClient client = new VarlinkClient(server.socketPath())) {
-                rawly(client, "Unlisted", Map.of(), sent);
-                rawly(client, "ChangedSince", Map.of("since", "t1"), sent);
-                rawly(client, "WholeBoard", Map.of(), sent);
-                rawly(
-                        client,
-                        "Execute",
-                        Map.of("batches", List.of(IssuesWire.batch(batch)), "withinMillis", 1000),
-                        sent);
+        try (BuildServer server = served(new IssuesService((a, b) -> tracker))) {
+            try (HttpClient client = IssuesOverSocket.client(server.socketPath())) {
+                sent.add(rawly(client, Operation.UNLISTED, Map.of()));
+                sent.add(rawly(client, Operation.CHANGED_SINCE, Map.of("since", "t1")));
+                sent.add(rawly(client, Operation.WHOLE_BOARD, Map.of()));
+                sent.add(
+                        rawly(
+                                client,
+                                Operation.EXECUTE,
+                                Map.of(
+                                        "batches",
+                                        List.of(IssuesWire.batch(batch).toDocument()),
+                                        "withinMillis",
+                                        1000)));
             }
         }
         assertThat(sent)
-                .as("every reply and error the adapter sent, as the caller's socket read it")
+                .as("every answer and error the adapter sent, as the caller's socket read it")
                 .hasSize(4)
+                .allMatch(each -> each.contains("[token]"))
                 .noneMatch(each -> each.contains(TOKEN));
     }
 
     @Test
     void twoCallsOnOneTrackerGoOneAfterTheOther() throws Exception {
-        // Harm: two calls at once on one connection take each other's replies as their answers.
+        // Harm: two calls at once on one connection take each other's as their answers.
         final FakeLine line = new FakeLine();
         line.pause = 300;
-        line.replies.add(last());
+        line.add(page(false), true);
         final InstalledIssueTracker tracker =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10);
+                new InstalledIssueTracker(
+                        line, ACCESS, BOARD, ms(500), ms(500), ms(5000), ms(5000), 10);
         final Thread other = Thread.ofPlatform().start(() -> tracker.read(new View.WholeBoard()));
         tracker.read(new View.WholeBoard());
         other.join();
@@ -278,13 +282,11 @@ class IssuesStreamTest {
         final Batch first = IssuesExamples.batch("b1");
         final Batch second = IssuesExamples.batch("b2");
         final FakeLine line = new FakeLine();
-        final Map<String, Object> reply = new LinkedHashMap<>();
-        reply.put("results", List.of(IssuesWire.batchResult(done(first))));
-        reply.put("continues", Boolean.TRUE);
-        line.replies.add(reply);
+        line.add(new ExecuteAnswer(List.of(IssuesWire.batchResult(done(first))), true), false);
         line.breakAfter = true;
         final List<BatchResult> results =
-                new InstalledIssueTracker(line, ACCESS, BOARD, ms(500), ms(5000), ms(5000), 10)
+                new InstalledIssueTracker(
+                                line, ACCESS, BOARD, ms(500), ms(500), ms(5000), ms(5000), 10)
                         .execute(List.of(first, second), Duration.ofMinutes(5));
         assertThat(results.getFirst()).as("the result that arrived").isEqualTo(done(first));
         assertThat(results.get(1))
@@ -298,68 +300,170 @@ class IssuesStreamTest {
         assertThat(line.abandoned.get()).as("the broken line given up").isTrue();
     }
 
+    @Test
+    void progressThatThrowsEndsTheReadAndNothingMoreIsAskedOnItsConnection() throws IOException {
+        // Harm: a caller that gives a read up is told on, or the rest of the stream is read as the
+        // answer of its next call.
+        final IllegalStateException own = new IllegalStateException("the caller's own");
+        final List<Integer> told = new ArrayList<>();
+        try (HttpStandIn adapter = HttpStandIn.at(directory.resolve("p.sock"));
+                HttpClient client = IssuesOverSocket.client(adapter.socket())) {
+            adapter.on(
+                    Operation.WHOLE_BOARD,
+                    (received, answering) -> {
+                        answering.more(page(true).toDocument());
+                        answering.more(page(true).toDocument());
+                        answering.last(page(false).toDocument());
+                    });
+            final InstalledIssueTracker tracker =
+                    new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000));
+            assertThatThrownBy(
+                            () ->
+                                    tracker.read(
+                                            new View.WholeBoard(),
+                                            read -> {
+                                                told.add(read);
+                                                throw own;
+                                            }))
+                    .as("the caller's own failure comes back")
+                    .isSameAs(own);
+            assertThat(told).as("the progress told, of three answers").containsExactly(0);
+            assertThatThrownBy(() -> tracker.read(new View.WholeBoard()))
+                    .as("a later call on the connection given up")
+                    .isInstanceOf(BuildReaderException.class);
+            assertThat(adapter.received()).as("the calls that reached the adapter").hasSize(1);
+        }
+    }
+
+    @Test
+    void aFailureAfterABeatArrivesAsThatFailureAndTheConnectionServesTheNextCall()
+            throws IOException {
+        // Harm: a rate limit met after ten seconds of work arrives as a broken stream, so the
+        // caller asks again at once, or with the token in the words of the forge.
+        final AtomicBoolean fails = new AtomicBoolean(true);
+        final IssueTracker slow =
+                new IssueTracker() {
+                    @Override
+                    public <R> R read(final View<R> view, final Progress progress) {
+                        if (fails.get()) {
+                            pause(700);
+                            throw new TrackerException(
+                                    new Failure.RateLimited(
+                                            Duration.ofSeconds(30), "slow down " + TOKEN));
+                        }
+                        @SuppressWarnings("unchecked")
+                        final R board = (R) new BoardContent(List.of(), new ChangeToken("t1"));
+                        return board;
+                    }
+
+                    @Override
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
+                        throw new AssertionError("A write nobody expected");
+                    }
+                };
+        final AtomicInteger connections = new AtomicInteger();
+        try (BuildServer server = served(new IssuesService((a, b) -> slow, ms(100)));
+                HttpClient client = IssuesOverSocket.client(server.socketPath(), connections)) {
+            final IssuesOverSocket.Sent sent =
+                    IssuesOverSocket.streamed(
+                            client,
+                            Operation.WHOLE_BOARD,
+                            IssuesOverSocket.parameters(ACCESS, BOARD.value()));
+            assertThat(sent.events())
+                    .as("a beat came before the failure, which ends the stream")
+                    .hasSizeGreaterThan(1)
+                    .extracting(PlainEvent::name)
+                    .startsWith("more")
+                    .endsWith("error");
+            assertThat(sent.text()).as("what the adapter sent").doesNotContain(TOKEN);
+
+            final InstalledIssueTracker tracker =
+                    new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000));
+            assertThatThrownBy(() -> tracker.read(new View.WholeBoard()))
+                    .as("the read whose tracker failed after a beat")
+                    .isInstanceOfSatisfying(
+                            TrackerException.class,
+                            thrown ->
+                                    assertThat(thrown.failure())
+                                            .isEqualTo(
+                                                    new Failure.RateLimited(
+                                                            Duration.ofSeconds(30),
+                                                            "slow down [token]")));
+            fails.set(false);
+            assertThat(tracker.read(new View.WholeBoard()).token())
+                    .as("the next call")
+                    .isEqualTo(new ChangeToken("t1"));
+            assertThat(connections).as("connections opened").hasValue(1);
+        }
+    }
+
+    @Test
+    void anAnswerWhoseContinuesContradictsItsEventIsRefused() throws IOException {
+        // Harm: comments cut short, or sent on after their end, are taken for all there are.
+        final View.Comments asked = new View.Comments(new IssueRef("a#1"));
+        final Map<String, Object> continuing = new CommentsAnswer(List.of(), true).toDocument();
+        final Map<String, Object> ending = new CommentsAnswer(List.of(), false).toDocument();
+        try (HttpStandIn adapter = HttpStandIn.at(directory.resolve("c.sock"))) {
+            adapter.on(
+                    Operation.COMMENTS,
+                    (received, answering) -> {
+                        answering.more(continuing);
+                        answering.last(ending);
+                    });
+            assertThat(read(adapter, asked)).as("the stream as it should be").isEmpty();
+            adapter.on(
+                    Operation.COMMENTS,
+                    (received, answering) -> {
+                        answering.more(ending);
+                        answering.last(ending);
+                    });
+            assertThatThrownBy(() -> read(adapter, asked))
+                    .as("an answer others follow that says none does")
+                    .isInstanceOf(BuildReaderException.class);
+            adapter.on(Operation.COMMENTS, (received, answering) -> answering.last(continuing));
+            assertThatThrownBy(() -> read(adapter, asked))
+                    .as("a last answer that says another follows")
+                    .isInstanceOf(BuildReaderException.class);
+            final Map<String, Object> early = new LinkedHashMap<>(continuing);
+            early.put("token", "t");
+            adapter.on(
+                    Operation.COMMENTS,
+                    (received, answering) -> {
+                        answering.more(early);
+                        answering.last(ending);
+                    });
+            assertThatThrownBy(() -> read(adapter, asked))
+                    .as("a token in an answer others follow")
+                    .isInstanceOf(BuildReaderException.class)
+                    .hasMessageContaining("token");
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
-    private VarlinkServer served(final IssuesService service) throws IOException {
-        final VarlinkServer server =
-                new VarlinkServer(directory.resolve("s.sock"), AdapterProtocol.INTERFACE);
-        final AdapterDescription description =
-                AdapterDescription.of(
-                                "tracker",
-                                List.of(),
-                                AdapterDescription.Service.of(
-                                        IssuesContract.ISSUES,
-                                        List.of("token"),
-                                        "read",
-                                        "unlisted",
-                                        "execute"))
-                        .checked(List.of(IssuesContract.ISSUES));
-        service.register(server, description);
-        Thread.ofPlatform().daemon().start(server);
-        return server;
+    private static <R> R read(final HttpStandIn adapter, final View<R> view) {
+        try (HttpClient client = IssuesOverSocket.client(adapter.socket())) {
+            return new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000)).read(view);
+        }
     }
 
-    /** Asks a method with a plain client and keeps what came back, reply or error, as text. */
-    private static void rawly(
-            final VarlinkClient client,
-            final String method,
-            final Map<String, Object> extra,
-            final List<String> sent) {
-        final Map<String, Object> parameters = new LinkedHashMap<>();
-        parameters.put("access", IssuesWire.access(ACCESS));
-        parameters.put("board", BOARD.value());
+    private BuildServer served(final IssuesService service) {
+        return IssuesOverSocket.served(
+                directory.resolve("s.sock"), service, "read", "unlisted", "execute");
+    }
+
+    /** Asks for a stream and gives all that came back, answers or error, as text. */
+    private static String rawly(
+            final HttpClient client, final Operation operation, final Map<String, Object> extra)
+            throws IOException {
+        final Map<String, Object> parameters = IssuesOverSocket.parameters(ACCESS, BOARD.value());
         parameters.putAll(extra);
-        final StringBuilder text = new StringBuilder();
-        try {
-            client.callMore(
-                    IFACE + "." + method,
-                    parameters,
-                    reply -> {
-                        text.append(Json.write(reply));
-                        return true;
-                    },
-                    ms(5000));
-        } catch (VarlinkException ex) {
-            text.append(ex.getErrorName())
-                    .append(ex.getMessage())
-                    .append(ex.getParameters() == null ? "" : Json.write(ex.getParameters()));
-        }
-        sent.add(text.toString());
+        return IssuesOverSocket.streamed(client, operation, parameters).text();
     }
 
-    private static Map<String, Object> page(final boolean continues) {
-        final Map<String, Object> reply = new LinkedHashMap<>();
-        reply.put("issues", List.of());
-        reply.put("read", Long.valueOf(0));
-        reply.put("continues", Boolean.valueOf(continues));
-        if (!continues) {
-            reply.put("token", "t1");
-        }
-        return reply;
-    }
-
-    private static Map<String, Object> last() {
-        return page(false);
+    private static WholeBoardAnswer page(final boolean continues) {
+        return new WholeBoardAnswer(List.of(), 0, continues, continues ? null : "t1");
     }
 
     private static BatchResult done(final Batch batch) {
@@ -397,10 +501,10 @@ class IssuesStreamTest {
         }
     }
 
-    /** A line that hands on the replies given, counting the calls on it at once. */
+    /** A line that hands on the answers given, counting the calls on it at once. */
     private static final class FakeLine implements InstalledIssueTracker.Line {
 
-        final List<Map<String, Object>> replies = new ArrayList<>();
+        private final List<InstalledIssueTracker.Event<?>> events = new ArrayList<>();
 
         final AtomicBoolean abandoned = new AtomicBoolean();
 
@@ -412,30 +516,32 @@ class IssuesStreamTest {
 
         boolean breakAfter;
 
+        /** Adds an answer to what every call on the line is answered. */
+        void add(final WireRecord answer, final boolean last) {
+            events.add(
+                    new InstalledIssueTracker.Event<>(
+                            new HttpClient.Answered<>(
+                                    answer, List.of(), answer.toDocument().keySet()),
+                            last));
+        }
+
         @Override
-        public Map<String, Object> call(
-                final String method,
-                final Map<String, Object> parameters,
-                final String token,
-                final boolean write) {
+        public <A> A call(final String token, final InstalledIssueTracker.Asking<A> asking) {
             throw new AssertionError("No single call is expected");
         }
 
         @Override
-        public void callMore(
-                final String method,
-                final Map<String, Object> parameters,
+        @SuppressWarnings("unchecked")
+        public <A extends WireRecord> void stream(
                 final String token,
                 final boolean write,
-                final Duration eachReply,
-                final Duration total,
-                final int mostReplies,
-                final Consumer<Map<String, Object>> each) {
+                final InstalledIssueTracker.Streaming<A> streaming,
+                final Consumer<InstalledIssueTracker.Event<A>> each) {
             most.accumulateAndGet(now.incrementAndGet(), Math::max);
             try {
                 pause(pause);
-                for (final Map<String, Object> reply : replies) {
-                    each.accept(reply);
+                for (final InstalledIssueTracker.Event<?> event : events) {
+                    each.accept((InstalledIssueTracker.Event<A>) event);
                 }
                 if (breakAfter) {
                     throw new UncheckedIOException(new IOException("the connection broke"));

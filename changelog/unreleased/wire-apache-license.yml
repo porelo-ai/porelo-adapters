@@ -1,2 +1,2 @@
-title: "The GitHub and Forgejo packages state that the classes of `porelo-wire`, `porelo-wire-adapter` and `porelo-wire-varlink` in their executables are under Apache-2.0 and carry its text."
+title: "The GitHub and Forgejo packages state that the classes of `porelo-wire`, `porelo-wire-adapter` and `porelo-contracts` in their executables are under Apache-2.0 and carry its text."
 type: changed

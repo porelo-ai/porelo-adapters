@@ -248,7 +248,7 @@ The administration service writes with the token, each write sent once; a write 
 
 ### Issues and project boards on GitHub
 
-The issues service (`org.fuin.porelo.Issues1`, the commands-and-views interface) reads and writes GitHub's issues and
+The issues service (the contract `Issues 2.0`, of commands and views) reads and writes GitHub's issues and
 the boards of its projects (Projects, the second version), with the token lent for each call. Its functions are
 `read`, `unlisted`, `comments`, `labels` and `execute`; `read` answers the views `Schema`, `WholeBoard`, `Reload`, `Issues`
 and `ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the

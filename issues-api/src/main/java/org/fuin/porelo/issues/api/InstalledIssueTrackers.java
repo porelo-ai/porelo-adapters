@@ -3,6 +3,7 @@ package org.fuin.porelo.issues.api;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,6 +13,13 @@ import java.util.function.Consumer;
 import org.fuin.porelo.build.api.AdapterText;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.InstalledService;
+import org.fuin.porelo.contracts.adapter.issues.IssuesClient;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
+import org.fuin.porelo.contracts.base.WireRecord;
+import org.fuin.porelo.contracts.http.CallFailedException;
+import org.fuin.porelo.contracts.http.ContractException;
+import org.fuin.porelo.contracts.http.ErrorKind;
+import org.fuin.porelo.contracts.http.HttpClient;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
@@ -19,22 +27,20 @@ import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDirectory;
 import org.fuin.porelo.wire.adapter.AdapterRefused;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
-import org.fuin.porelo.wire.varlink.VarlinkException;
 import org.jspecify.annotations.Nullable;
 
 /**
  * The installed issue tracker adapter: found in the catalog by the issues service it offers,
- * started on an owner-only socket, checked to hold that service to {@link IssuesContract#ISSUES},
+ * started on an owner-only socket, checked to hold that service to {@link IssuesContract#CONTRACT},
  * and asked about boards through {@link InstalledIssueTracker}. One adapter process serves every
  * board opened here, so GitHub's pace is kept in one place for all of them.
  *
  * <p>Each board has a line of its own to that process, through {@link InstalledService}, which
  * starts the adapter again when its process has ended. Calls of one board go one at a time, so that
  * a poll beside a write waits for it; calls of different boards do not wait for each other, and one
- * that breaks off ends its own line alone. A read is asked with varlink {@code more}, a call takes
- * at most {@link InstalledIssueTracker#MOST_REPLIES} replies, and it ends a while after its own
- * time even when the adapter hangs.
+ * that breaks off ends its own line alone. A read is asked as a stream, a call takes at most {@link
+ * InstalledIssueTracker#MOST_REPLIES} replies, and it ends a while after its own time even when the
+ * adapter hangs.
  *
  * <p>A write whose request is out is never cut by {@link #close()}: close marks the trackers
  * closed, so no write starts after it, waits a while for the writes out, and logs any still out
@@ -43,7 +49,7 @@ import org.jspecify.annotations.Nullable;
  */
 public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseable {
 
-    private static final String SERVICE = IssuesContract.ISSUES.name();
+    private static final String SERVICE = IssuesContract.CONTRACT.service();
 
     /** How long close waits for the writes out, before the factor of the services. */
     private static final Duration LAST_WRITES = Duration.ofSeconds(30);
@@ -99,7 +105,7 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
         this.adapter = new Adapter(implementation, catalog, socket, limits);
         this.limits = limits;
         try {
-            adapter.description().checkedFor(SERVICE, List.of(IssuesContract.ISSUES));
+            adapter.description().checkedFor(SERVICE, List.of(IssuesContract.CONTRACT));
         } catch (AdapterRefused ex) {
             adapter.close();
             throw new BuildReaderException(
@@ -191,7 +197,9 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                 adapter.line(access, board),
                 access,
                 board,
-                VarlinkClient.deadline(limits),
+                // A call that answers once is cut off where a read is: a slow tracker is no fault.
+                limits.services(InstalledIssueTracker.READ.plus(InstalledIssueTracker.HANGS)),
+                limits.call(),
                 limits.services(InstalledIssueTracker.READ.plus(InstalledIssueTracker.HANGS)),
                 limits.services(InstalledIssueTracker.HANGS),
                 InstalledIssueTracker.MOST_REPLIES);
@@ -318,26 +326,19 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
             final Line line = lines.computeIfAbsent(new At(access.api(), board), opened -> line());
             return new InstalledIssueTracker.Line() {
                 @Override
-                public Map<String, Object> call(
-                        final String method,
-                        final Map<String, Object> parameters,
-                        final String token,
-                        final boolean write) {
-                    return line.call(method, parameters, token, write);
+                public <A> A call(
+                        final String token, final InstalledIssueTracker.Asking<A> asking) {
+                    return line.asked(token, false, client -> asking.ask(new IssuesClient(client)));
                 }
 
                 @Override
-                public void callMore(
-                        final String method,
-                        final Map<String, Object> parameters,
+                public <A extends WireRecord> void stream(
                         final String token,
                         final boolean write,
-                        final Duration eachReply,
-                        final Duration total,
-                        final int mostReplies,
-                        final Consumer<Map<String, Object>> each) {
-                    line.callMore(method, parameters, token, write, eachReply, total, mostReplies)
-                            .forEach(each);
+                        final InstalledIssueTracker.Streaming<A> streaming,
+                        final Consumer<InstalledIssueTracker.Event<A>> each) {
+                    // Judged once all have arrived: a wrong answer leaves the line as it is.
+                    line.asked(token, write, client -> gathered(client, streaming)).forEach(each);
                 }
 
                 @Override
@@ -345,6 +346,21 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                     // The line closes its own connection when a call breaks off; the adapter stays.
                 }
             };
+        }
+
+        private static <A extends WireRecord> List<InstalledIssueTracker.Event<A>> gathered(
+                final HttpClient client, final InstalledIssueTracker.Streaming<A> streaming)
+                throws CallFailedException {
+            final List<InstalledIssueTracker.Event<A>> events = new ArrayList<>();
+            final HttpClient.@Nullable Answered<A> last =
+                    streaming.ask(
+                            client,
+                            answered ->
+                                    events.add(new InstalledIssueTracker.Event<>(answered, false)));
+            if (last != null) {
+                events.add(new InstalledIssueTracker.Event<>(last, true));
+            }
+            return events;
         }
 
         @Override
@@ -356,10 +372,10 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
         @Override
         protected RuntimeException contractRefusal(
                 final String errorName,
-                final Map<String, Object> said,
+                final Map<String, @Nullable Object> said,
                 final @Nullable String token) {
             // The tracker makes the interface's errors what its caller expects, without the token.
-            return new VarlinkException(errorName, said);
+            return new ContractException(errorName, ErrorKind.FAILED.status(), said);
         }
     }
 }

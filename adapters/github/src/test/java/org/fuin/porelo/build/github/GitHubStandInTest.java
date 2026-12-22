@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.fuin.porelo.build.contract.JavaExecutable;
 import org.fuin.porelo.build.github.standin.GitHubStandIn;
+import org.fuin.porelo.contracts.http.HttpClient;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.InstalledIssueTracker;
 import org.fuin.porelo.issues.api.command.Batch;
@@ -27,14 +28,13 @@ import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The GitHub stand-in the end-to-end profiler test drives the shipped adapter against: the adapter,
  * started as Porelo starts it and trusting the stand-in's certificate as an account's own
- * authority, reads, writes and reloads the board it serves over Issues1.
+ * authority, reads, writes and reloads the board it serves over the contract Issues.
  */
 class GitHubStandInTest {
 
@@ -120,7 +120,9 @@ class GitHubStandInTest {
             final Process adapter = builder.start();
             try {
                 awaitListening(socket, scratch.resolve("adapter.out"), adapter);
-                try (VarlinkClient client = new VarlinkClient(socket)) {
+                try (HttpClient client =
+                        HttpClient.of(
+                                new HttpClient.Settings(socket, Duration.ofSeconds(20), null))) {
                     final InstalledIssueTracker tracker =
                             new InstalledIssueTracker(
                                     client,

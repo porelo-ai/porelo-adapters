@@ -145,11 +145,11 @@ jobs:
                   import json, pathlib, sys
                   expected = {
                       "github": {
-                          "review": ("Review", 2, {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in", "list", "close", "fork"}),
-                          "build": ("Build", 3, {"read-status", "read-log"}),
-                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "reachable", "installation", "revision"}),
-                          "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
-                          "issues": ("Issues", 1, {"read", "labels", "unlisted", "comments", "execute"}),
+                          "review": ("Review", "3.0", {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in", "list", "close", "fork"}),
+                          "build": ("Build", "4.0", {"read-status", "read-log"}),
+                          "directory": ("Directory", "2.0", {"profile", "keys", "membership", "reach", "reachable", "installation", "revision"}),
+                          "admin": ("Admin", "2.0", {"deploy-keys", "repository-create"}),
+                          "issues": ("Issues", "2.0", {"read", "labels", "unlisted", "comments", "execute"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
                           "keySettingsPage": "settings/keys",
                           "ciPaths": [".github/workflows/", ".github/actions/"],
@@ -158,10 +158,10 @@ jobs:
                           "revocationPrefixes": {"Iv", "Ov"},
                       },
                       "forgejo": {
-                          "review": ("Review", 2, {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
-                          "build": ("Build", 3, {"read-status", "read-log"}),
-                          "directory": ("Directory", 1, {"profile", "keys", "membership", "reach", "reachable", "repositories", "revision"}),
-                          "admin": ("Admin", 1, {"deploy-keys", "repository-create"}),
+                          "review": ("Review", "3.0", {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
+                          "build": ("Build", "4.0", {"read-status", "read-log"}),
+                          "directory": ("Directory", "2.0", {"profile", "keys", "membership", "reach", "reachable", "repositories", "revision"}),
+                          "admin": ("Admin", "2.0", {"deploy-keys", "repository-create"}),
                           "git": {"https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/", "http://localhost:<port>/"},
                           "keySettingsPage": "user/settings/keys",
                           "ciPaths": [".forgejo/workflows/", ".gitea/workflows/", ".github/workflows/", ".github/actions/"],

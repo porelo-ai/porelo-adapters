@@ -26,7 +26,7 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.X509TrustManager;
 import org.fuin.porelo.acceptance.StubReview;
-import org.fuin.porelo.wire.Json;
+import org.fuin.porelo.contracts.base.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,7 +55,7 @@ class ForgejoReviewTest {
         assertThat(file).startsWith("submit submitted-comment.sarif.json\n");
         final Map<?, ?> document =
                 (Map<?, ?>)
-                        org.fuin.porelo.wire.Json.parse(
+                        org.fuin.porelo.contracts.base.Json.parse(
                                 file.substring(file.indexOf('\n') + 1).strip());
         final List<?> results =
                 (List<?>) ((Map<?, ?>) ((List<?>) document.get("runs")).getFirst()).get("results");

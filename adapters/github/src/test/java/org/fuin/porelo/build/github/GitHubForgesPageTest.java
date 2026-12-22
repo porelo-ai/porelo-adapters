@@ -3,7 +3,7 @@ package org.fuin.porelo.build.github;
 import java.util.List;
 import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.http.ForgesPage;
-import org.fuin.porelo.issues.api.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.junit.jupiter.api.Test;
 
 /** The forges page's GitHub column says exactly what this adapter's describe serves. */
@@ -20,6 +20,6 @@ class GitHubForgesPageTest {
                         ForgeContracts.BUILD,
                         ForgeContracts.DIRECTORY,
                         ForgeContracts.ADMIN,
-                        IssuesContract.ISSUES));
+                        IssuesContract.CONTRACT));
     }
 }

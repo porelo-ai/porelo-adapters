@@ -6,22 +6,35 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.contracts.http.CallFailedException;
+import org.fuin.porelo.contracts.http.HttpClient;
+import org.fuin.porelo.contracts.http.HttpClient.Header;
+import org.fuin.porelo.contracts.http.HttpClient.PlainAnswer;
+import org.fuin.porelo.contracts.http.HttpClient.PlainEvent;
+import org.fuin.porelo.contracts.http.HttpClient.PlainRequest;
+import org.fuin.porelo.contracts.http.Limits;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
-import org.fuin.porelo.wire.adapter.AdapterProtocol;
-import org.fuin.porelo.wire.varlink.VarlinkClient;
 import org.jspecify.annotations.Nullable;
 
 /** Keeps raw replies observable while starting the same installed executable as Porelo. */
 final class ServiceProcess {
+
+    /** The most bytes of one answer, as Porelo bounds a message of an adapter. */
+    private static final int LARGEST_ANSWER = 4 * 1024 * 1024;
 
     private ServiceProcess() {}
 
@@ -31,10 +44,10 @@ final class ServiceProcess {
         /**
          * Asks the serving adapter.
          *
-         * @param client Connected to its socket.
+         * @param client Calls its socket.
          * @throws Exception When a question or its comparison fails.
          */
-        void ask(VarlinkClient client) throws Exception;
+        void ask(HttpClient client) throws Exception;
     }
 
     static void run(
@@ -50,7 +63,8 @@ final class ServiceProcess {
                         scratch,
                         instance.token(),
                         client -> {
-                            final AdapterDescription described = described(client, forge);
+                            final AdapterDescription described =
+                                    described(client, forge, instance.token());
                             assertThat(described.service(test.service()))
                                     .as(
                                             "the installed executable serves this forge's %s"
@@ -73,18 +87,90 @@ final class ServiceProcess {
     /**
      * Reads the adapter's describe over its socket, as Porelo does before any call.
      *
-     * @param client Connected to its socket.
+     * @param client Calls its socket.
      * @param forge The adapter's name.
+     * @param token The token no answer may carry.
      * @return The describe, checked against the contracts Porelo speaks.
      * @throws Exception When it cannot be asked.
      */
-    static AdapterDescription described(final VarlinkClient client, final String forge)
-            throws Exception {
+    static AdapterDescription described(
+            final HttpClient client, final String forge, final String token) throws Exception {
         final AdapterDescription described =
-                AdapterDescription.parse(client.call(AdapterProtocol.DESCRIBE, Map.of()), forge)
+                AdapterDescription.parse(
+                                ServiceExpectation.answered(
+                                        "describe",
+                                        ask(client, "/Adapter/Describe", Map.of(), token),
+                                        token),
+                                forge)
                         .checked(HeldContracts.ALL);
         assertThat(described.adapter()).as("the describe names the adapter").isEqualTo(forge);
         return described;
+    }
+
+    /**
+     * Sends one call as it stands and reads its answer, whatever its status.
+     *
+     * @param client Calls the adapter's socket.
+     * @param route The call's route.
+     * @param parameters Its parameters.
+     * @param token The token no answer may carry.
+     * @return The answer, free of the token.
+     * @throws CallFailedException When no whole answer came.
+     */
+    static PlainAnswer ask(
+            final HttpClient client,
+            final String route,
+            final Map<String, Object> parameters,
+            final String token)
+            throws CallFailedException {
+        final PlainRequest request =
+                new PlainRequest(
+                        "POST",
+                        route,
+                        List.of(new Header("Content-Type", "application/json")),
+                        Json.write(parameters).getBytes(StandardCharsets.UTF_8));
+        final List<PlainEvent> events = new ArrayList<>();
+        final PlainAnswer answer;
+        try {
+            answer =
+                    client.plainStream(
+                            request,
+                            new Limits(null, callLimit(), null, LARGEST_ANSWER),
+                            events::add);
+        } catch (CallFailedException ex) {
+            final StringWriter printed = new StringWriter();
+            ex.printStackTrace(new PrintWriter(printed, true));
+            ServiceExpectation.secretFree(printed.toString(), token);
+            throw ex;
+        }
+        return tokenFree(route, answer, events, token);
+    }
+
+    /**
+     * Holds everything that came free of the token before anything of it is parsed or printed, and
+     * returns the answer. No case asks for a stream, so one that came is a failure.
+     */
+    static PlainAnswer tokenFree(
+            final String route,
+            final @Nullable PlainAnswer answer,
+            final List<PlainEvent> events,
+            final String token) {
+        for (final PlainEvent event : events) {
+            ServiceExpectation.secretFree(event.name(), token);
+            ServiceExpectation.secretFree(event.data(), token);
+        }
+        if (answer == null) {
+            throw new AssertionError(
+                    route
+                            + " answers a stream nobody asked for, with the events "
+                            + events.stream().map(PlainEvent::name).toList());
+        }
+        for (final Header header : answer.headers()) {
+            ServiceExpectation.secretFree(header.name(), token);
+            ServiceExpectation.secretFree(header.value(), token);
+        }
+        ServiceExpectation.secretFree(new String(answer.body(), StandardCharsets.UTF_8), token);
+        return answer;
     }
 
     /**
@@ -115,7 +201,8 @@ final class ServiceProcess {
             assertThat(ready.get(machineMillis(), TimeUnit.MILLISECONDS))
                     .as("the adapter announces its listening socket")
                     .isEqualTo("ready " + socket);
-            try (VarlinkClient client = new VarlinkClient(socket)) {
+            try (HttpClient client =
+                    HttpClient.of(new HttpClient.Settings(socket, callLimit(), null))) {
                 session.ask(client);
             }
         } finally {
@@ -143,6 +230,10 @@ final class ServiceProcess {
             process.toHandle().destroyForcibly();
             process.waitFor();
         }
+    }
+
+    private static Duration callLimit() {
+        return LimitFactors.DEFAULT.services(LimitFactors.CALL);
     }
 
     private static long machineMillis() {

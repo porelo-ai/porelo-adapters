@@ -4,9 +4,46 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
+import java.util.Map;
+import org.fuin.porelo.contracts.base.Json;
 import org.junit.jupiter.api.Test;
 
 class ServiceCaseTest {
+
+    /**
+     * Harm: a token added to a sign-in leaves for a forge before the person signed in, and hides an
+     * adapter that wrongly needs one.
+     */
+    @Test
+    void aSignInGetsNoTokenAndKeepsTheAddressItsCaseNames() throws Exception {
+        final FakedInstance forge = FakedInstance.fresh();
+        final List<ServiceCase> signIns =
+                ServiceCase.all().stream().filter(each -> each.method().equals("SignIn")).toList();
+        assertThat(signIns).as("the published sign-in cases").isNotEmpty();
+        for (final ServiceCase signIn : signIns) {
+            assertThat(signIn.call(forge))
+                    .as("%s is sent as the case names it", signIn.name())
+                    .isEqualTo(
+                            ServiceCase.object(
+                                    Json.parseExact(
+                                            forge.substitute(Json.write(signIn.parameters())))))
+                    .doesNotContainKey("token");
+        }
+    }
+
+    /**
+     * Harm: a case of one service runs, or is left out, by what an adapter serves of another, so an
+     * untested function passes as tested.
+     */
+    @Test
+    void aMethodOfTwoContractsNeedsTheFunctionOfItsOwn() throws Exception {
+        assertThat(ServiceCase.function(HeldContracts.of("review"), "Comments", Map.of()))
+                .as("a review's comments belong to reading it")
+                .isEqualTo("read");
+        assertThat(ServiceCase.function(HeldContracts.of("issues"), "Comments", Map.of()))
+                .as("an issue's comments are a function of their own")
+                .isEqualTo("comments");
+    }
 
     @Test
     void everyPublishedServiceCaseIsRegistered() throws Exception {

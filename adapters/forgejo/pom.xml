@@ -37,6 +37,10 @@
             <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-wire-adapter</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-contracts-base</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.jspecify</groupId>
@@ -74,12 +78,6 @@
             <artifactId>porelo-adapter-http</artifactId>
             <version>${project.version}</version>
             <type>test-jar</type>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.fuin.porelo</groupId>
-            <artifactId>porelo-issues-api</artifactId>
-            <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -313,7 +311,7 @@
                                     <group>root</group>
                                     <license>true</license>
                                 </entry>
-                                <!-- The classes of porelo-wire, porelo-wire-adapter and porelo-wire-varlink in the executable are under this one. -->
+                                <!-- The classes of porelo-wire, porelo-wire-adapter and porelo-contracts' libraries in the executable are under this one. -->
                                 <!-- porelo-forge-client-forgejo's classes in the executable are under this one. -->
                                 <entry>
                                     <name>/usr/share/licenses/${package.name}/LICENSE.LGPL-3.0</name>

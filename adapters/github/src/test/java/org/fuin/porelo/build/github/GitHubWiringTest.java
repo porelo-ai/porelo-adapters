@@ -14,7 +14,7 @@ import org.fuin.porelo.build.api.ForgeDirectoryRefused;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
-import org.fuin.porelo.issues.api.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
@@ -161,7 +161,7 @@ class GitHubWiringTest {
                         service ->
                                 assertThat(service.version())
                                         .as("its version")
-                                        .isEqualTo(IssuesContract.ISSUES.version()));
+                                        .isEqualTo(IssuesContract.CONTRACT.major()));
         for (final String function : List.of("read", "unlisted", "comments", "labels", "execute")) {
             assertThat(shipped.describe().serves("issues", function))
                     .as("the describe names the issues function %s", function)

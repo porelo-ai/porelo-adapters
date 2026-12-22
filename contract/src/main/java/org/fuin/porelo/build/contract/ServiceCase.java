@@ -7,8 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.fuin.porelo.wire.Json;
-import org.fuin.porelo.wire.adapter.ServiceContract;
+import org.fuin.porelo.contracts.base.Contract;
+import org.fuin.porelo.contracts.base.Json;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -23,7 +23,7 @@ import org.jspecify.annotations.Nullable;
  */
 record ServiceCase(
         String name,
-        String service,
+        Contract contract,
         String method,
         String forge,
         String function,
@@ -34,77 +34,11 @@ record ServiceCase(
 
     private static final String RESOURCES = "/org/fuin/porelo/build/contract/service/";
 
-    /** The function each service method needs; a post's depends on its document. */
-    private static final Map<String, String> FUNCTIONS =
-            Map.ofEntries(
-                    Map.entry("PullRequest", "read"),
-                    Map.entry("PullRequestOf", "read"),
-                    Map.entry("Comments", "read"),
-                    Map.entry("Post", "thread-open"),
-                    Map.entry("Resolve", "thread-resolve"),
-                    Map.entry("OpenPullRequest", "open"),
-                    Map.entry("Approve", "approve"),
-                    Map.entry("Merge", "merge"),
-                    Map.entry("Account", "account"),
-                    Map.entry("SignIn", "sign-in"),
-                    Map.entry("PullRequests", "list"),
-                    Map.entry("Close", "close"),
-                    Map.entry("Fork", "fork"),
-                    Map.entry("Profile", "profile"),
-                    Map.entry("Keys", "keys"),
-                    Map.entry("Membership", "membership"),
-                    Map.entry("Reach", "reach"),
-                    Map.entry("Reachable", "reachable"),
-                    Map.entry("Repositories", "repositories"),
-                    Map.entry("Installation", "installation"),
-                    Map.entry("Revision", "revision"),
-                    Map.entry("DeployKeys", "deploy-keys"),
-                    Map.entry("AddDeployKey", "deploy-keys"),
-                    Map.entry("RemoveDeployKey", "deploy-keys"),
-                    Map.entry("CreateRepository", "repository-create"));
-
-    /**
-     * The function each issues method needs; kept apart, since Comments and Labels are also method
-     * names of other services.
-     */
-    private static final Map<String, String> ISSUE_FUNCTIONS =
-            Map.ofEntries(
-                    Map.entry("Schema", "read"),
-                    Map.entry("WholeBoard", "read"),
-                    Map.entry("Reload", "read"),
-                    Map.entry("Issues", "read"),
-                    Map.entry("ChangedSince", "read"),
-                    Map.entry("Unlisted", "unlisted"),
-                    Map.entry("Comments", "comments"),
-                    Map.entry("Labels", "labels"),
-                    Map.entry("Execute", "execute"));
-
     /** The services a case may name. */
     private static final List<String> SERVICES = List.of("review", "directory", "admin", "issues");
 
-    /** The directory service's methods; the administration service's follow. */
-    private static final Set<String> DIRECTORY =
-            Set.of(
-                    "Profile",
-                    "Keys",
-                    "Membership",
-                    "Reach",
-                    "Reachable",
-                    "Repositories",
-                    "Installation",
-                    "Revision");
-
-    private static final Set<String> ADMIN =
-            Set.of("DeployKeys", "AddDeployKey", "RemoveDeployKey", "CreateRepository");
-
     /** The methods that may be asked without a token. */
     private static final Set<String> TOKENLESS = Set.of("Profile", "Keys");
-
-    private static String serviceOf(final String method) {
-        return DIRECTORY.contains(method)
-                ? "directory"
-                : ADMIN.contains(method) ? "admin" : "review";
-    }
 
     static List<ServiceCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
@@ -118,10 +52,8 @@ record ServiceCase(
             }
             final Map<String, Object> definition =
                     object(Json.parseExact(resource(name + "/case.json")));
-            final boolean issues = "issues".equals(definition.get("service"));
-            if (!(definition.get("method") instanceof String method)
-                    || !(issues ? ISSUE_FUNCTIONS : FUNCTIONS).containsKey(method)) {
-                throw new IOException("Unknown service method in " + name);
+            if (!(definition.get("method") instanceof String method)) {
+                throw new IOException("A service case names its method: " + name);
             }
             if (!(definition.get("forge") instanceof String forge)
                     || !forge.matches("[a-z][a-z0-9-]*")) {
@@ -151,31 +83,22 @@ record ServiceCase(
             if (!(tokenless instanceof Boolean withoutToken)) {
                 throw new IOException("A case says withoutToken with true or false: " + name);
             }
-            if (!issues && !service.equals(serviceOf(method))) {
-                throw new IOException(
-                        "The method " + method + " is no " + service + " method: " + name);
-            }
             if (withoutToken && !TOKENLESS.contains(method)) {
                 throw new IOException("Only a profile or keys case lends no token: " + name);
             }
             final @Nullable List<String> writes = writes(definition.get("writes"), name);
-            final String iface =
-                    ServiceContract.named(HeldContracts.ALL, service)
-                            .orElseThrow(() -> new IOException("Unknown service " + service))
-                            .varlinkInterface();
+            final Contract contract = HeldContracts.of(service);
             cases.add(
                     new ServiceCase(
                             name,
-                            service,
-                            iface + "." + method,
+                            contract,
+                            method,
                             forge,
-                            issues
-                                    ? ISSUE_FUNCTIONS.getOrDefault(method, "")
-                                    : function(method, parameters),
+                            function(contract, method, parameters),
                             parameters,
                             withoutToken,
                             writes,
-                            ServiceExpectation.read(object(definition.get("expected")), iface)));
+                            ServiceExpectation.read(object(definition.get("expected")))));
         }
         return List.copyOf(cases);
     }
@@ -193,20 +116,47 @@ record ServiceCase(
     }
 
     /**
-     * The function a call needs: a post with {@code opens} false answers a thread and needs {@code
-     * comment}, one with it true opens a thread and needs {@code thread-open}.
+     * The function a call needs, the one of the case's own contract that names the method: two
+     * contracts may have a method of the same name. A post with {@code opens} false answers a
+     * thread and needs {@code comment}, one with it true opens a thread and needs {@code
+     * thread-open}.
      *
-     * @throws IOException When a post does not say whether it opens a thread.
+     * @throws IOException When the contract has no such method, or a post does not say whether it
+     *     opens a thread.
      */
-    static String function(final String method, final Map<String, Object> parameters)
+    static String function(
+            final Contract contract, final String method, final Map<String, Object> parameters)
             throws IOException {
+        final String function =
+                contract.functions().stream()
+                        .filter(each -> each.calls().contains(method))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        new IOException(
+                                                "The method "
+                                                        + method
+                                                        + " is no "
+                                                        + contract.service()
+                                                        + " method"))
+                        .name();
         if (!method.equals("Post")) {
-            return FUNCTIONS.getOrDefault(method, "");
+            return function;
         }
         if (!(parameters.get("opens") instanceof Boolean opens)) {
             throw new IOException("A post case says whether it opens a thread");
         }
         return opens ? "thread-open" : "comment";
+    }
+
+    /** The service the case belongs to, as a describe names it. */
+    String service() {
+        return contract.service();
+    }
+
+    /** Where the case is sent. */
+    String route() {
+        return "/" + contract.contract() + "/" + method;
     }
 
     Map<String, Object> call(final FakedInstance forge) throws IOException {
@@ -216,7 +166,7 @@ record ServiceCase(
         if (document != null) {
             call.put("document", Json.write(document));
         }
-        if (method.endsWith(".SignIn")) {
+        if (method.equals("SignIn")) {
             // A sign-in is asked before any token exists, at the instance's address the case names.
             if (!(call.get("api") instanceof String)) {
                 throw new IOException("A sign-in case names the instance's address as its api");

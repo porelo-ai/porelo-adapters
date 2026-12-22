@@ -25,9 +25,9 @@ adapter's own reader built on a fake of its forge client's interface, and the su
   property `porelo.contract.case` and the case's token in the environment variable `PORELO_CONTRACT_TOKEN`, never on
   a command line.
 - **The process path is the real one**: `InstalledBuildReader` and `InstalledReviewReader` start it, speak
-  `org.fuin.porelo.Build3` and `org.fuin.porelo.Review2` over an owner-only Unix socket and hand the token over as
-  Porelo does; a case of the directory or administration service speaks `org.fuin.porelo.Directory1` or
-  `org.fuin.porelo.Admin1` over the same socket.
+  `Build 4.0` and `Review 3.0` over HTTP on an owner-only Unix socket and hand the token over as Porelo does; a case
+  of the review, directory, administration or issues service is sent as a plain `POST /<Contract>/<Method>` over the
+  same socket, and its answer is held to its status, its headers and its body.
 - **The target** of a build case is `https://forge.example/<repository>.git` at the API `https://forge.example/api/`,
   with a fresh token; the repository is `porelo-ai/porelo-frontend` unless the case names another.
 - **Scratch files** lie under `target/` and are removed after each case.
@@ -72,12 +72,10 @@ values its fake leads to, and the suite holds the answer to them.
 
 - **The describe** is held to what the adapter's test declares by the build API's own describe contract,
   `AdapterDescribeContract.check(executable, declared, scratch)` in `porelo-build-api`'s test jar, which each
-  adapter's test calls: the `describe` mode and `org.fuin.porelo.Adapter1` must both give the declared describe,
+  adapter's test calls: the `describe` mode and `Adapter 2.0` must both give the declared describe,
   and every optional function it leaves out must be answered `NotSupported` before any request.
 - **`comment` and `thread-open` are checked each alone**: a `Post` carries `opens`, so a reply to an adapter that
   serves only new threads is answered `NotSupported` for `comment` before it reaches the adapter.
-- **Retired contract versions**: the version before each served one is neither described nor callable; the socket
-  answers `InterfaceNotFound` and `MethodNotFound`.
 
 ## Cases of the review, directory and administration services
 

@@ -299,7 +299,7 @@ class ForgejoReviewReadTest {
                         read.complete(),
                         null,
                         (results, completeness) -> ReviewPage.document(run, results, completeness));
-        final String name = "/org/fuin/porelo/build/api/review/review-profile-2.schema.json";
+        final String name = "/porelo-contracts/json-schema/review/review-profile-2.schema.json";
 
         try (InputStream in = ForgejoReviewReadTest.class.getResourceAsStream(name)) {
             final var schema =

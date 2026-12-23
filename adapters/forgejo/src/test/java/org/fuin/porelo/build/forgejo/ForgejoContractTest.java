@@ -153,7 +153,7 @@ class ForgejoContractTest extends AdapterContract {
                                             "authorization",
                                             "login/oauth/authorize",
                                             "scopes",
-                                            "write:repository read:user read:organization"))
+                                            "write:repository write:issue read:user read:organization"))
                             .outcome("browser");
             case "sign-in-refused" -> ServiceValues.of(Map.of("api", "api/v1"));
             case "reach", "reach-missing" ->

@@ -283,8 +283,10 @@ class ForgejoDirectoryTest {
                                 .toList())
                 .as("the scope the account is read with")
                 .contains("read:user")
+                .as("the scope a pull request's closing comment is written with")
+                .contains("write:issue")
                 .as("nothing beside them")
-                .hasSize(3);
+                .hasSize(4);
     }
 
     @Test
@@ -650,8 +652,6 @@ class ForgejoDirectoryTest {
         assertThat(forge.asked()).allMatch(line -> line.equals("commits page 1 limit 1"));
     }
 
-    @Test
-    void anEmptyRepositoryHasNoRevision() {
     /** Harm: a host's own forge takes a credential and then cannot be asked for its repository. */
     @ParameterizedTest
     @ValueSource(
@@ -662,6 +662,8 @@ class ForgejoDirectoryTest {
         assertThat(directory.revision(web, TOKEN, web + "acme/app.git")).isEqualTo(SHA);
     }
 
+    @Test
+    void anEmptyRepositoryHasNoRevision() {
         forge.answer("commits:acme/app", List.of());
         forge.answer("commits:acme/bare", ForgejoException.refused(409, "Git Repository is empty"));
 

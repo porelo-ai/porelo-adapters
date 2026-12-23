@@ -24,7 +24,8 @@ class ForgejoSignInTest {
         assertThat(grant.tokenUrl())
                 .isEqualTo("https://forge.example.test/login/oauth/access_token");
         assertThat(grant.clientId()).isEqualTo("fixture-client-id");
-        assertThat(grant.scopes()).isEqualTo("write:repository read:user read:organization");
+        assertThat(grant.scopes())
+                .isEqualTo("write:repository write:issue read:user read:organization");
     }
 
     @Test

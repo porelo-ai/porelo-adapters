@@ -492,7 +492,7 @@ class ForgejoReviewReaderTest {
                                 WEB + "login/oauth/authorize",
                                 WEB + "login/oauth/access_token",
                                 "fixture-client-id",
-                                "write:repository read:user read:organization"));
+                                "write:repository write:issue read:user read:organization"));
         assertThat(forge.calls()).as("nothing is asked of Forgejo").isEmpty();
     }
 

@@ -96,7 +96,7 @@ builds:
 A GitHub token is fine-grained, with **Actions: Read** and **Contents: Read** on the repositories the tasks push to,
 and **Pull requests: Read and write** for reviews and to open the task's pull request. A Forgejo token for builds needs **read:repository**; the
 review token needs **read:repository**, **read:user**, and **write:repository** to open the task's pull request or
-write a review comment.
+write a review comment, and **write:issue** to close a pull request with a comment.
 [How the adapters answer](adapters.md) says why each is needed.
 
 ## How it works

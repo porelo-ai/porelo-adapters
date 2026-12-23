@@ -640,10 +640,10 @@ The administration service writes with the token as it does at GitHub, each writ
 - **The client** is the public OAuth2 application the instance's administrator registered once, without a client
   secret and with a loopback redirect; Forgejo accepts the loopback redirect on any port. The adapter answers the
   client id Porelo gives from the person's settings for the instance, and none when none is given.
-- **The scopes** asked are `write:repository read:user read:organization`: the review token's scopes below, and
-  reading an organization a person joins, its owners and its repositories. Forgejo holds a signed-in token to them, so
-  it changes no organization, makes no repository in one (`write:organization`), and closes no pull request with a
-  comment (`write:issue`); closing one without a comment works.
+- **The scopes** asked are `write:repository write:issue read:user read:organization`: the review token's scopes
+  below, and reading an organization a person joins, its owners and its repositories. Forgejo holds a signed-in token
+  to them, so it changes no organization and makes no repository in one (`write:organization`). It may write every issue
+  the person may; the adapter writes none but the comment a pull request is closed with.
 - **An application the person has already authorized with other scopes** is refused by Forgejo with "a grant exists with
   different scope". The person takes the application away in Forgejo under *Settings*, *Applications*, and signs in again.
 - **How long it holds**: Forgejo's access token holds for an hour by default and comes with a refresh token, which
@@ -657,6 +657,7 @@ The administration service writes with the token as it does at GitHub, each writ
 |---|---|
 | **read:repository** | reading the pull request and its reviews |
 | **read:user** | reading, since the facts name the account the token stands for |
-| **write:repository** | writing a comment, opening the task's pull request |
+| **write:repository** | writing a comment on a line, opening and closing a pull request |
+| **write:issue** | closing a pull request with a comment, which Forgejo keeps as an issue's |
 
 A token missing a scope is answered `CredentialRefused`, any other refusal `Failed` with Forgejo's own words.

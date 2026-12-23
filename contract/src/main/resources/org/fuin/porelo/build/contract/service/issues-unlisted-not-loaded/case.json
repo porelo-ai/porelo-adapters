@@ -1,0 +1,13 @@
+{
+  "service": "issues",
+  "method": "Unlisted",
+  "parameters": {
+    "board": "{{web}}/{{board}}"
+  },
+  "expected": {
+    "error": "NotLoaded",
+    "fields": {
+      "message": "{{message}}"
+    }
+  }
+}

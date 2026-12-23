@@ -1,0 +1,34 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "answer": {
+      "reach": [
+        {
+          "need": "members",
+          "permission": "{{members}}",
+          "state": "ready"
+        },
+        {
+          "need": "administration",
+          "permission": "{{administration}}",
+          "state": "missing"
+        },
+        {
+          "need": "contents",
+          "permission": "{{contents}}",
+          "state": "unknown"
+        },
+        {
+          "need": "workflows",
+          "permission": "{{workflows}}",
+          "state": "unknown"
+        }
+      ]
+    }
+  }
+}

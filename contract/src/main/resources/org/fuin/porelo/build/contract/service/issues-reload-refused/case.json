@@ -1,0 +1,13 @@
+{
+  "service": "issues",
+  "method": "Reload",
+  "parameters": {
+    "board": "{{web}}/{{board}}"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {
+      "message": "{{message}}"
+    }
+  }
+}

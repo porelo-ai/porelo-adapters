@@ -169,7 +169,7 @@ record ServiceExpectation(@Nullable String error, Map<String, Object> fields) {
                     .as("each comment has a profile UUIDv4")
                     .matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
             assertThat(guids.add(guid)).as("different comments have different identities").isTrue();
-            // The profile requires an identity, not GitHub's choice of hashing algorithm.
+            // The profile requires an identity, not one way to make it.
             return expected;
         }
         if ("{{changes}}".equals(expected) && actual instanceof String token) {
@@ -178,6 +178,11 @@ record ServiceExpectation(@Nullable String error, Map<String, Object> fields) {
             assertThat(token)
                     .as("a board's change token is short, opaque and fits a cursor")
                     .matches("[A-Za-z0-9_-]{1,64}");
+            return expected;
+        }
+        if ("{{opaque}}".equals(expected) && actual instanceof String opaque) {
+            // A caller only sends a version or token back; what it is made of is the adapter's own.
+            assertThat(opaque).as("the version or token is there").isNotBlank();
             return expected;
         }
         if ("{{message}}".equals(expected) && actual instanceof String text) {

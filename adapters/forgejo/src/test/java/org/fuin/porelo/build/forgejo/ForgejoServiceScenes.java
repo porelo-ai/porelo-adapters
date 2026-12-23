@@ -38,13 +38,13 @@ final class ForgejoServiceScenes {
     private static final String DEPLOY_KEY =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234 host";
 
-    private static final String HEAD = "ddb2cdaa1ee183a0c5a021a6a9145a3b8a53a7cf";
+    static final String HEAD = "ddb2cdaa1ee183a0c5a021a6a9145a3b8a53a7cf";
 
     private static final String BASE = "80816f1cded6167373c9b41b162b5319de20eb20";
 
     private static final String SAID = "Superseded by a newer one.";
 
-    private static final String PROBE = "core/probe";
+    private static final String REPOSITORY = "fixture-org/fixture-repo";
 
     private static final OffsetDateTime CREATED = OffsetDateTime.parse("2026-12-05T19:50:00+01:00");
 
@@ -63,45 +63,58 @@ final class ForgejoServiceScenes {
 
     private static boolean pullRequests(final String name, final FakeForgejo forge) {
         switch (name) {
-            case "list-pull-requests-forgejo" -> forge.pulls(List.of(row(true)));
-            case "list-pull-requests-fork-gone-forgejo" -> forge.pulls(List.of(row(false)));
-            case "pull-request-origin-forgejo" ->
-                    forge.only(PROBE)
+            case "list-pull-requests" -> forge.pulls(List.of(row(true)));
+            case "list-pull-requests-fork-gone" -> forge.pulls(List.of(row(false)));
+            case "pull-request-origin" ->
+                    forge.only(REPOSITORY)
+                            .pull(11, originPull())
+                            .reviews(
+                                    List.of(
+                                            ForgejoConversation.review(1, "APPROVED"),
+                                            ForgejoConversation.review(2, "COMMENT")))
+                            .user(user(3, "fixture-reviewer"));
+            case "pull-request-not-approved" ->
+                    forge.only(REPOSITORY)
                             .pull(11, originPull())
                             .reviews(List.of())
                             .user(user(3, "fixture-reviewer"));
-            case "pull-request-of-from-forgejo" ->
-                    forge.only(PROBE)
-                            .repository(repository(PROBE, "main"))
+            case "pull-request-of-from" ->
+                    forge.only(REPOSITORY)
+                            .repository(repository(REPOSITORY, "main"))
                             .pulls(List.of(fromFork(3, "forker")));
-            case "pull-request-opened-fork-forgejo" ->
-                    forge.only(PROBE)
-                            .repository(repository(PROBE, "main"))
+            case "pull-request-opened-fork" ->
+                    forge.only(REPOSITORY)
+                            .repository(repository(REPOSITORY, "main"))
                             .pulls(List.of(fromFork(3, "someone-else")))
                             .expect("createPull", "forker:porelo/t into main titled Fix the login")
                             .created(numbered(1L));
-            case "pull-request-opened-renamed-fork-forgejo" ->
-                    forge.repository(repository(PROBE, "main"))
+            case "pull-request-opened-renamed-fork" ->
+                    forge.repository(repository(REPOSITORY, "main"))
                             .pulls(List.of(fromFork(3, "someone-else")))
                             .forks(
                                     List.of(
-                                            FakeForgejo.forkOf("someone-else/probe", PROBE),
-                                            FakeForgejo.forkOf("forker/probe-renamed", PROBE)))
+                                            FakeForgejo.forkOf(
+                                                    "someone-else/fixture-repo", REPOSITORY),
+                                            FakeForgejo.forkOf(
+                                                    "forker/fixture-repo-renamed", REPOSITORY)))
                             .branch("porelo/t", branch(SHA, "Fix the login"))
                             .expect("createPull", "forker:porelo/t into main titled Fix the login")
                             .created(numbered(1L));
-            case "pull-request-unforked-forgejo" ->
-                    forge.only(PROBE)
-                            .repository(repository(PROBE, "main"))
+            case "pull-request-unforked" ->
+                    forge.only(REPOSITORY)
+                            .repository(repository(REPOSITORY, "main"))
                             .pulls(List.of())
-                            .forks(List.of(FakeForgejo.forkOf("someone-else/probe", PROBE)));
-            case "close-pull-request-comment-forgejo" ->
+                            .forks(
+                                    List.of(
+                                            FakeForgejo.forkOf(
+                                                    "someone-else/fixture-repo", REPOSITORY)));
+            case "close-pull-request-comment" ->
                     commenting(forge).commentPosted(make(Comment.class, "body", SAID));
-            case "close-pull-request-comment-lost-answer-forgejo" ->
+            case "close-pull-request-comment-lost-answer" ->
                     commenting(forge)
                             .commentPosted(
                                     new FakeForgejo.Failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
-            case "close-pull-request-comment-posted-forgejo" ->
+            case "close-pull-request-comment-posted" ->
                     commenting(forge)
                             .issueComments(
                                     List.of(
@@ -111,52 +124,57 @@ final class ForgejoServiceScenes {
                                                     SAID,
                                                     "user",
                                                     user(3, "fixture-reviewer"))));
-            case "close-pull-request-closed-comment-forgejo" ->
+            case "close-pull-request-closed-comment" ->
                     forge.user(user(3, "fixture-reviewer")).pull(11, pull("closed"));
-            case "list-pull-requests-refused-forgejo" ->
+            case "list-pull-requests-refused" ->
                     forge.pulls(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "list-pull-requests-missing-forgejo" ->
+            case "list-pull-requests-missing" ->
                     forge.pulls(new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "close-pull-request-forgejo" ->
-                    forge.pull(11, pull("open")).closed(pull("closed"));
-            case "close-pull-request-lost-answer-forgejo" ->
+            case "close-pull-request" -> forge.pull(11, pull("open")).closed(pull("closed"));
+            case "close-pull-request-lost-answer" ->
                     forge.pull(11, pull("open"))
                             .closed(new FakeForgejo.Failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
-            case "fork-missing-forgejo" ->
+            case "fork-missing" ->
                     forge.user(user(3, "fixture-reviewer"))
                             .repository(
-                                    "fixture-reviewer/probe",
+                                    "fixture-reviewer/fixture-repo",
                                     new FakeForgejo.Failure(FailureKind.NOT_FOUND))
                             .forked(new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "fork-forgejo", "fork-rate-limited-forgejo", "fork-lost-answer-forgejo" ->
+            case "fork", "fork-rate-limited", "fork-lost-answer" ->
                     forge.user(user(3, "fixture-reviewer"))
                             .repository(
-                                    "fixture-reviewer/probe",
+                                    "fixture-reviewer/fixture-repo",
                                     new FakeForgejo.Failure(FailureKind.NOT_FOUND))
                             .forked(
                                     switch (name) {
-                                        case "fork-rate-limited-forgejo" ->
+                                        case "fork-rate-limited" ->
                                                 delayed(FailureKind.RATE_LIMITED);
-                                        case "fork-lost-answer-forgejo" ->
+                                        case "fork-lost-answer" ->
                                                 new FakeForgejo.Failure(
                                                         FailureKind.WRITE_OUTCOME_UNKNOWN);
-                                        default -> forkOf("fixture-reviewer/probe", "core/probe");
+                                        default ->
+                                                forkOf(
+                                                        "fixture-reviewer/fixture-repo",
+                                                        "fixture-org/fixture-repo");
                                     });
-            case "fork-existing-forgejo" ->
+            case "fork-existing" ->
                     forge.user(user(3, "fixture-reviewer"))
                             .repository(
-                                    "fixture-reviewer/probe",
-                                    forkOf("fixture-reviewer/probe", "core/probe"));
-            case "fork-renamed-forgejo" ->
+                                    "fixture-reviewer/fixture-repo",
+                                    forkOf(
+                                            "fixture-reviewer/fixture-repo",
+                                            "fixture-org/fixture-repo"));
+            case "fork-renamed" ->
                     forge.user(user(3, "fixture-reviewer"))
                             .forks(
                                     List.of(
                                             FakeForgejo.forkOf(
-                                                    "fixture-reviewer/probe-renamed", PROBE)));
-            case "close-pull-request-missing-forgejo" ->
+                                                    "fixture-reviewer/fixture-repo-renamed",
+                                                    REPOSITORY)));
+            case "close-pull-request-missing" ->
                     forge.pull(11, new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "close-pull-request-already-closed-forgejo" -> forge.pull(11, pull("closed"));
-            case "list-pull-requests-rate-limited-forgejo" ->
+            case "close-pull-request-already-closed" -> forge.pull(11, pull("closed"));
+            case "list-pull-requests-rate-limited" ->
                     forge.pulls(delayed(FailureKind.RATE_LIMITED));
             default -> {
                 return false;
@@ -180,7 +198,7 @@ final class ForgejoServiceScenes {
 
     private static boolean directory(final String name, final FakeForgejo forge) {
         switch (name) {
-            case "profile-forgejo" ->
+            case "profile" ->
                     forge.answer(
                             "profile:octo",
                             make(
@@ -191,19 +209,18 @@ final class ForgejoServiceScenes {
                                     "Octo Cat",
                                     "email",
                                     "octo@example.org"));
-            case "profile-missing-forgejo" ->
+            case "profile-missing" ->
                     forge.answer("profile:nobody", new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "profile-without-token-forgejo", "keys-signing-forgejo" -> {
+            case "profile-without-token", "keys-signing" -> {
                 // Refused before any request.
             }
-            case "keys-forgejo" ->
-                    forge.answer("plain:octo", List.of("ssh-ed25519 " + KEY + " laptop"));
-            case "keys-missing-forgejo" ->
+            case "keys" -> forge.answer("plain:octo", List.of("ssh-ed25519 " + KEY + " laptop"));
+            case "keys-missing" ->
                     forge.answer("plain:nobody", new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "membership-forgejo" -> forge.answer("permissions", permissions());
-            case "membership-missing-organization-forgejo" ->
+            case "membership" -> forge.answer("permissions", permissions());
+            case "membership-missing-organization" ->
                     forge.answer("permissions", new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "membership-none-forgejo" ->
+            case "membership-none" ->
                     forge.answer(
                             "permissions",
                             make(
@@ -216,12 +233,12 @@ final class ForgejoServiceScenes {
                                     false,
                                     "canWrite",
                                     false));
-            case "membership-refused-forgejo" ->
+            case "membership-refused" ->
                     forge.answer(
                             "permissions", new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "reach-refused-forgejo" ->
+            case "reach-refused" ->
                     forge.user(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "reach-missing-forgejo" ->
+            case "reach-missing" ->
                     forge.user(user(7, "me"))
                             .answer("permissions", permissions())
                             .answer(
@@ -231,21 +248,20 @@ final class ForgejoServiceScenes {
                                             "token does not have at least one of required"
                                                     + " scope(s): [write:organization]"))
                             .repository(repository("acme/app", "main"));
-            case "profile-refused-forgejo" ->
+            case "profile-refused" ->
                     forge.answer(
                             "profile:octo",
                             new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "keys-refused-forgejo" ->
+            case "keys-refused" ->
                     forge.answer(
                             "keys:octo", new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "repositories-second-page-forgejo" ->
-                    forge.answer("repositories", manyRepositories(51));
-            case "reach-forgejo" ->
+            case "repositories-second-page" -> forge.answer("repositories", manyRepositories(51));
+            case "reach" ->
                     forge.user(user(7, "me"))
                             .answer("permissions", permissions())
                             .answer("organization", make(Organization.class))
                             .repository(repository("acme/app", "main"));
-            case "reachable-forgejo", "reachable-search-forgejo" ->
+            case "reachable", "reachable-search" ->
                     forge.answer(
                             "reachable",
                             List.of(
@@ -277,7 +293,7 @@ final class ForgejoServiceScenes {
                                             true,
                                             "_private",
                                             false)));
-            case "reachable-second-page-forgejo" ->
+            case "reachable-second-page" ->
                     forge.answer(
                             "reachable",
                             java.util.stream.IntStream.rangeClosed(1, 51)
@@ -291,13 +307,19 @@ final class ForgejoServiceScenes {
                                                             "https://git.example/acme/repo-"
                                                                     + each
                                                                     + ".git",
+                                                            "sshUrl",
+                                                            "git@git.example:acme/repo-"
+                                                                    + each
+                                                                    + ".git",
+                                                            "defaultBranch",
+                                                            "main",
                                                             "_private",
                                                             false))
                                     .toList());
-            case "reachable-refused-forgejo" ->
+            case "reachable-refused" ->
                     forge.answer(
                             "reachable", new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "repositories-forgejo" ->
+            case "repositories" ->
                     forge.answer(
                             "repositories",
                             List.of(
@@ -310,21 +332,21 @@ final class ForgejoServiceScenes {
                                             "https://origin.example/acme/mirror",
                                             "mirror",
                                             true)));
-            case "repositories-missing-forgejo" ->
+            case "repositories-missing" ->
                     forge.answer("repositories", new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "revision-forgejo" ->
+            case "revision" ->
                     forge.answer(
                             "commits:fixture-org/fixture-repo",
                             List.of(make(Commit.class, "sha", SHA)));
-            case "revision-empty-forgejo" ->
+            case "revision-empty" ->
                     forge.answer(
                             "commits:fixture-org/fixture-repo",
                             ForgejoException.refused(409, "Git Repository is empty."));
-            case "revision-missing-forgejo" ->
+            case "revision-missing" ->
                     forge.answer(
                             "commits:fixture-org/fixture-repo",
                             new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "revision-rate-limited-forgejo" ->
+            case "revision-rate-limited" ->
                     forge.answer(
                             "commits:fixture-org/fixture-repo", delayed(FailureKind.RATE_LIMITED));
             default -> {
@@ -336,39 +358,39 @@ final class ForgejoServiceScenes {
 
     private static boolean admin(final String name, final FakeForgejo forge) {
         switch (name) {
-            case "deploy-keys-forgejo" ->
+            case "deploy-keys" ->
                     forge.deployKeyPages(
                             page ->
                                     new Page<DeployKey>(
                                             page == 1 ? List.of(held(5)) : List.of(), false));
-            case "deploy-keys-refused-forgejo" ->
+            case "deploy-keys-refused" ->
                     forge.deployKeyPages(
                             page -> new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "deploy-keys-missing-forgejo" ->
+            case "deploy-keys-missing" ->
                     forge.deployKeyPages(page -> new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "deploy-keys-rate-limited-forgejo" ->
+            case "deploy-keys-rate-limited" ->
                     forge.deployKeyPages(page -> delayed(FailureKind.RATE_LIMITED));
-            case "add-deploy-key-existing-forgejo" ->
+            case "add-deploy-key-existing" ->
                     forge.deployKeyPages(
                             page ->
                                     new Page<DeployKey>(
                                             page == 1 ? List.of(held(5)) : List.of(), false));
-            case "remove-deploy-key-already-gone-forgejo" ->
+            case "remove-deploy-key-already-gone" ->
                     forge.deletedKey(new FakeForgejo.Failure(FailureKind.NOT_FOUND));
-            case "create-repository-existing-forgejo" -> existing(forge, true, List.of());
-            case "add-deploy-key-forgejo" -> forge.addedKey(held(77));
-            case "add-deploy-key-lost-answer-forgejo" ->
+            case "create-repository-existing" -> existing(forge, true, List.of());
+            case "add-deploy-key" -> forge.addedKey(held(100));
+            case "add-deploy-key-lost-answer" ->
                     forge.addedKey(new FakeForgejo.Failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
-            case "remove-deploy-key-forgejo" -> {
+            case "remove-deploy-key" -> {
                 // The fake deletes any key.
             }
-            case "create-repository-forgejo" ->
+            case "create-repository" ->
                     forge.repository(new FakeForgejo.Failure(FailureKind.NOT_FOUND))
                             .createdRepository(repository("fixture-org/fixture-new", "main"), null);
-            case "create-repository-other-visibility-forgejo" -> existing(forge, false, List.of());
-            case "create-repository-not-empty-forgejo" ->
+            case "create-repository-other-visibility" -> existing(forge, false, List.of());
+            case "create-repository-not-empty" ->
                     existing(forge, true, List.of(make(Commit.class, "sha", SHA)));
-            case "create-repository-missing-organization-forgejo" ->
+            case "create-repository-missing-organization" ->
                     forge.repository(new FakeForgejo.Failure(FailureKind.NOT_FOUND))
                             .createdRepository(
                                     new FakeForgejo.Failure(FailureKind.NOT_FOUND), null);
@@ -459,9 +481,9 @@ final class ForgejoServiceScenes {
         return make(
                 Repository.class,
                 "fullName",
-                owner + "/probe",
+                owner + "/fixture-repo",
                 "htmlUrl",
-                "https://forge.example/" + owner + "/probe",
+                "https://forge.example/" + owner + "/fixture-repo",
                 "owner",
                 user(2, owner));
     }
@@ -481,7 +503,7 @@ final class ForgejoServiceScenes {
     }
 
     /** Pull request 11 as someone opened it from a branch of the repository itself. */
-    private static PullRequest originPull() {
+    static PullRequest originPull() {
         return make(
                 PullRequest.class,
                 "number",
@@ -506,7 +528,7 @@ final class ForgejoServiceScenes {
                         "sha",
                         HEAD,
                         "repo",
-                        headRepository("core")),
+                        headRepository("fixture-org")),
                 "base",
                 make(PRBranchInfo.class, "ref", "main", "sha", BASE));
     }

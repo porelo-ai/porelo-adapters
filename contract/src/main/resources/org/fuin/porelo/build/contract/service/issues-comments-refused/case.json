@@ -1,0 +1,14 @@
+{
+  "service": "issues",
+  "method": "Comments",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "issue": "fixture-org/fixture-repo#1"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {
+      "message": "{{message}}"
+    }
+  }
+}

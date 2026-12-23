@@ -1,0 +1,14 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "parameters": {
+    "login": "octo"
+  },
+  "expected": {
+    "answer": {
+      "login": "octo",
+      "name": "Octo Cat",
+      "email": "octo@example.org"
+    }
+  }
+}

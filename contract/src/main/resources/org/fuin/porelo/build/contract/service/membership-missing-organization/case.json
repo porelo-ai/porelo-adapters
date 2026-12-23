@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "error": "NoSuchOrganization",
+    "fields": {}
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "parameters": {
+    "login": "octo",
+    "kind": "authentication"
+  },
+  "expected": {
+    "outcomes": {
+      "refused": {
+        "error": "CredentialRefused",
+        "fields": {}
+      },
+      "token-unused": {
+        "answer": {
+          "keys": [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlyKeyBytes0123456789abcdefghijklmnop"
+          ]
+        }
+      }
+    }
+  }
+}

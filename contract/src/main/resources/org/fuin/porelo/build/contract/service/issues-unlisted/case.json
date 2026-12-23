@@ -1,0 +1,42 @@
+{
+  "service": "issues",
+  "method": "Unlisted",
+  "parameters": {
+    "board": "{{web}}/{{board}}"
+  },
+  "expected": {
+    "answer": {
+      "issues": [
+        {
+          "ref": "fixture-org/fixture-repo#2",
+          "number": 2,
+          "url": "{{web}}/fixture-org/fixture-repo/issues/2",
+          "scope": "{{web}}/fixture-org/fixture-repo",
+          "version": "{{opaque}}",
+          "updated": "2026-11-30T08:15:00Z",
+          "created": "2026-11-20T07:45:00Z",
+          "author": {
+            "name": "alice",
+            "standing": "owner"
+          },
+          "title": "Sort the list",
+          "body": "Body",
+          "type": "Task",
+          "open": true,
+          "assignees": [],
+          "labels": [],
+          "children": [],
+          "blockedBy": [],
+          "onBoard": false,
+          "archived": false,
+          "movesTo": [],
+          "fields": {},
+          "fieldsSet": {}
+        }
+      ],
+      "failed": {},
+      "read": 1,
+      "continues": false
+    }
+  }
+}

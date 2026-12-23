@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "withoutToken": true,
+  "parameters": {
+    "login": "nobody",
+    "kind": "authentication"
+  },
+  "expected": {
+    "error": "NoSuchAccount",
+    "fields": {}
+  }
+}

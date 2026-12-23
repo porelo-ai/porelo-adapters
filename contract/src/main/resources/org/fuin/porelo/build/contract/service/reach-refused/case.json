@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "Reach",
+  "parameters": {
+    "organization": "acme",
+    "repository": "app"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

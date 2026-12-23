@@ -1,0 +1,11 @@
+{
+  "method": "Close",
+  "parameters": {
+    "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11",
+    "comment": "Superseded by a newer one."
+  },
+  "writes": [],
+  "expected": {
+    "answer": {}
+  }
+}

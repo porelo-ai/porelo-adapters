@@ -1,0 +1,24 @@
+{
+  "service": "issues",
+  "method": "Comments",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "issue": "fixture-org/fixture-repo#1"
+  },
+  "expected": {
+    "answer": {
+      "comments": [
+        {
+          "ref": "7",
+          "author": {
+            "name": "octo",
+            "standing": "none"
+          },
+          "written": "2026-12-01T10:00:00Z",
+          "text": "Seen here too."
+        }
+      ],
+      "continues": false
+    }
+  }
+}

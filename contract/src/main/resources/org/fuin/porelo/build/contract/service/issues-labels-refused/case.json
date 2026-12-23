@@ -1,0 +1,14 @@
+{
+  "service": "issues",
+  "method": "Labels",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "scope": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {
+      "message": "{{message}}"
+    }
+  }
+}

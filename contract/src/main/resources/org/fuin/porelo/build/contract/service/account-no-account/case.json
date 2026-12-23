@@ -1,0 +1,8 @@
+{
+  "method": "Account",
+  "parameters": {},
+  "expected": {
+    "error": "NoAccount",
+    "fields": {}
+  }
+}

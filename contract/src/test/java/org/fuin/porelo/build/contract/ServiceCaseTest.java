@@ -1,11 +1,17 @@
 package org.fuin.porelo.build.contract;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.assertj.core.api.InstanceOfAssertFactories;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 
 class ServiceCaseTest {
@@ -45,214 +51,194 @@ class ServiceCaseTest {
                 .isEqualTo("comments");
     }
 
+    /** Harm: a case kept for one forge alone never asks the adapter of a further one. */
     @Test
-    void everyPublishedServiceCaseIsRegistered() throws Exception {
+    void noPublishedCaseNamesAForge() throws Exception {
         final List<ServiceCase> cases = ServiceCase.all();
+        assertThat(cases).as("the published service cases").isNotEmpty();
         assertThat(cases)
-                .as("publishing a case must also register the guard for consuming adapters")
-                .extracting(ServiceCase::name)
-                .containsExactly(
-                        "comments-lines",
-                        "comments-pending",
-                        "comments-held-bidi",
-                        "comments-held-zero-width",
-                        "comments-cut-off",
-                        "comments-outside-profile",
-                        "post-line",
-                        "post-mention",
-                        "post-suggestion",
-                        "post-bidi",
-                        "post-zero-width",
-                        "post-general",
-                        "post-file",
-                        "post-other-pull-request",
-                        "post-lost-answer",
-                        "resolve-open",
-                        "resolve-already-resolved",
-                        "resolve-unknown-complete",
-                        "resolve-unknown-partial",
-                        "resolve-lost-answer",
-                        "token-refused",
-                        "token-error",
-                        "pull-request-opened",
-                        "pull-request-open",
-                        "pull-request-refused",
-                        "pull-request-opened-github",
-                        "pull-request-open-github",
-                        "pull-request-refused-github",
-                        "sign-in-github",
-                        "sign-in-github-no-client",
-                        "account-github",
-                        "account-refused-github",
-                        "account-no-account-github",
-                        "sign-in-forgejo",
-                        "sign-in-forgejo-no-client",
-                        "sign-in-refused-github",
-                        "sign-in-refused-forgejo",
-                        "account-forgejo",
-                        "account-refused-forgejo",
-                        "account-no-account-forgejo",
-                        "list-pull-requests-github",
-                        "list-pull-requests-refused-github",
-                        "list-pull-requests-missing-github",
-                        "close-pull-request-github",
-                        "close-pull-request-lost-answer-github",
-                        "fork-github",
-                        "fork-rate-limited-github",
-                        "fork-missing-github",
-                        "list-pull-requests-forgejo",
-                        "list-pull-requests-refused-forgejo",
-                        "list-pull-requests-missing-forgejo",
-                        "close-pull-request-forgejo",
-                        "close-pull-request-lost-answer-forgejo",
-                        "fork-forgejo",
-                        "fork-rate-limited-forgejo",
-                        "fork-missing-forgejo",
-                        "profile-github",
-                        "profile-forgejo",
-                        "profile-missing-github",
-                        "profile-missing-forgejo",
-                        "profile-without-token-github",
-                        "profile-without-token-forgejo",
-                        "keys-github",
-                        "keys-forgejo",
-                        "keys-signing-github",
-                        "keys-signing-forgejo",
-                        "keys-missing-github",
-                        "keys-missing-forgejo",
-                        "membership-github",
-                        "membership-forgejo",
-                        "membership-refused-github",
-                        "membership-refused-forgejo",
-                        "reach-github",
-                        "reach-forgejo",
-                        "installation-github",
-                        "repositories-forgejo",
-                        "repositories-missing-forgejo",
-                        "revision-github",
-                        "revision-forgejo",
-                        "revision-missing-github",
-                        "revision-missing-forgejo",
-                        "revision-rate-limited-github",
-                        "revision-rate-limited-forgejo",
-                        "deploy-keys-github",
-                        "deploy-keys-forgejo",
-                        "deploy-keys-refused-github",
-                        "deploy-keys-refused-forgejo",
-                        "deploy-keys-missing-github",
-                        "deploy-keys-missing-forgejo",
-                        "deploy-keys-rate-limited-github",
-                        "deploy-keys-rate-limited-forgejo",
-                        "add-deploy-key-github",
-                        "add-deploy-key-forgejo",
-                        "add-deploy-key-lost-answer-github",
-                        "add-deploy-key-lost-answer-forgejo",
-                        "remove-deploy-key-github",
-                        "remove-deploy-key-forgejo",
-                        "create-repository-github",
-                        "create-repository-forgejo",
-                        "create-repository-other-visibility-github",
-                        "create-repository-other-visibility-forgejo",
-                        "create-repository-not-empty-github",
-                        "create-repository-not-empty-forgejo",
-                        "create-repository-missing-organization-github",
-                        "create-repository-missing-organization-forgejo",
-                        "fork-lost-answer-github",
-                        "fork-existing-github",
-                        "fork-renamed-github",
-                        "close-pull-request-missing-github",
-                        "close-pull-request-already-closed-github",
-                        "list-pull-requests-rate-limited-github",
-                        "membership-missing-organization-github",
-                        "membership-none-github",
-                        "reach-refused-github",
-                        "reach-missing-github",
-                        "revision-empty-github",
-                        "add-deploy-key-existing-github",
-                        "remove-deploy-key-already-gone-github",
-                        "create-repository-existing-github",
-                        "fork-lost-answer-forgejo",
-                        "fork-existing-forgejo",
-                        "fork-renamed-forgejo",
-                        "close-pull-request-missing-forgejo",
-                        "close-pull-request-already-closed-forgejo",
-                        "list-pull-requests-rate-limited-forgejo",
-                        "membership-missing-organization-forgejo",
-                        "membership-none-forgejo",
-                        "reach-refused-forgejo",
-                        "reach-missing-forgejo",
-                        "revision-empty-forgejo",
-                        "add-deploy-key-existing-forgejo",
-                        "remove-deploy-key-already-gone-forgejo",
-                        "create-repository-existing-forgejo",
-                        "profile-refused-forgejo",
-                        "keys-refused-forgejo",
-                        "installation-none-github",
-                        "repositories-second-page-forgejo",
-                        "pull-request-origin-github",
-                        "list-pull-requests-fork-gone-github",
-                        "pull-request-of-from-github",
-                        "pull-request-opened-fork-github",
-                        "pull-request-opened-renamed-fork-github",
-                        "pull-request-unforked-github",
-                        "close-pull-request-comment-github",
-                        "close-pull-request-comment-posted-github",
-                        "close-pull-request-closed-comment-github",
-                        "close-pull-request-comment-lost-answer-github",
-                        "pull-request-origin-forgejo",
-                        "list-pull-requests-fork-gone-forgejo",
-                        "pull-request-of-from-forgejo",
-                        "pull-request-opened-fork-forgejo",
-                        "pull-request-opened-renamed-fork-forgejo",
-                        "pull-request-unforked-forgejo",
-                        "close-pull-request-comment-forgejo",
-                        "close-pull-request-comment-posted-forgejo",
-                        "close-pull-request-closed-comment-forgejo",
-                        "close-pull-request-comment-lost-answer-forgejo",
-                        "reachable-github",
-                        "reachable-search-github",
-                        "reachable-refused-github",
-                        "reachable-second-page-github",
-                        "reachable-forgejo",
-                        "reachable-search-forgejo",
-                        "reachable-refused-forgejo",
-                        "reachable-second-page-forgejo");
-        assertThat(cases)
-                .as("a case holds no forge exchange: a faked client answers it")
-                .allSatisfy(test -> assertThat(test.forge()).isIn("github", "forgejo"));
-        assertThat(cases)
-                .as("a case names the review, directory, administration or issues service")
+                .as("each case as every adapter is asked it")
                 .allSatisfy(
-                        test ->
-                                assertThat(test.service())
-                                        .isIn("review", "directory", "admin", "issues"));
-        assertThat(cases)
-                .as("every function of the new services has a case, for each forge")
-                .extracting(ServiceCase::forge, ServiceCase::function)
-                .contains(
-                        tuple("github", "list"),
-                        tuple("github", "close"),
-                        tuple("github", "fork"),
-                        tuple("github", "profile"),
-                        tuple("github", "keys"),
-                        tuple("github", "membership"),
-                        tuple("github", "reach"),
-                        tuple("github", "reachable"),
-                        tuple("github", "installation"),
-                        tuple("github", "revision"),
-                        tuple("github", "deploy-keys"),
-                        tuple("github", "repository-create"),
-                        tuple("forgejo", "list"),
-                        tuple("forgejo", "close"),
-                        tuple("forgejo", "fork"),
-                        tuple("forgejo", "profile"),
-                        tuple("forgejo", "keys"),
-                        tuple("forgejo", "membership"),
-                        tuple("forgejo", "reach"),
-                        tuple("forgejo", "reachable"),
-                        tuple("forgejo", "repositories"),
-                        tuple("forgejo", "revision"),
-                        tuple("forgejo", "deploy-keys"),
-                        tuple("forgejo", "repository-create"));
+                        each ->
+                                assertThat(each.toString().toLowerCase(Locale.ROOT))
+                                        .doesNotContain("github", "forgejo"));
+    }
+
+    /**
+     * Harm: a function the describe names but no case asks passes as tested, so an adapter ships it
+     * broken.
+     */
+    @Test
+    void aDescribedFunctionWithoutACaseIsNamed() throws Exception {
+        final AdapterDescription declared =
+                AdapterDescription.of(
+                        "third",
+                        List.of("https://<host>/"),
+                        AdapterDescription.Service.of(
+                                ForgeContracts.REVIEW, List.of("token"), "read", "merge"),
+                        AdapterDescription.Service.of(
+                                ForgeContracts.BUILD, List.of("token"), "read-status", "read-log"));
+        assertThat(ServiceCase.uncovered(declared, ServiceCase.all()))
+                .as("merge is described and no case asks it; the build cases ask the build's")
+                .containsExactly("review merge");
+        assertThat(
+                        ServiceCase.uncovered(
+                                declared,
+                                ServiceCase.all().stream()
+                                        .filter(each -> !each.function().equals("read"))
+                                        .toList()))
+                .as("a function whose last case is gone")
+                .containsExactly("review read", "review merge");
+    }
+
+    /**
+     * Harm: a further forge's test leaves a value out, or keeps one for a case that no longer asks
+     * it, and the case then holds the adapter to something else than it reads.
+     */
+    @Test
+    void aValueMissingOrNotAskedForFailsTheCase() throws Exception {
+        final ServiceCase refused = named("sign-in-refused");
+        assertThatThrownBy(() -> refused.with(ServiceValues.NONE))
+                .as("the case names {{api}}")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("[api]");
+        assertThatThrownBy(
+                        () -> refused.with(ServiceValues.of(Map.of("api", "api/v9", "pulls", "p"))))
+                .as("the case names no {{pulls}}")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("[api, pulls]");
+        assertThat(refused.with(ServiceValues.of(Map.of("api", "api/v9"))).parameters())
+                .as("the value stands in the question")
+                .containsEntry("api", "{{web}}/api/v9/");
+    }
+
+    /**
+     * Harm: the adapter of a further forge passes the suite although its test never said what its
+     * forge decides.
+     */
+    @Test
+    void aThirdAdapterWithoutValuesFailsTheCasesThatAskForThem() throws Exception {
+        final AdapterContract third =
+                new AdapterContract(ServiceCaseTest.class, "third") {
+                    @Override
+                    protected AdapterDescription declared() {
+                        return AdapterDescription.of(
+                                "third",
+                                List.of("https://<host>/"),
+                                AdapterDescription.Service.of(
+                                        ForgeContracts.REVIEW, List.of("token"), "sign-in"));
+                    }
+
+                    @Override
+                    protected Object expectedBuildAnswer(final String name) {
+                        throw new IllegalStateException("no build case is asked here");
+                    }
+
+                    @Override
+                    protected ServiceValues serviceValues(final String name) {
+                        return ServiceValues.NONE;
+                    }
+                };
+        final List<DynamicTest> tests = third.everyAdapterAnswersTheServiceContracts().toList();
+        assertThat(tests)
+                .as("the cases of the one described function")
+                .extracting(DynamicTest::getDisplayName)
+                .containsExactlyInAnyOrder("sign-in", "sign-in-no-client", "sign-in-refused");
+        for (final DynamicTest test : tests) {
+            assertThatThrownBy(() -> test.getExecutable().execute())
+                    .as("%s without its values", test.getDisplayName())
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessageContaining("the adapter's test");
+        }
+    }
+
+    /** Harm: a value that is a placeholder of the suite's makes any answer pass. */
+    @Test
+    void aValueThatIsAPlaceholderItselfFailsTheCase() throws Exception {
+        final ServiceCase refused = named("sign-in-refused");
+        assertThatThrownBy(() -> refused.with(ServiceValues.of(Map.of("api", "{{message}}"))))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("placeholder");
+    }
+
+    /** Harm: an adapter is held to another forge's outcome, or to none. */
+    @Test
+    void aCaseOfSeveralOutcomesHoldsTheOneTheTestNames() throws Exception {
+        final ServiceCase signing = named("keys-signing");
+        assertThatThrownBy(() -> signing.with(ServiceValues.NONE))
+                .as("no outcome named")
+                .isInstanceOf(AssertionError.class);
+        assertThatThrownBy(() -> signing.with(ServiceValues.NONE.outcome("guessed")))
+                .as("an outcome the case does not list")
+                .isInstanceOf(AssertionError.class);
+        assertThatThrownBy(() -> named("keys").with(ServiceValues.NONE.outcome("answered")))
+                .as("an outcome named for a case that has one alone")
+                .isInstanceOf(AssertionError.class);
+        assertThat(signing.with(ServiceValues.NONE.outcome("unsupported")).expected().error())
+                .isEqualTo("NotSupported");
+    }
+
+    /** Harm: a forge whose tracker takes other lengths cannot be held to the suite at all. */
+    @Test
+    void aValueMayBeAListOrAnObjectWhereItsPlaceholderStandsAlone() throws Exception {
+        final Map<String, Object> values =
+                Map.of(
+                        "board", "boards/1",
+                        "capabilities", List.of("rank"),
+                        "limits", Map.of("title", 80));
+        final Object schema =
+                named("issues-schema")
+                        .with(ServiceValues.of(values))
+                        .expected()
+                        .fields()
+                        .get("schema");
+        assertThat(schema)
+                .asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("capabilities", List.of("rank"))
+                .extractingByKey("limits", InstanceOfAssertFactories.MAP)
+                .extractingByKey("title")
+                .as("a number as the suite reads an answer's")
+                .isEqualTo(Json.parseExact("80"));
+        assertThatThrownBy(
+                        () ->
+                                named("issues-schema")
+                                        .with(
+                                                ServiceValues.of(
+                                                        with(
+                                                                values,
+                                                                "capabilities",
+                                                                List.of("{{opaque}}")))))
+                .as("a placeholder within a list")
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("placeholder");
+        assertThatThrownBy(
+                        () ->
+                                named("issues-schema")
+                                        .with(ServiceValues.of(with(values, "board", 1))))
+                .as("a number as part of a text")
+                .isInstanceOf(AssertionError.class);
+    }
+
+    /** Harm: an adapter that says it looked first sends the write all the same and passes. */
+    @Test
+    void anOutcomeReachedBeforeAnyWriteAllowsNone() throws Exception {
+        final ServiceCase unknown = named("reply-unknown-thread");
+        final ServiceValues pulls = ServiceValues.of(Map.of("pulls", "pull"));
+        assertThat(unknown.with(pulls.outcome("sent")).writes()).containsExactly("reply");
+        assertThat(unknown.with(pulls.outcome("looked-up")).writes()).isEmpty();
+    }
+
+    private static Map<String, Object> with(
+            final Map<String, Object> values, final String name, final Object value) {
+        final Map<String, Object> changed = new HashMap<>(values);
+        changed.put(name, value);
+        return changed;
+    }
+
+    private static ServiceCase named(final String name) throws Exception {
+        return ServiceCase.all().stream()
+                .filter(each -> each.name().equals(name))
+                .findFirst()
+                .orElseThrow();
     }
 }

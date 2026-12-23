@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -63,6 +64,17 @@ public final class FakeGitHubProjects implements GitHubProjects {
      */
     public volatile @Nullable Consumer<FakeGitHub.Call> beforeAnswer;
 
+    /** The calls that change GitHub. */
+    private static final Set<String> WRITES =
+            Set.of(
+                    "changeIssues",
+                    "changeIssuesReadBack",
+                    "setFieldValues",
+                    "addProjectItems",
+                    "deleteProjectItems",
+                    "closeIssues",
+                    "reopenIssues");
+
     private void asked(final String method, final String token, final @Nullable Object... args) {
         final FakeGitHub.Call call =
                 new FakeGitHub.Call(method, token, "", "", Arrays.asList(args));
@@ -70,6 +82,9 @@ public final class FakeGitHubProjects implements GitHubProjects {
             calls.add(call);
             reads.add(new Read(method, token, Arrays.asList(args)));
             guard.check(token, "", "");
+            if (WRITES.contains(method)) {
+                FakedCase.wrote("changeIssue");
+            }
         }
         final @Nullable Consumer<FakeGitHub.Call> hook = beforeAnswer;
         if (hook != null) {

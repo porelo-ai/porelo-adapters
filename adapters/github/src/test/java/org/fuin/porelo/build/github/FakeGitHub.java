@@ -285,6 +285,10 @@ public final class FakeGitHub implements GitHub {
         }
         if (WRITES.contains(method)) {
             FakedCase.wrote(method);
+        } else if (method.equals("createReviewComment")) {
+            FakedCase.wrote("openThread");
+        } else if (method.equals("replyReviewComment")) {
+            FakedCase.wrote("reply");
         }
         guard.check(token, owner, repo);
         final @Nullable Consumer<Call> hook = beforeAnswer;

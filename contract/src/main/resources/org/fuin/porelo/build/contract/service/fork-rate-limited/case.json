@@ -1,0 +1,15 @@
+{
+  "method": "Fork",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo"
+  },
+  "writes": [
+    "fork"
+  ],
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

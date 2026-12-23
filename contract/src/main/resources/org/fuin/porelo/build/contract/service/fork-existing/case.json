@@ -1,0 +1,13 @@
+{
+  "method": "Fork",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo"
+  },
+  "writes": [],
+  "expected": {
+    "answer": {
+      "repository": "{{web}}/fixture-reviewer/fixture-repo",
+      "forked": false
+    }
+  }
+}

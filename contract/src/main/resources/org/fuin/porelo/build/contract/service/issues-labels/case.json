@@ -1,0 +1,19 @@
+{
+  "service": "issues",
+  "method": "Labels",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "scope": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "answer": {
+      "labels": [
+        {
+          "name": "bug",
+          "color": "d73a4a",
+          "description": "It fails"
+        }
+      ]
+    }
+  }
+}

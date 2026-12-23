@@ -1,0 +1,10 @@
+{
+  "service": "directory",
+  "method": "Installation",
+  "parameters": {},
+  "expected": {
+    "answer": {
+      "seesRepositories": true
+    }
+  }
+}

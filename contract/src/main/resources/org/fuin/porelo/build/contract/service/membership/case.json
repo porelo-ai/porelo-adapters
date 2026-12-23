@@ -1,0 +1,13 @@
+{
+  "service": "directory",
+  "method": "Membership",
+  "parameters": {
+    "organization": "acme",
+    "login": "ann"
+  },
+  "expected": {
+    "answer": {
+      "role": "owner"
+    }
+  }
+}

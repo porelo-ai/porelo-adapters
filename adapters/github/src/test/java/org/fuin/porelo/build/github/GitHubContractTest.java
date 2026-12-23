@@ -5,11 +5,13 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.build.contract.ServiceValues;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -18,6 +20,55 @@ import org.junit.jupiter.api.Test;
 
 /** Exercises GitHub's adapter as an installed executable on the fakes of each published case. */
 class GitHubContractTest extends AdapterContract {
+
+    /** The cases that name a pull request's address and differ in nothing else. */
+    private static final Set<String> PULL_ADDRESSES =
+            Set.of(
+                    "close-pull-request",
+                    "close-pull-request-already-closed",
+                    "close-pull-request-closed-comment",
+                    "close-pull-request-comment",
+                    "close-pull-request-comment-lost-answer",
+                    "close-pull-request-comment-posted",
+                    "close-pull-request-lost-answer",
+                    "close-pull-request-missing",
+                    "comments-cut-off",
+                    "comments-held-bidi",
+                    "comments-held-zero-width",
+                    "comments-lines",
+                    "comments-pending",
+                    "list-pull-requests",
+                    "list-pull-requests-fork-gone",
+                    "post-bidi",
+                    "post-file",
+                    "post-general",
+                    "post-line",
+                    "post-lost-answer",
+                    "post-mention",
+                    "post-other-pull-request",
+                    "post-suggestion",
+                    "post-zero-width",
+                    "pull-request-not-approved",
+                    "pull-request-of-from",
+                    "pull-request-open",
+                    "pull-request-opened",
+                    "pull-request-opened-fork",
+                    "pull-request-opened-renamed-fork",
+                    "pull-request-origin",
+                    "reply",
+                    "reply-lost-answer",
+                    "reply-unknown-thread",
+                    "resolve-already-resolved",
+                    "resolve-lost-answer",
+                    "resolve-open",
+                    "resolve-unknown-complete",
+                    "resolve-unknown-partial",
+                    "token-error",
+                    "token-refused");
+
+    private static final String BOARD = "orgs/fixture-org/projects/1";
+
+    private static final ServiceValues PULLS = ServiceValues.of(Map.of("pulls", "pull"));
 
     GitHubContractTest() {
         super(GitHubFakedAdapter.class, "github");
@@ -90,6 +141,54 @@ class GitHubContractTest extends AdapterContract {
                                 List.of(
                                         new ForgeFacts.KnownHost(
                                                 "githubusercontent.com", "GitHub"))));
+    }
+
+    @Override
+    protected ServiceValues serviceValues(final String name) {
+        return switch (name) {
+            case "keys-signing" -> ServiceValues.NONE.outcome("answered");
+            case "profile-without-token" -> ServiceValues.NONE.outcome("open");
+            // GitHub reads both without the token, so one it would refuse changes nothing.
+            case "profile-refused", "keys-refused" -> ServiceValues.NONE.outcome("token-unused");
+            case "reachable", "reachable-search" -> ServiceValues.NONE.outcome("named");
+            case "comments-span" -> PULLS.outcome("lines");
+            case "comments-outside-profile" -> PULLS.outcome("left-out");
+            case "post-lines" -> PULLS.outcome("written");
+            case "sign-in", "sign-in-no-client" ->
+                    ServiceValues.of(Map.of("authorization", "login/device/code", "scopes", ""))
+                            .outcome("device");
+            case "sign-in-refused" -> ServiceValues.of(Map.of("api", "api/v3"));
+            case "reach", "reach-missing" ->
+                    ServiceValues.of(
+                            Map.of(
+                                    "members", "Members: Read",
+                                    "administration", "Administration: Read and write",
+                                    "contents", "Contents: Read and write",
+                                    "workflows", "Workflows: Read and write"));
+            case "issues-schema" ->
+                    ServiceValues.of(
+                            Map.of(
+                                    "board",
+                                    BOARD,
+                                    "capabilities",
+                                    List.of(
+                                            "issueTypes",
+                                            "severalAssignees",
+                                            "closeReasons",
+                                            "parents",
+                                            "childOrder",
+                                            "blockers",
+                                            "rank",
+                                            "unlisted",
+                                            "labelList",
+                                            "labelEdit"),
+                                    "limits",
+                                    Map.of("title", 256, "body", 65_536, "comment", 65_536)));
+            case "reply-unknown-thread" -> PULLS.outcome("sent");
+            case String issues when issues.startsWith("issues-") ->
+                    ServiceValues.of(Map.of("board", BOARD));
+            default -> PULL_ADDRESSES.contains(name) ? PULLS : ServiceValues.NONE;
+        };
     }
 
     /** The answer the case's scene holds. */

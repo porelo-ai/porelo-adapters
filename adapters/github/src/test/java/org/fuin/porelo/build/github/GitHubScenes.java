@@ -101,7 +101,10 @@ public final class GitHubScenes {
         if (expected != NONE) {
             return new Scene(clients, expected);
         }
-        if (!GitHubServiceScenes.apply(name, clients)) {
+        if (name.startsWith("issues-")) {
+            // Its board is set up by the scenes beside the tracker.
+            rest.guard.repository = null;
+        } else if (!GitHubServiceScenes.apply(name, clients)) {
             review(name, clients, token == null ? "" : token);
         }
         return new Scene(clients, null);
@@ -537,6 +540,11 @@ public final class GitHubScenes {
         final FakeGitHubThreads threads = clients.threads;
         rest.guard.repository = "fixture-org/fixture-repo";
         final Conversations conversation = Conversations.sample();
+        if (!name.equals("comments-span")) {
+            // On one line, which every forge can show; a thread over several has its own case.
+            onOneLine(conversation.note(101));
+            onOneLine(conversation.note(102));
+        }
         switch (name) {
             case "comments-pending" -> {
                 final Conversations.Note mine =
@@ -567,6 +575,27 @@ public final class GitHubScenes {
                     rest.failing.put(
                             "createReviewComment",
                             failure(FailureKind.WRITE_OUTCOME_UNKNOWN, null));
+            case "reply" ->
+                    rest.beforeAnswer =
+                            call -> {
+                                if (call.method().equals("replyReviewComment")
+                                        && !call.arguments().contains(101L)) {
+                                    throw failure(FailureKind.NOT_FOUND, null);
+                                }
+                            };
+            case "post-lines" ->
+                    rest.beforeAnswer =
+                            call -> {
+                                if (call.method().equals("createReviewComment")
+                                        && !call.arguments().containsAll(List.of(10, 12))) {
+                                    throw failure(FailureKind.REFUSED, null);
+                                }
+                            };
+            case "reply-unknown-thread" ->
+                    rest.failing.put("replyReviewComment", failure(FailureKind.NOT_FOUND, null));
+            case "reply-lost-answer" ->
+                    rest.failing.put(
+                            "replyReviewComment", failure(FailureKind.WRITE_OUTCOME_UNKNOWN, null));
             case "resolve-open" -> conversation.strand("PRRT_2").resolved = false;
             case "resolve-lost-answer" -> {
                 conversation.strand("PRRT_2").resolved = false;
@@ -584,22 +613,22 @@ public final class GitHubScenes {
                                     null));
             case "token-refused" ->
                     rest.failing.put("pull", failure(FailureKind.CREDENTIAL_REFUSED, null));
-            case "account-refused-github" ->
+            case "account-refused" ->
                     rest.failing.put("user", failure(FailureKind.CREDENTIAL_REFUSED, null));
-            case "account-no-account-github" ->
+            case "account-no-account" ->
                     rest.failing.put(
                             "user",
                             GitHubException.refused(403, "Resource not accessible by integration"));
-            case "pull-request-opened-github", "pull-request-refused-github" -> {
+            case "pull-request-opened", "pull-request-refused" -> {
                 opening(rest);
-                if (name.equals("pull-request-refused-github")) {
+                if (name.equals("pull-request-refused")) {
                     rest.failing.put("createPull", failure(FailureKind.CREDENTIAL_REFUSED, null));
                 }
             }
-            case "pull-request-open-github" -> {
+            case "pull-request-open" -> {
                 opening(rest);
                 rest.openFrom.put(
-                        "porelo-ai-test:porelo/t",
+                        "fixture-org:porelo/t",
                         List.of(Models.of(PullRequestSimple.class, "number", 1, "state", "open")));
             }
             default -> {
@@ -609,10 +638,15 @@ public final class GitHubScenes {
         pullRequest(FakedCase.WEB, rest, threads, conversation);
     }
 
+    private static void onOneLine(final Conversations.Note note) {
+        note.startLine = null;
+        note.startSide = null;
+    }
+
     /** The repository a pull request is opened in, whose branch's newest commit has a subject. */
     static void opening(final FakeGitHub rest) {
-        rest.guard.repository = "porelo-ai-test/foo-2";
-        rest.repositories.put("porelo-ai-test/foo-2", "main");
+        rest.guard.repository = "fixture-org/fixture-repo";
+        rest.repositories.put("fixture-org/fixture-repo", "main");
         rest.baseMessage = "Fix the login\n\nWith a body.";
     }
 

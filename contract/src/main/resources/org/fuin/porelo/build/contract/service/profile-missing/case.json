@@ -1,0 +1,11 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "parameters": {
+    "login": "nobody"
+  },
+  "expected": {
+    "error": "NoSuchAccount",
+    "fields": {}
+  }
+}

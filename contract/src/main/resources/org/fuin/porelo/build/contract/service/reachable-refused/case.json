@@ -1,0 +1,9 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "parameters": {},
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

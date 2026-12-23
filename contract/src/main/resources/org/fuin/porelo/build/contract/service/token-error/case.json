@@ -1,8 +1,7 @@
 {
   "method": "PullRequest",
-  "forge": "github",
   "parameters": {
-    "url": "{{web}}/fixture-org/fixture-repo/pull/11"
+    "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11"
   },
   "expected": {
     "error": "Failed",

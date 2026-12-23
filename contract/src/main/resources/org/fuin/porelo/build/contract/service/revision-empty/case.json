@@ -1,0 +1,10 @@
+{
+  "service": "directory",
+  "method": "Revision",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "answer": {}
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "service": "directory",
+  "method": "Repositories",
+  "parameters": {
+    "organization": "acme"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "name": "app"
+        },
+        {
+          "name": "mirror",
+          "originalUrl": "https://origin.example/acme/mirror"
+        }
+      ]
+    }
+  }
+}

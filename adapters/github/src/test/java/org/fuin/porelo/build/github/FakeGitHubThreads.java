@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubThreads;
@@ -75,6 +76,9 @@ public final class FakeGitHubThreads implements GitHubThreads {
         calls.add(
                 new FakeGitHub.Call(
                         method, token, owner, repo, java.util.Arrays.asList(arguments)));
+        if (method.equals("resolveReviewThread")) {
+            FakedCase.wrote("resolveThread");
+        }
         guard.check(token, owner, repo);
         final GitHubException failure = failing.get(method);
         if (failure != null) {

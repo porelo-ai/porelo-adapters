@@ -1,0 +1,36 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "parameters": {
+    "search": "tOOL"
+  },
+  "expected": {
+    "outcomes": {
+      "named": {
+        "answer": {
+          "repositories": [
+            {
+              "fullName": "ann/Tools",
+              "https": "https://git.example/ann/Tools.git",
+              "ssh": "git@git.example:ann/Tools.git",
+              "defaultBranch": "main",
+              "private": false
+            }
+          ]
+        }
+      },
+      "absent": {
+        "answer": {
+          "repositories": [
+            {
+              "fullName": "ann/Tools",
+              "https": "https://git.example/ann/Tools.git",
+              "ssh": "git@git.example:ann/Tools.git",
+              "private": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

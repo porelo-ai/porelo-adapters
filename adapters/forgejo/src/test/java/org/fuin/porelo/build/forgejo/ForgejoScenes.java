@@ -34,7 +34,7 @@ final class ForgejoScenes {
     static final String ADAPTERS = "porelo-ai/porelo-adapters";
     static final String BUILDTOOLS = "porelo-ai/porelo-buildtools";
     static final String MISSING = "porelo-ai/no-such-repository-for-the-suite";
-    static final String PROBE = "core/probe";
+    static final String REPOSITORY = "fixture-org/fixture-repo";
 
     static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
     static final String RED = "e95e5cc23d1b979120b3ca160c40a32514f1bd8b";
@@ -205,10 +205,10 @@ final class ForgejoScenes {
             case "unreachable" ->
                     forge.only(FRONTEND)
                             .runs(COMMIT, new FakeForgejo.Failure(FailureKind.UNAVAILABLE));
-            case "account-forgejo" -> forge.user(user(1, "core"));
-            case "account-refused-forgejo" ->
+            case "account" -> forge.user(user(3, "fixture-reviewer"));
+            case "account-refused" ->
                     forge.user(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
-            case "account-no-account-forgejo" ->
+            case "account-no-account" ->
                     forge.user(
                             ForgejoException.refused(
                                     403,
@@ -216,16 +216,18 @@ final class ForgejoScenes {
                                             + " [read:user]"));
             case "pull-request-opened" -> opening(forge).pulls(List.of()).created(numbered(1L));
             case "pull-request-open" ->
-                    forge.only(PROBE)
-                            .repository(repository(PROBE, "main"))
-                            .pulls(List.of(pullRequest(1, "porelo/t", PROBE, "main")));
+                    forge.only(REPOSITORY)
+                            .repository(repository(REPOSITORY, "main"))
+                            .pulls(List.of(pullRequest(1, "porelo/t", REPOSITORY, "main")));
             case "pull-request-refused" ->
                     opening(forge)
                             .pulls(List.of())
                             .created(new FakeForgejo.Failure(FailureKind.CREDENTIAL_REFUSED));
             default -> {
                 // The sign-in cases ask the instance nothing.
-                ForgejoServiceScenes.apply(name, forge);
+                if (!ForgejoServiceScenes.apply(name, forge)) {
+                    ForgejoConversation.apply(name, forge);
+                }
             }
         }
         return forge;
@@ -467,10 +469,10 @@ final class ForgejoScenes {
                         new Build.Run("fail.yml", "failure", null, "4")));
     }
 
-    /** The repository core/probe and its branch porelo/t, from which a pull request is opened. */
+    /** The one repository and its branch porelo/t, from which a pull request is opened. */
     private static FakeForgejo opening(final FakeForgejo forge) {
-        return forge.only(PROBE)
-                .repository(repository(PROBE, "main"))
+        return forge.only(REPOSITORY)
+                .repository(repository(REPOSITORY, "main"))
                 .branch("porelo/t", branch(BRANCH_HEAD, "Fix the login\n"))
                 .expect("createPull", "porelo/t into main titled Fix the login");
     }

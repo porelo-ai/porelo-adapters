@@ -1,0 +1,23 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "withoutToken": true,
+  "parameters": {
+    "login": "octo"
+  },
+  "expected": {
+    "outcomes": {
+      "open": {
+        "answer": {
+          "login": "octo",
+          "name": "Octo Cat",
+          "email": "octo@example.org"
+        }
+      },
+      "refused": {
+        "error": "CredentialRefused",
+        "fields": {}
+      }
+    }
+  }
+}

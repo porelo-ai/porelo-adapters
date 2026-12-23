@@ -59,80 +59,87 @@ final class GitHubServiceScenes {
         final FakeGitHub rest = clients.rest;
         rest.guard.repository = REPOSITORY;
         switch (name) {
-            case "list-pull-requests-github" -> rest.listed.add(row(true));
-            case "list-pull-requests-fork-gone-github" -> rest.listed.add(row(false));
-            case "pull-request-origin-github" -> {
+            case "list-pull-requests" -> rest.listed.add(row(true));
+            case "list-pull-requests-fork-gone" -> rest.listed.add(row(false));
+            case "pull-request-origin" -> {
                 GitHubScenes.pullRequest(
                         FakedCase.WEB, rest, clients.threads, Conversations.sample());
                 rest.pulls.put(11L, originPull());
             }
-            case "pull-request-opened-fork-github" -> {
+            case "pull-request-not-approved" -> {
+                GitHubScenes.pullRequest(
+                        FakedCase.WEB, rest, clients.threads, Conversations.sample());
+                rest.pulls.put(11L, originPull());
+                rest.reviews.clear();
+            }
+            case "pull-request-opened-fork" -> {
                 GitHubScenes.opening(rest);
                 rest.nextPull = 1;
             }
-            case "pull-request-opened-renamed-fork-github" -> {
+            case "pull-request-opened-renamed-fork" -> {
                 GitHubScenes.opening(rest);
                 // The subject is read in the fork, which another repository's name holds.
                 rest.guard.repository = null;
                 rest.forksOf.put(
-                        "porelo-ai-test/foo-2",
+                        "fixture-org/fixture-repo",
                         List.of(
-                                FakeGitHub.forkRow("someone-else/foo-2"),
-                                FakeGitHub.forkRow("forker/foo-renamed")));
+                                FakeGitHub.forkRow("someone-else/fixture-repo"),
+                                FakeGitHub.forkRow("forker/fixture-repo-renamed")));
                 rest.nextPull = 1;
             }
-            case "pull-request-unforked-github" -> {
+            case "pull-request-unforked" -> {
                 GitHubScenes.opening(rest);
                 rest.forksOf.put(
-                        "porelo-ai-test/foo-2", List.of(FakeGitHub.forkRow("someone-else/foo-2")));
-                rest.repositories.put("forker/foo-2", "main");
+                        "fixture-org/fixture-repo",
+                        List.of(FakeGitHub.forkRow("someone-else/fixture-repo")));
+                rest.repositories.put("forker/fixture-repo", "main");
             }
-            case "pull-request-of-from-github" -> {
+            case "pull-request-of-from" -> {
                 GitHubScenes.opening(rest);
                 rest.openFrom.put(
                         "forker:porelo/t",
                         List.of(Models.of(PullRequestSimple.class, "number", 3, "state", "open")));
             }
-            case "close-pull-request-comment-github",
-                    "close-pull-request-comment-lost-answer-github",
-                    "close-pull-request-comment-posted-github",
-                    "close-pull-request-closed-comment-github" ->
+            case "close-pull-request-comment",
+                    "close-pull-request-comment-lost-answer",
+                    "close-pull-request-comment-posted",
+                    "close-pull-request-closed-comment" ->
                     commenting(name, clients);
-            case "list-pull-requests-refused-github" ->
+            case "list-pull-requests-refused" ->
                     rest.failing.put("pulls", failure(FailureKind.CREDENTIAL_REFUSED));
-            case "list-pull-requests-missing-github" ->
+            case "list-pull-requests-missing" ->
                     rest.failing.put("pulls", failure(FailureKind.NOT_FOUND));
-            case "close-pull-request-github" ->
+            case "close-pull-request" ->
                     GitHubScenes.pullRequest(
                             FakedCase.WEB, rest, clients.threads, Conversations.sample());
-            case "close-pull-request-lost-answer-github" -> {
+            case "close-pull-request-lost-answer" -> {
                 GitHubScenes.pullRequest(
                         FakedCase.WEB, rest, clients.threads, Conversations.sample());
                 rest.failing.put("closePull", failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
             }
-            case "fork-missing-github" -> {
+            case "fork-missing" -> {
                 rest.guard.repository = null;
                 rest.user = Models.of(PrivateUser.class, "login", "fixture-reviewer", "id", 3L);
             }
-            case "fork-github", "fork-rate-limited-github", "fork-lost-answer-github" -> {
+            case "fork", "fork-rate-limited", "fork-lost-answer" -> {
                 rest.guard.repository = null;
                 rest.user = Models.of(PrivateUser.class, "login", "fixture-reviewer", "id", 3L);
                 rest.forked = forkOfUpstream();
                 rest.refs.put("fixture-reviewer/fixture-repo/heads/main", SHA);
-                if (name.equals("fork-rate-limited-github")) {
+                if (name.equals("fork-rate-limited")) {
                     rest.failing.put("fork", delayed(FailureKind.RATE_LIMITED));
                 }
-                if (name.equals("fork-lost-answer-github")) {
+                if (name.equals("fork-lost-answer")) {
                     rest.failing.put("fork", failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
                 }
             }
-            case "fork-existing-github" -> {
+            case "fork-existing" -> {
                 rest.guard.repository = null;
                 rest.user = Models.of(PrivateUser.class, "login", "fixture-reviewer", "id", 3L);
                 rest.models.put("fixture-reviewer/fixture-repo", forkOfUpstream());
                 rest.refs.put("fixture-reviewer/fixture-repo/heads/main", SHA);
             }
-            case "fork-renamed-github" -> {
+            case "fork-renamed" -> {
                 rest.guard.repository = null;
                 rest.user = Models.of(PrivateUser.class, "login", "fixture-reviewer", "id", 3L);
                 rest.forksOf.put(
@@ -155,10 +162,10 @@ final class GitHubServiceScenes {
                                         REPOSITORY)));
                 rest.refs.put("fixture-reviewer/fixture-repo-renamed/heads/main", SHA);
             }
-            case "close-pull-request-missing-github" -> {
+            case "close-pull-request-missing" -> {
                 // GitHub shows no such pull request.
             }
-            case "close-pull-request-already-closed-github" -> {
+            case "close-pull-request-already-closed" -> {
                 GitHubScenes.pullRequest(
                         FakedCase.WEB, rest, clients.threads, Conversations.sample());
                 rest.pulls.put(
@@ -170,7 +177,7 @@ final class GitHubServiceScenes {
                                 "state",
                                 PullRequest.StateEnum.CLOSED));
             }
-            case "list-pull-requests-rate-limited-github" ->
+            case "list-pull-requests-rate-limited" ->
                     rest.failing.put("pulls", delayed(FailureKind.RATE_LIMITED));
             default -> {
                 return directory(name, rest) || admin(name, rest);
@@ -199,7 +206,7 @@ final class GitHubServiceScenes {
     private static boolean directory(final String name, final FakeGitHub rest) {
         rest.guard.repository = null;
         switch (name) {
-            case "profile-github", "profile-without-token-github" ->
+            case "profile", "profile-refused", "profile-without-token" ->
                     rest.profiles.put(
                             "octo",
                             Models.of(
@@ -210,12 +217,12 @@ final class GitHubServiceScenes {
                                     "Octo Cat",
                                     "email",
                                     "octo@example.org"));
-            case "profile-missing-github", "keys-missing-github" -> {
+            case "profile-missing", "keys-missing" -> {
                 // GitHub knows no such login.
             }
-            case "keys-github" ->
+            case "keys", "keys-refused" ->
                     rest.keyPages.put("octo", List.of("ssh-ed25519 " + KEY + " laptop"));
-            case "keys-signing-github" ->
+            case "keys-signing" ->
                     rest.signing.put(
                             "octo",
                             List.of(
@@ -226,7 +233,7 @@ final class GitHubServiceScenes {
                                                             "key",
                                                             "ssh-ed25519 " + KEY + " signer")),
                                             false)));
-            case "membership-github" ->
+            case "membership" ->
                     rest.memberships.put(
                             "acme/ann",
                             Models.of(
@@ -235,9 +242,9 @@ final class GitHubServiceScenes {
                                     OrgMembership.StateEnum.ACTIVE,
                                     "role",
                                     OrgMembership.RoleEnum.ADMIN));
-            case "membership-missing-organization-github" ->
+            case "membership-missing-organization" ->
                     rest.failing.put("orgMembership", failure(FailureKind.NOT_FOUND));
-            case "membership-none-github" -> {
+            case "membership-none" -> {
                 // GitHub shows the person no membership; the token's own admin membership says
                 // that it sees every one.
                 rest.failing.put("orgMembership", failure(FailureKind.NOT_FOUND));
@@ -250,11 +257,11 @@ final class GitHubServiceScenes {
                                 "role",
                                 OrgMembership.RoleEnum.ADMIN));
             }
-            case "membership-refused-github" ->
+            case "membership-refused" ->
                     rest.failing.put("orgMembership", failure(FailureKind.CREDENTIAL_REFUSED));
-            case "reach-refused-github" ->
+            case "reach-refused" ->
                     rest.failing.put("user", failure(FailureKind.CREDENTIAL_REFUSED));
-            case "reach-github", "reach-missing-github" -> {
+            case "reach", "reach-missing" -> {
                 rest.ownMemberships.put(
                         "acme",
                         Models.of(
@@ -265,22 +272,22 @@ final class GitHubServiceScenes {
                                 OrgMembership.RoleEnum.MEMBER));
                 rest.user = Models.of(PublicUser.class, "login", "ann");
                 rest.commitsOf.put("acme/app", List.of(Models.of(Commit.class, "sha", SHA)));
-                if (name.equals("reach-missing-github")) {
+                if (name.equals("reach-missing")) {
                     rest.failing.put(
                             "deployKeys",
                             GitHubException.refused(403, "Resource not accessible by integration"));
                 }
             }
-            case "reachable-github", "reachable-search-github" -> {
+            case "reachable", "reachable-search" -> {
                 rest.reached.add(
                         Models.of(
                                 Repository.class,
                                 "fullName",
                                 "acme/app",
                                 "cloneUrl",
-                                "https://github.com/acme/app.git",
+                                "https://git.example/acme/app.git",
                                 "sshUrl",
-                                "git@github.com:acme/app.git",
+                                "git@git.example:acme/app.git",
                                 "defaultBranch",
                                 "main",
                                 "_private",
@@ -293,15 +300,15 @@ final class GitHubServiceScenes {
                                 "fullName",
                                 "ann/Tools",
                                 "cloneUrl",
-                                "https://github.com/ann/Tools.git",
+                                "https://git.example/ann/Tools.git",
                                 "sshUrl",
-                                "git@github.com:ann/Tools.git",
+                                "git@git.example:ann/Tools.git",
                                 "defaultBranch",
                                 "main",
                                 "_private",
                                 false));
             }
-            case "reachable-second-page-github" -> {
+            case "reachable-second-page" -> {
                 for (int each = 1; each <= 51; each++) {
                     rest.reached.add(
                             Models.of(
@@ -309,19 +316,19 @@ final class GitHubServiceScenes {
                                     "fullName",
                                     "acme/repo-" + each,
                                     "cloneUrl",
-                                    "https://github.com/acme/repo-" + each + ".git",
+                                    "https://git.example/acme/repo-" + each + ".git",
                                     "sshUrl",
-                                    "git@github.com:acme/repo-" + each + ".git",
+                                    "git@git.example:acme/repo-" + each + ".git",
                                     "defaultBranch",
                                     "main"));
                 }
             }
-            case "reachable-refused-github" ->
+            case "reachable-refused" ->
                     rest.failing.put("userRepositories", failure(FailureKind.CREDENTIAL_REFUSED));
-            case "installation-none-github" -> {
+            case "installation-none" -> {
                 // The installation sees no repository.
             }
-            case "installation-github" ->
+            case "installation" ->
                     rest.installed.add(
                             Models.of(
                                     AppsListReposAccessibleToInstallation200ResponseRepositoriesInner
@@ -333,15 +340,15 @@ final class GitHubServiceScenes {
                                             "fixture-org",
                                             "type",
                                             "Organization")));
-            case "revision-github" ->
+            case "revision" ->
                     rest.commitsOf.put(REPOSITORY, List.of(Models.of(Commit.class, "sha", SHA)));
-            case "revision-empty-github" ->
+            case "revision-empty" ->
                     rest.failing.put(
                             "commits", GitHubException.refused(409, "Git Repository is empty."));
-            case "revision-missing-github" -> {
+            case "revision-missing" -> {
                 // GitHub shows no commits of the repository.
             }
-            case "revision-rate-limited-github" ->
+            case "revision-rate-limited" ->
                     rest.failing.put("commits", delayed(FailureKind.RATE_LIMITED));
             default -> {
                 return false;
@@ -353,38 +360,38 @@ final class GitHubServiceScenes {
     private static boolean admin(final String name, final FakeGitHub rest) {
         rest.guard.repository = REPOSITORY;
         switch (name) {
-            case "deploy-keys-github", "add-deploy-key-existing-github" ->
+            case "deploy-keys", "add-deploy-key-existing" ->
                     rest.deployKeyPages = GitHubServiceScenes::heldKey;
-            case "deploy-keys-refused-github" ->
+            case "deploy-keys-refused" ->
                     rest.failing.put("deployKeys", failure(FailureKind.CREDENTIAL_REFUSED));
-            case "deploy-keys-missing-github" ->
+            case "deploy-keys-missing" ->
                     rest.failing.put("deployKeys", failure(FailureKind.NOT_FOUND));
-            case "deploy-keys-rate-limited-github" ->
+            case "deploy-keys-rate-limited" ->
                     rest.failing.put("deployKeys", delayed(FailureKind.RATE_LIMITED));
-            case "remove-deploy-key-already-gone-github" ->
+            case "remove-deploy-key-already-gone" ->
                     rest.failing.put("deleteDeployKey", failure(FailureKind.NOT_FOUND));
-            case "add-deploy-key-github" -> {
+            case "add-deploy-key" -> {
                 // No key is there yet: the fake's list is empty and its add answers id 100.
             }
-            case "add-deploy-key-lost-answer-github" ->
+            case "add-deploy-key-lost-answer" ->
                     rest.failing.put("addDeployKey", failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
-            case "remove-deploy-key-github" -> {
+            case "remove-deploy-key" -> {
                 // The fake deletes any key.
             }
-            case "create-repository-github" -> rest.guard.repository = null;
-            case "create-repository-existing-github" -> {
+            case "create-repository" -> rest.guard.repository = null;
+            case "create-repository-existing" -> {
                 rest.guard.repository = null;
                 existing(rest, true, List.of());
             }
-            case "create-repository-other-visibility-github" -> {
+            case "create-repository-other-visibility" -> {
                 rest.guard.repository = null;
                 existing(rest, false, List.of());
             }
-            case "create-repository-not-empty-github" -> {
+            case "create-repository-not-empty" -> {
                 rest.guard.repository = null;
                 existing(rest, true, List.of(Models.of(Commit.class, "sha", SHA)));
             }
-            case "create-repository-missing-organization-github" -> {
+            case "create-repository-missing-organization" -> {
                 rest.guard.repository = null;
                 rest.failing.put("createRepository", failure(FailureKind.NOT_FOUND));
             }
@@ -505,10 +512,10 @@ final class GitHubServiceScenes {
         final FakeGitHub rest = clients.rest;
         GitHubScenes.pullRequest(FakedCase.WEB, rest, clients.threads, Conversations.sample());
         switch (name) {
-            case "close-pull-request-comment-lost-answer-github" ->
+            case "close-pull-request-comment-lost-answer" ->
                     rest.failing.put(
                             "createIssueComment", failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
-            case "close-pull-request-comment-posted-github" ->
+            case "close-pull-request-comment-posted" ->
                     rest.issueComments.add(
                             Models.of(
                                     IssueComment.class,
@@ -521,7 +528,7 @@ final class GitHubServiceScenes {
                                             "fixture-reviewer",
                                             "id",
                                             3L)));
-            case "close-pull-request-closed-comment-github" ->
+            case "close-pull-request-closed-comment" ->
                     rest.pulls.put(
                             11L,
                             Models.of(

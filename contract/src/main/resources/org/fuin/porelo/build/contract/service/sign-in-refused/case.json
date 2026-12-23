@@ -1,0 +1,13 @@
+{
+  "method": "SignIn",
+  "parameters": {
+    "api": "{{web}}/{{api}}/",
+    "clientId": "fixture-client-id"
+  },
+  "expected": {
+    "error": "Failed",
+    "fields": {
+      "message": "{{message}}"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "method": "OpenPullRequest",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo",
+    "branch": "porelo/t",
+    "from": "forker"
+  },
+  "expected": {
+    "error": "Unreachable",
+    "fields": {}
+  }
+}

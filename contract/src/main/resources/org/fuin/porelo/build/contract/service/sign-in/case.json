@@ -1,0 +1,29 @@
+{
+  "method": "SignIn",
+  "parameters": {
+    "api": "{{web}}/",
+    "clientId": "fixture-client-id"
+  },
+  "expected": {
+    "outcomes": {
+      "device": {
+        "answer": {
+          "kind": "device",
+          "authorizationUrl": "{{web}}/{{authorization}}",
+          "tokenUrl": "{{web}}/login/oauth/access_token",
+          "clientId": "fixture-client-id",
+          "scopes": "{{scopes}}"
+        }
+      },
+      "browser": {
+        "answer": {
+          "kind": "browser",
+          "authorizationUrl": "{{web}}/{{authorization}}",
+          "tokenUrl": "{{web}}/login/oauth/access_token",
+          "clientId": "fixture-client-id",
+          "scopes": "{{scopes}}"
+        }
+      }
+    }
+  }
+}

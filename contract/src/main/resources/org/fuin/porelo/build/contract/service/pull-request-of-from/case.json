@@ -1,0 +1,13 @@
+{
+  "method": "PullRequestOf",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo",
+    "branch": "porelo/t",
+    "from": "forker"
+  },
+  "expected": {
+    "answer": {
+      "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/3"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "method": "Account",
+  "parameters": {},
+  "expected": {
+    "answer": {
+      "id": "3",
+      "login": "fixture-reviewer"
+    }
+  }
+}

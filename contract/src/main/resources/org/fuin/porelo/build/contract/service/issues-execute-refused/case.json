@@ -1,0 +1,40 @@
+{
+  "service": "issues",
+  "method": "Execute",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "withinMillis": 20000,
+    "batches": [
+      {
+        "id": "b1",
+        "expectations": [],
+        "commands": [
+          {
+            "id": "c1",
+            "kind": "setTitle",
+            "issue": {
+              "ref": "fixture-org/fixture-repo#1"
+            },
+            "text": "Read the whole board"
+          }
+        ]
+      }
+    ]
+  },
+  "writes": [],
+  "expected": {
+    "answer": {
+      "results": [
+        {
+          "batch": "b1",
+          "kind": "notWritten",
+          "why": {
+            "kind": "credentialRefused",
+            "message": "{{message}}"
+          }
+        }
+      ],
+      "continues": false
+    }
+  }
+}

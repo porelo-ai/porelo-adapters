@@ -794,6 +794,8 @@ public final class FakeForgejo implements Forgejo {
         script.calls.add(new Call(what, token, owner, repo, detail, deadline));
         if (WRITES.contains(what)) {
             FakedCase.wrote(what);
+        } else if (what.equals("createReview")) {
+            FakedCase.wrote("openThread");
         }
         if (script.pinFirst && script.token == null) {
             script.token = token;

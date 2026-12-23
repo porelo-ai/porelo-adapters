@@ -1,0 +1,26 @@
+{
+  "method": "SignIn",
+  "parameters": {
+    "api": "{{web}}/"
+  },
+  "expected": {
+    "outcomes": {
+      "device": {
+        "answer": {
+          "kind": "device",
+          "authorizationUrl": "{{web}}/{{authorization}}",
+          "tokenUrl": "{{web}}/login/oauth/access_token",
+          "scopes": "{{scopes}}"
+        }
+      },
+      "browser": {
+        "answer": {
+          "kind": "browser",
+          "authorizationUrl": "{{web}}/{{authorization}}",
+          "tokenUrl": "{{web}}/login/oauth/access_token",
+          "scopes": "{{scopes}}"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "method": "OpenPullRequest",
+  "parameters": {
+    "upstream": "{{web}}/fixture-org/fixture-repo",
+    "branch": "porelo/t",
+    "from": "forker"
+  },
+  "writes": [
+    "createPull forker:porelo/t"
+  ],
+  "expected": {
+    "answer": {
+      "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/1",
+      "opened": true
+    }
+  }
+}

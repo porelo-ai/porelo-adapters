@@ -3,39 +3,74 @@ package org.fuin.porelo.build.contract;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.contracts.base.Contract;
 import org.fuin.porelo.contracts.base.Json;
+import org.fuin.porelo.contracts.base.JsonException;
+import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One published call of a forge adapter's review, directory, administration or issues service: the
- * forge whose adapter answers it on a faked client, the service and the function of its contract it
- * exercises, so it runs only for an adapter of that forge whose describe names it.
+ * One published call of a forge adapter's review, directory, administration or issues service, the
+ * same for every forge: the service and the function of its contract it exercises, so it runs for
+ * each adapter whose describe names that function, on the adapter's own faked client.
+ *
+ * <p>What differs from forge to forge stands as a named placeholder such as <code>{{pulls}}</code>
+ * in the parameters or the expected answer, or as one of the outcomes the case lists by name; the
+ * adapter's test gives both with {@link ServiceValues}, and {@link #with} settles them.
  *
  * <p>A case names its service in {@code service}, {@code review} when it names none. One that lends
  * no token, as the directory's profile and keys may be asked, says {@code withoutToken}. One that
  * sends a write names in {@code writes} the forge-client calls the write makes, in order, and the
- * suite holds the adapter to exactly those; a case without it leaves the writes unchecked.
+ * suite holds the adapter to exactly those; a case without it leaves the writes unchecked. An
+ * outcome that says {@code unsent} is reached before any write.
+ *
+ * @param unsent The names of the outcomes that send no write.
  */
 record ServiceCase(
         String name,
         Contract contract,
         String method,
-        String forge,
         String function,
         Map<String, Object> parameters,
         boolean withoutToken,
         @Nullable List<String> writes,
-        ServiceExpectation expected) {
+        Map<String, ServiceExpectation> outcomes,
+        Set<String> unsent) {
 
     private static final String RESOURCES = "/org/fuin/porelo/build/contract/service/";
 
+    /** The errors that refuse a call before any request. */
+    private static final Set<String> UNSENT = Set.of("NotSupported", "NotInProfile");
+
+    /** The methods whose cases must list the writes. */
+    private static final Set<String> WRITING = Set.of("Post", "Resolve", "Execute");
+
+    /** The build service's functions, which the build cases exercise. */
+    private static final Set<String> BUILD_FUNCTIONS = Set.of("read-status", "read-log");
+
     /** The services a case may name. */
     private static final List<String> SERVICES = List.of("review", "directory", "admin", "issues");
+
+    /** The name of the outcome of a case that lists none by name. */
+    static final String ONLY = "";
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{([a-z][A-Za-z]*)}}");
+
+    /** The placeholders the suite fills or judges itself, which no adapter's test may give. */
+    private static final Set<String> RESERVED =
+            Set.of("web", "token", "uuid", "changes", "opaque", "message");
 
     /** The methods that may be asked without a token. */
     private static final Set<String> TOKENLESS = Set.of("Profile", "Keys");
@@ -45,7 +80,7 @@ record ServiceCase(
         if (!(parsed instanceof List<?> names) || names.isEmpty()) {
             throw new IOException("The service contract needs a nonempty case list");
         }
-        final java.util.ArrayList<ServiceCase> cases = new java.util.ArrayList<>();
+        final List<ServiceCase> cases = new ArrayList<>();
         for (final Object entry : names) {
             if (!(entry instanceof String name) || !name.matches("[a-z][a-z-]+")) {
                 throw new IOException("Invalid service case name");
@@ -55,21 +90,16 @@ record ServiceCase(
             if (!(definition.get("method") instanceof String method)) {
                 throw new IOException("A service case names its method: " + name);
             }
-            if (!(definition.get("forge") instanceof String forge)
-                    || !forge.matches("[a-z][a-z0-9-]*")) {
-                throw new IOException(
-                        "A service case names the forge whose adapter answers it: " + name);
-            }
             final Map<String, Object> parameters = object(definition.get("parameters"));
             final Set<String> optional = Set.of("service", "withoutToken", "writes");
-            final Set<String> required = Set.of("method", "forge", "parameters", "expected");
+            final Set<String> required = Set.of("method", "parameters", "expected");
             if (!definition.keySet().containsAll(required)
                     || !required.containsAll(
                             definition.keySet().stream()
                                     .filter(key -> !optional.contains(key))
                                     .collect(java.util.stream.Collectors.toSet()))) {
                 throw new IOException(
-                        "A case holds its method, forge, parameters and expected answer, and"
+                        "A case holds its method, parameters and expected answer, and"
                                 + " may name its service, say it lends no token and list its"
                                 + " writes, alone: "
                                 + name);
@@ -87,20 +117,225 @@ record ServiceCase(
                 throw new IOException("Only a profile or keys case lends no token: " + name);
             }
             final @Nullable List<String> writes = writes(definition.get("writes"), name);
+            if (writes == null && WRITING.contains(method)) {
+                // An answer alone would pass an adapter that wrote nothing, or wrote and refused.
+                throw new IOException("A case of " + method + " lists its writes: " + name);
+            }
             final Contract contract = HeldContracts.of(service);
             cases.add(
                     new ServiceCase(
                             name,
                             contract,
                             method,
-                            forge,
                             function(contract, method, parameters),
                             parameters,
                             withoutToken,
                             writes,
-                            ServiceExpectation.read(object(definition.get("expected")))));
+                            outcomes(object(definition.get("expected")), name),
+                            unsent(object(definition.get("expected")))));
         }
         return List.copyOf(cases);
+    }
+
+    private static Map<String, ServiceExpectation> outcomes(
+            final Map<String, Object> expected, final String name) throws IOException {
+        if (!expected.containsKey("outcomes")) {
+            return Map.of(ONLY, ServiceExpectation.read(expected));
+        }
+        final Map<String, ServiceExpectation> outcomes = new LinkedHashMap<>();
+        for (final Map.Entry<String, Object> each : object(expected.get("outcomes")).entrySet()) {
+            if (!each.getKey().matches("[a-z][a-z-]*")) {
+                throw new IOException("A case names each of its outcomes: " + name);
+            }
+            final Map<String, Object> outcome = object(each.getValue());
+            if (!Boolean.TRUE.equals(outcome.getOrDefault("unsent", Boolean.TRUE))) {
+                throw new IOException("An outcome says unsent with true, or nothing: " + name);
+            }
+            outcome.remove("unsent");
+            outcomes.put(each.getKey(), ServiceExpectation.read(outcome));
+        }
+        if (expected.size() != 1 || outcomes.size() < 2) {
+            throw new IOException("A case lists two outcomes or more, or none: " + name);
+        }
+        return Collections.unmodifiableMap(outcomes);
+    }
+
+    /** The outcomes that say they are reached before any write. */
+    private static Set<String> unsent(final Map<String, Object> expected) throws IOException {
+        if (!expected.containsKey("outcomes")) {
+            return Set.of();
+        }
+        final Set<String> unsent = new HashSet<>();
+        for (final Map.Entry<String, Object> each : object(expected.get("outcomes")).entrySet()) {
+            if (object(each.getValue()).containsKey("unsent")) {
+                unsent.add(each.getKey());
+            }
+        }
+        return Set.copyOf(unsent);
+    }
+
+    /**
+     * The functions a describe names that no case exercises, over every service: the build cases
+     * exercise the build service's, the given cases those of the others.
+     *
+     * @param declared The describe.
+     * @param cases The published service cases.
+     * @return Them, each as {@code <service> <function>}.
+     */
+    static List<String> uncovered(
+            final AdapterDescription declared, final List<ServiceCase> cases) {
+        final Set<String> covered = new HashSet<>();
+        for (final ServiceCase each : cases) {
+            covered.add(each.service() + " " + each.function());
+        }
+        for (final String each : BUILD_FUNCTIONS) {
+            covered.add(ForgeContracts.BUILD.service() + " " + each);
+        }
+        return declared.services().stream()
+                .flatMap(
+                        service ->
+                                service.functions().stream()
+                                        .map(function -> service.name() + " " + function))
+                .filter(each -> !covered.contains(each))
+                .toList();
+    }
+
+    /**
+     * The case as it stands at one forge: each placeholder replaced by its value, and the outcome
+     * that holds alone.
+     *
+     * @param given What the adapter's test gives.
+     * @return The case, with one outcome.
+     * @throws AssertionError When a value or the outcome is missing, or one is given that the case
+     *     does not ask for.
+     */
+    ServiceCase with(final ServiceValues given) {
+        final String named = given.outcome();
+        final ServiceExpectation holds = outcomes.get(named == null ? ONLY : named);
+        if (holds == null) {
+            throw new AssertionError(
+                    name
+                            + ": the adapter's test names the outcome "
+                            + named
+                            + ", the case has "
+                            + (outcomes.containsKey(ONLY) ? "one alone" : outcomes.keySet()));
+        }
+        final Set<String> asked = new TreeSet<>();
+        placeholders(parameters, asked);
+        placeholders(holds.fields(), asked);
+        if (!asked.equals(given.values().keySet())) {
+            throw new AssertionError(
+                    name
+                            + " asks the adapter's test for the values "
+                            + asked
+                            + ", it gives "
+                            + new TreeSet<>(given.values().keySet()));
+        }
+        given.values()
+                .forEach(
+                        (key, value) -> {
+                            // One placeholder in another's place would loosen what the case holds.
+                            if (Json.write(value).contains("{{")) {
+                                throw new AssertionError(
+                                        name + ": the value " + key + " is a placeholder itself");
+                            }
+                        });
+        return new ServiceCase(
+                name,
+                contract,
+                method,
+                function,
+                filled(parameters, given.values()),
+                withoutToken,
+                writes != null && sendsNothing(named, holds) ? List.of() : writes,
+                Map.of(
+                        ONLY,
+                        new ServiceExpectation(
+                                holds.error(), filled(holds.fields(), given.values()))),
+                Set.of());
+    }
+
+    /** Whether the outcome says so, or its error does, whatever the case's other outcomes write. */
+    private boolean sendsNothing(final @Nullable String named, final ServiceExpectation holds) {
+        return named != null && unsent.contains(named)
+                || holds.error() != null && UNSENT.contains(holds.error());
+    }
+
+    /** What the case expects once {@link #with} settled it. */
+    ServiceExpectation expected() {
+        final ServiceExpectation only = outcomes.get(ONLY);
+        if (only == null) {
+            throw new IllegalStateException(name + " has several outcomes and none is settled");
+        }
+        return only;
+    }
+
+    private static void placeholders(final @Nullable Object value, final Set<String> found) {
+        if (value instanceof Map<?, ?> map) {
+            map.values().forEach(each -> placeholders(each, found));
+        } else if (value instanceof List<?> list) {
+            list.forEach(each -> placeholders(each, found));
+        } else if (value instanceof String text) {
+            final Matcher matcher = PLACEHOLDER.matcher(text);
+            while (matcher.find()) {
+                if (!RESERVED.contains(matcher.group(1))) {
+                    found.add(matcher.group(1));
+                }
+            }
+        }
+    }
+
+    private static Map<String, Object> filled(
+            final Map<String, Object> members, final Map<String, Object> values) {
+        final Map<String, Object> result = new LinkedHashMap<>();
+        members.forEach((key, value) -> result.put(key, filled(value, values)));
+        return result;
+    }
+
+    private static Object filled(final Object value, final Map<String, Object> values) {
+        if (value instanceof Map<?, ?> map) {
+            final Map<String, Object> result = new LinkedHashMap<>();
+            map.forEach((key, each) -> result.put((String) key, filled(each, values)));
+            return result;
+        }
+        if (value instanceof List<?> list) {
+            final List<Object> result = new ArrayList<>();
+            list.forEach(each -> result.add(filled(each, values)));
+            return result;
+        }
+        if (value instanceof String text) {
+            final Matcher alone = PLACEHOLDER.matcher(text);
+            if (alone.matches()
+                    && values.get(alone.group(1)) instanceof Object other
+                    && !(other instanceof String)) {
+                return read(other);
+            }
+            return PLACEHOLDER
+                    .matcher(text)
+                    .replaceAll(
+                            found ->
+                                    Matcher.quoteReplacement(
+                                            text(
+                                                    values.getOrDefault(
+                                                            found.group(1), found.group()))));
+        }
+        return value;
+    }
+
+    /** A value as the suite reads an answer's, so a number of any Java type compares alike. */
+    private static Object read(final Object value) {
+        try {
+            return Objects.requireNonNull(Json.parseExact(Json.write(value)));
+        } catch (final JsonException ex) {
+            throw new AssertionError("A value is no JSON value", ex);
+        }
+    }
+
+    private static String text(final Object value) {
+        if (!(value instanceof String text)) {
+            throw new AssertionError("A value inside a longer text is a text itself: " + value);
+        }
+        return text;
     }
 
     private static @Nullable List<String> writes(final @Nullable Object value, final String name)
@@ -171,6 +406,10 @@ record ServiceCase(
             if (!(call.get("api") instanceof String)) {
                 throw new IOException("A sign-in case names the instance's address as its api");
             }
+            return call;
+        }
+        if (service().equals("issues")) {
+            call.put("access", Map.of("api", forge.web(), "token", forge.token()));
             return call;
         }
         // Every service call names the instance by its address; the adapter derives its API from

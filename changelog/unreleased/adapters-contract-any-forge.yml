@@ -1,0 +1,2 @@
+title: The published contract suite asks every forge's adapter the same cases, takes what a forge decides from the adapter's test, and fails for a described function no case asks.
+type: changed

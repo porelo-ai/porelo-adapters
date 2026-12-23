@@ -1,0 +1,95 @@
+{
+  "service": "issues",
+  "method": "Execute",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "withinMillis": 20000,
+    "batches": [
+      {
+        "id": "b1",
+        "expectations": [
+          {
+            "issue": "fixture-org/fixture-repo#1",
+            "seen": "a version never given",
+            "parts": [
+              {
+                "kind": "title"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "c1",
+            "kind": "setTitle",
+            "issue": {
+              "ref": "fixture-org/fixture-repo#1"
+            },
+            "text": "Read the whole board"
+          }
+        ]
+      }
+    ]
+  },
+  "writes": [],
+  "expected": {
+    "answer": {
+      "results": [
+        {
+          "batch": "b1",
+          "kind": "conflict",
+          "issues": [
+            {
+              "ref": "fixture-org/fixture-repo#1",
+              "number": 1,
+              "url": "{{web}}/fixture-org/fixture-repo/issues/1",
+              "scope": "{{web}}/fixture-org/fixture-repo",
+              "version": "{{opaque}}",
+              "updated": "2026-11-30T08:15:00Z",
+              "created": "2026-11-20T07:45:00Z",
+              "author": {
+                "name": "alice",
+                "standing": "owner"
+              },
+              "title": "Read the board",
+              "body": "Body",
+              "type": "Task",
+              "open": true,
+              "assignees": [],
+              "labels": [
+                "bug"
+              ],
+              "children": [],
+              "blockedBy": [],
+              "onBoard": true,
+              "archived": false,
+              "column": "Todo",
+              "movesTo": [
+                "Todo",
+                "Done"
+              ],
+              "fields": {
+                "Estimate": {
+                  "kind": "number",
+                  "value": "3"
+                }
+              },
+              "fieldsSet": {
+                "Column": "2026-11-29T10:00:00Z",
+                "Estimate": "2026-11-29T10:00:00Z"
+              }
+            }
+          ],
+          "changed": {
+            "fixture-org/fixture-repo#1": [
+              {
+                "kind": "title"
+              }
+            ]
+          }
+        }
+      ],
+      "continues": false
+    }
+  }
+}

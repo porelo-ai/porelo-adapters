@@ -53,9 +53,12 @@ final class TrackerScene {
 
     static final GitHubGraphQl.PageInfo END = new GitHubGraphQl.PageInfo(false, null);
 
-    final FakeGitHub rest = new FakeGitHub(WEB);
+    final FakeGitHub rest;
 
-    final FakeGitHubProjects projects = new FakeGitHubProjects(rest.guard);
+    final FakeGitHubProjects projects;
+
+    /** The instance's web root, which the issues' addresses are on. */
+    private final String web;
 
     final GitHubIssueTracker tracker;
 
@@ -63,6 +66,12 @@ final class TrackerScene {
     private final IssueCall.Maker calls;
 
     private final Pace pace;
+
+    private final String token;
+
+    private final String org;
+
+    private final BoardRef board;
 
     /** The lines the caches logged, such as each hard refresh with its cause. */
     final List<String> logged = java.util.Collections.synchronizedList(new ArrayList<>());
@@ -89,12 +98,40 @@ final class TrackerScene {
      * @param length How long a read may take.
      */
     TrackerScene(final Path copies, final Duration length) {
+        this(copies.resolve("cache"), length, WEB, TOKEN, ORG, new FakeGitHub(WEB), null);
+    }
+
+    /**
+     * Shows the project of an organization on fakes of the caller's.
+     *
+     * @param folder The folder of the board's cache.
+     * @param length How long a read may take.
+     * @param web The instance's web root.
+     * @param token The token lent.
+     * @param org The organization whose project 1 is shown.
+     * @param rest The REST fake.
+     * @param graph The GraphQL fake, or {@code null} for one of the scene's own.
+     */
+    TrackerScene(
+            final Path folder,
+            final Duration length,
+            final String web,
+            final String token,
+            final String org,
+            final FakeGitHub rest,
+            final @Nullable FakeGitHubProjects graph) {
+        this.rest = rest;
+        this.projects = graph == null ? new FakeGitHubProjects(rest.guard) : graph;
+        this.web = web;
+        this.token = token;
+        this.org = org;
+        this.board = new BoardRef(web + "orgs/" + org + "/projects/1");
         // A look that sees the board just changed, so every poll here reads the board and lists.
         for (int look = 0; look < 64; look++) {
             projects.lookAnswers.add(() -> look(java.time.Instant.now()));
         }
         projects.projects.put(
-                ORG + "/1",
+                org + "/1",
                 new GitHubGraphQl.ProjectFields(
                         PROJECT_ID,
                         "Plan",
@@ -118,24 +155,24 @@ final class TrackerScene {
                                         "F_note", "Note", "TEXT", List.of(), 4)),
                         END,
                         FakeGitHubProjects.COST));
-        projects.items.put(ORG + "/1", new ArrayList<>());
+        projects.items.put(org + "/1", new ArrayList<>());
         final Object lock = new Object();
         // The pace times its waits by the system clock, so the calls' deadlines are on it too.
         final Clock clock = Clock.systemUTC();
         pace = new Pace();
-        cacheFolder = copies.resolve("cache");
+        cacheFolder = folder;
         calls =
                 new IssueCall.Maker(
-                        web -> locked(GitHub.class, listing(rest), lock),
-                        web -> locked(GitHubProjects.class, projects, lock),
+                        at -> locked(GitHub.class, listing(rest), lock),
+                        at -> locked(GitHubProjects.class, projects, lock),
                         length,
                         clock);
         tracker =
                 new GitHubIssueTracker(
                         calls,
                         pace,
-                        new Access(URI.create(WEB), TOKEN),
-                        BOARD,
+                        new Access(URI.create(web), token),
+                        board,
                         Caches.inFolder(cacheFolder, logged::add));
     }
 
@@ -147,13 +184,13 @@ final class TrackerScene {
         return new GitHubIssueTracker(
                 calls,
                 pace,
-                new Access(URI.create(WEB), TOKEN),
-                BOARD,
+                new Access(URI.create(web), token),
+                board,
                 Caches.inFolder(cacheFolder, logged::add));
     }
 
     /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
-    private static <T> T locked(final Class<T> type, final T target, final Object lock) {
+    static <T> T locked(final Class<T> type, final T target, final Object lock) {
         return type.cast(
                 Proxy.newProxyInstance(
                         type.getClassLoader(),
@@ -230,8 +267,8 @@ final class TrackerScene {
                                                         .count())));
         return new GitHubGraphQl.Look(
                 projectTime,
-                projects.items.get(ORG + "/1").size(),
-                projects.projects.get(ORG + "/1").fields(),
+                projects.items.get(org + "/1").size(),
+                projects.projects.get(org + "/1").fields(),
                 false,
                 marks,
                 Map.of(),
@@ -336,20 +373,24 @@ final class TrackerScene {
         return new GitHubGraphQl.ItemValue(fieldId, null, null, null, number, SET);
     }
 
+    /** {@return an issue's item with its values, as a page of the board shows it} */
+    static GitHubGraphQl.ProjectItem item(
+            final Built built, final GitHubGraphQl.ItemValue... values) {
+        final GitHubGraphQl.BoardIssue issue = built.issue();
+        return new GitHubGraphQl.ProjectItem(
+                "ITEM_" + issue.id(),
+                false,
+                java.time.Instant.parse("2026-12-09T10:00:00Z"),
+                issue,
+                List.of(values),
+                END,
+                values.length);
+    }
+
     /** Puts an issue on the board with its values, where every read of GitHub finds it. */
     void onBoard(final Built built, final GitHubGraphQl.ItemValue... values) {
         final GitHubGraphQl.BoardIssue issue = built.issue();
-        projects.items
-                .get(ORG + "/1")
-                .add(
-                        new GitHubGraphQl.ProjectItem(
-                                "ITEM_" + issue.id(),
-                                false,
-                                java.time.Instant.parse("2026-12-09T10:00:00Z"),
-                                issue,
-                                List.of(values),
-                                END,
-                                values.length));
+        projects.items.get(org + "/1").add(item(built, values));
         final GitHubGraphQl.IssueOnBoard on =
                 new GitHubGraphQl.IssueOnBoard(
                         issue, "ITEM_" + issue.id(), List.of(values), END, values.length, false);
@@ -358,7 +399,7 @@ final class TrackerScene {
         // GitHub lists every issue of a repository, an item's among them.
         rest.openIssues
                 .computeIfAbsent(built.repository, r -> new ArrayList<>())
-                .add(restIssue(built));
+                .add(restIssue(built, web));
     }
 
     /** Keeps an issue off the board, open in its repository, where every read finds it. */
@@ -370,7 +411,7 @@ final class TrackerScene {
         projects.onBoard.put(PROJECT_ID + " " + issue.id(), off);
         rest.openIssues
                 .computeIfAbsent(built.repository, r -> new ArrayList<>())
-                .add(restIssue(built));
+                .add(restIssue(built, web));
     }
 
     /** Opens a repository's list of open issues, with none yet. */
@@ -379,6 +420,11 @@ final class TrackerScene {
     }
 
     static org.fuin.porelo.forge.github.model.Issue restIssue(final Built built) {
+        return restIssue(built, WEB);
+    }
+
+    private static org.fuin.porelo.forge.github.model.Issue restIssue(
+            final Built built, final String web) {
         final GitHubGraphQl.@Nullable IssueParent parent = built.parent;
         final String type = built.type;
         return Models.of(
@@ -437,9 +483,11 @@ final class TrackerScene {
                 "number",
                 built.number,
                 "htmlUrl",
-                URI.create(WEB + built.repository + "/issues/" + built.number),
+                URI.create(web + built.repository + "/issues/" + built.number),
                 "title",
                 built.title,
+                "body",
+                "Body",
                 "comments",
                 0,
                 "id",

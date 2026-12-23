@@ -1,0 +1,50 @@
+{
+  "service": "directory",
+  "method": "Reachable",
+  "parameters": {},
+  "expected": {
+    "outcomes": {
+      "named": {
+        "answer": {
+          "repositories": [
+            {
+              "fullName": "acme/app",
+              "https": "https://git.example/acme/app.git",
+              "ssh": "git@git.example:acme/app.git",
+              "defaultBranch": "main",
+              "private": true,
+              "push": true
+            },
+            {
+              "fullName": "ann/Tools",
+              "https": "https://git.example/ann/Tools.git",
+              "ssh": "git@git.example:ann/Tools.git",
+              "defaultBranch": "main",
+              "private": false
+            }
+          ]
+        }
+      },
+      "absent": {
+        "answer": {
+          "repositories": [
+            {
+              "fullName": "acme/app",
+              "https": "https://git.example/acme/app.git",
+              "ssh": "git@git.example:acme/app.git",
+              "defaultBranch": "main",
+              "private": true,
+              "push": true
+            },
+            {
+              "fullName": "ann/Tools",
+              "https": "https://git.example/ann/Tools.git",
+              "ssh": "git@git.example:ann/Tools.git",
+              "private": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

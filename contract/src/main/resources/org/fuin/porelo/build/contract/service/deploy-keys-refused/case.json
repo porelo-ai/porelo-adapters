@@ -1,0 +1,11 @@
+{
+  "service": "admin",
+  "method": "DeployKeys",
+  "parameters": {
+    "repository": "{{web}}/fixture-org/fixture-repo"
+  },
+  "expected": {
+    "error": "CredentialRefused",
+    "fields": {}
+  }
+}

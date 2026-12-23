@@ -1,0 +1,17 @@
+{
+  "service": "directory",
+  "method": "Repositories",
+  "parameters": {
+    "organization": "acme",
+    "cursor": "2"
+  },
+  "expected": {
+    "answer": {
+      "repositories": [
+        {
+          "name": "repo-51"
+        }
+      ]
+    }
+  }
+}

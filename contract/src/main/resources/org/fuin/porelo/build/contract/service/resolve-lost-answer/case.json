@@ -1,10 +1,12 @@
 {
   "method": "Resolve",
-  "forge": "github",
   "parameters": {
-    "url": "{{web}}/fixture-org/fixture-repo/pull/11",
+    "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11",
     "thread": "201"
   },
+  "writes": [
+    "resolveThread"
+  ],
   "expected": {
     "error": "WriteOutcomeUnknown",
     "fields": {}

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.List;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.contract.FakedCase;
+import org.fuin.porelo.build.github.tracker.IssueCases;
 import org.fuin.porelo.wire.LimitFactors;
 
 /**
@@ -28,9 +29,12 @@ public final class GitHubFakedAdapter {
                 GitHubScenes.scene(
                         FakedCase.name(),
                         lent == null || lent.isEmpty() ? null : FakedCase.token());
+        final GitHubClients clients =
+                FakedCase.name().startsWith("issues-")
+                        ? IssueCases.clients(FakedCase.name(), scene.clients(), FakedCase.token())
+                        : scene.clients();
         final GitHubReader reader =
-                new GitHubReader(
-                        limits -> scene.clients(), Clock.systemUTC(), LimitFactors.DEFAULT);
+                new GitHubReader(limits -> clients, Clock.systemUTC(), LimitFactors.DEFAULT);
         BuildMain.run(reader, arguments, List.of(reader.issues()));
     }
 }

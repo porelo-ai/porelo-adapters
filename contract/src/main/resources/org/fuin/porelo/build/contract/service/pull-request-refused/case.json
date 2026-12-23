@@ -1,8 +1,7 @@
 {
   "method": "OpenPullRequest",
-  "forge": "forgejo",
   "parameters": {
-    "upstream": "{{web}}/core/probe",
+    "upstream": "{{web}}/fixture-org/fixture-repo",
     "branch": "porelo/t"
   },
   "expected": {

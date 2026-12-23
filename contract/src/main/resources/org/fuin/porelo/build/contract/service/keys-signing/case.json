@@ -1,0 +1,26 @@
+{
+  "service": "directory",
+  "method": "Keys",
+  "withoutToken": true,
+  "parameters": {
+    "login": "octo",
+    "kind": "signing"
+  },
+  "expected": {
+    "outcomes": {
+      "answered": {
+        "answer": {
+          "keys": [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnlyKeyBytes0123456789abcdefghijklmnop"
+          ]
+        }
+      },
+      "unsupported": {
+        "error": "NotSupported",
+        "fields": {
+          "function": "keys:signing"
+        }
+      }
+    }
+  }
+}

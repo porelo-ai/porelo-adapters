@@ -5,11 +5,13 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
 import org.fuin.porelo.build.contract.JavaExecutable;
+import org.fuin.porelo.build.contract.ServiceValues;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
@@ -21,6 +23,53 @@ import org.junit.jupiter.api.Test;
  * case.
  */
 class ForgejoContractTest extends AdapterContract {
+    /** The cases that name a pull request's address and differ in nothing else. */
+    private static final Set<String> PULL_ADDRESSES =
+            Set.of(
+                    "close-pull-request",
+                    "close-pull-request-already-closed",
+                    "close-pull-request-closed-comment",
+                    "close-pull-request-comment",
+                    "close-pull-request-comment-lost-answer",
+                    "close-pull-request-comment-posted",
+                    "close-pull-request-lost-answer",
+                    "close-pull-request-missing",
+                    "comments-cut-off",
+                    "comments-held-bidi",
+                    "comments-held-zero-width",
+                    "comments-lines",
+                    "comments-pending",
+                    "list-pull-requests",
+                    "list-pull-requests-fork-gone",
+                    "post-bidi",
+                    "post-file",
+                    "post-general",
+                    "post-line",
+                    "post-lost-answer",
+                    "post-mention",
+                    "post-other-pull-request",
+                    "post-suggestion",
+                    "post-zero-width",
+                    "pull-request-not-approved",
+                    "pull-request-of-from",
+                    "pull-request-open",
+                    "pull-request-opened",
+                    "pull-request-opened-fork",
+                    "pull-request-opened-renamed-fork",
+                    "pull-request-origin",
+                    "reply",
+                    "reply-lost-answer",
+                    "reply-unknown-thread",
+                    "resolve-already-resolved",
+                    "resolve-lost-answer",
+                    "resolve-open",
+                    "resolve-unknown-complete",
+                    "resolve-unknown-partial",
+                    "token-error",
+                    "token-refused");
+
+    private static final ServiceValues PULLS = ServiceValues.of(Map.of("pulls", "pulls"));
+
     ForgejoContractTest() {
         super(ForgejoFakedAdapter.class, "forgejo");
     }
@@ -80,6 +129,37 @@ class ForgejoContractTest extends AdapterContract {
                                         "in the instance's settings under Applications \u2192 Authorized OAuth2 Applications"),
                                 "user/settings/keys",
                                 List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"))));
+    }
+
+    @Override
+    protected ServiceValues serviceValues(final String name) {
+        return switch (name) {
+            case "keys-signing" -> ServiceValues.NONE.outcome("unsupported");
+            case "profile-without-token", "profile-refused", "keys-refused" ->
+                    ServiceValues.NONE.outcome("refused");
+            // Forgejo says that a repository is empty, and an empty one has no branch.
+            case "reachable", "reachable-search" -> ServiceValues.NONE.outcome("absent");
+            case "comments-span" -> PULLS.outcome("last-line");
+            case "comments-outside-profile" -> PULLS.outcome("held");
+            case "post-lines" -> PULLS.outcome("one-line");
+            case "sign-in", "sign-in-no-client" ->
+                    ServiceValues.of(
+                                    Map.of(
+                                            "authorization",
+                                            "login/oauth/authorize",
+                                            "scopes",
+                                            "write:repository read:user"))
+                            .outcome("browser");
+            case "sign-in-refused" -> ServiceValues.of(Map.of("api", "api/v1"));
+            case "reach", "reach-missing" ->
+                    ServiceValues.of(
+                            Map.of(
+                                    "members", "read:organization",
+                                    "administration", "write:organization",
+                                    "contents", "write:repository",
+                                    "workflows", "write:repository"));
+            default -> PULL_ADDRESSES.contains(name) ? PULLS : ServiceValues.NONE;
+        };
     }
 
     @Override

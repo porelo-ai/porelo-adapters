@@ -1,0 +1,21 @@
+{
+  "service": "issues",
+  "method": "Issues",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "refs": [
+      "fixture-org/fixture-repo#99"
+    ],
+    "related": []
+  },
+  "expected": {
+    "answer": {
+      "issues": [],
+      "missing": [
+        "fixture-org/fixture-repo#99"
+      ],
+      "read": 0,
+      "continues": false
+    }
+  }
+}

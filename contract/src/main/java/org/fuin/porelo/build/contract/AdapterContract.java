@@ -15,11 +15,12 @@ import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
 /**
- * The build, review, directory and administration contracts an adapter's describe names, run
- * through installed executables: its describe against what its test declares, every case of a
+ * The build, review, directory, administration and issues contracts an adapter's describe names,
+ * run through installed executables: its describe against what its test declares, every case of a
  * function it serves, and the typed answer of every function it leaves out.
  *
  * <p>A case is answered by the adapter's own reader built on a fake of its forge client: the
@@ -62,6 +63,30 @@ public abstract class AdapterContract {
     protected abstract @Nullable Object expectedBuildAnswer(String name);
 
     /**
+     * Returns what differs at this adapter's forge in a service case: the value of each placeholder
+     * the case names, and which outcome holds where the case lists several. The suite asks it for
+     * every case it runs and refuses a value that is missing or that the case does not name.
+     *
+     * @param name The case's name, one of the published service cases.
+     * @return The values, {@link ServiceValues#NONE} for a case that asks for none.
+     */
+    protected abstract ServiceValues serviceValues(String name);
+
+    /**
+     * Holds the published cases to the declared describe: each function it names, of every service,
+     * has a case that exercises it.
+     *
+     * @throws java.io.IOException When a published case cannot be read.
+     */
+    @Test
+    public final void everyDescribedFunctionHasACase() throws java.io.IOException {
+        // A function without a case passes as tested although nothing asked it.
+        assertThat(ServiceCase.uncovered(declared(), ServiceCase.all()))
+                .as("the functions the %s adapter describes that no published case asks", forge)
+                .isEmpty();
+    }
+
+    /**
      * Exercises every shared build case through a fresh installed adapter on a faked client.
      *
      * @return One named dynamic test per contract case.
@@ -74,9 +99,8 @@ public abstract class AdapterContract {
     }
 
     /**
-     * Exercises each published case of this adapter's forge, of its review, directory or
-     * administration service, whose function its declared describe names, through a fresh
-     * executable on a faked client.
+     * Exercises each published case of the review, directory, administration and issues services
+     * whose function its declared describe names, through a fresh executable on a faked client.
      *
      * @return One dynamic test per such case.
      * @throws java.io.IOException When a published case cannot be read.
@@ -86,7 +110,6 @@ public abstract class AdapterContract {
             throws java.io.IOException {
         final AdapterDescription declared = declared();
         return ServiceCase.all().stream()
-                .filter(each -> each.forge().equals(forge))
                 .filter(each -> declared.serves(each.service(), each.function()))
                 .map(
                         each ->
@@ -102,7 +125,10 @@ public abstract class AdapterContract {
                                                                                 each.name()),
                                                                         forge,
                                                                         scratch,
-                                                                        each,
+                                                                        each.with(
+                                                                                serviceValues(
+                                                                                        each
+                                                                                                .name())),
                                                                         FakedInstance.fresh()))));
     }
 

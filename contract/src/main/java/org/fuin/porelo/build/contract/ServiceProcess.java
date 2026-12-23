@@ -185,6 +185,9 @@ final class ServiceProcess {
                 new ProcessBuilder(executable.toString(), "serve", socket.toString());
         builder.environment()
                 .put("XDG_CONFIG_HOME", scratch.resolve("config").toAbsolutePath().toString());
+        // An adapter that keeps a cache would else read and fill the one of whoever runs the tests.
+        builder.environment()
+                .put("XDG_CACHE_HOME", scratch.resolve("cache").toAbsolutePath().toString());
         // A faked executable checks every call against the case's token; a real one ignores it.
         builder.environment().put(FakedCase.TOKEN_VARIABLE, token);
         final Process process = builder.start();

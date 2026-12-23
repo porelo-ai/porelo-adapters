@@ -1,0 +1,12 @@
+{
+  "method": "Close",
+  "parameters": {
+    "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11"
+  },
+  "writes": [
+    "closePull"
+  ],
+  "expected": {
+    "answer": {}
+  }
+}

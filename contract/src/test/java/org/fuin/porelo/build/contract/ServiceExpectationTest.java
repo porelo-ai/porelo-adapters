@@ -14,12 +14,23 @@ import org.junit.jupiter.api.Test;
 
 class ServiceExpectationTest {
 
+    private static final ServiceValues PULLS = ServiceValues.of(Map.of("pulls", "pull"));
+
     @Test
     void everyPublishedPagePassesProfileTwoAndTheCompleteJsonComparison() throws Exception {
         int pages = 0;
-        for (final ServiceCase test : ServiceCase.all()) {
-            if (test.expected().fields().containsKey("document")) {
+        for (final ServiceCase published : ServiceCase.all()) {
+            for (final Map.Entry<String, ServiceExpectation> outcome :
+                    published.outcomes().entrySet()) {
+                if (!outcome.getValue().fields().containsKey("document")) {
+                    continue;
+                }
                 pages++;
+                final ServiceCase test =
+                        published.with(
+                                outcome.getKey().equals(ServiceCase.ONLY)
+                                        ? PULLS
+                                        : PULLS.outcome(outcome.getKey()));
                 test.expected()
                         .compareAnswer(
                                 test.name(),
@@ -30,19 +41,19 @@ class ServiceExpectationTest {
         }
         assertThat(pages)
                 .as("every conversation case supplies a checked expected page")
-                .isEqualTo(6);
+                .isEqualTo(9);
     }
 
     @Test
     void anotherAnchorOrAccountCannotPassAsTheRecordedPage() throws Exception {
-        final ServiceCase test = test("comments-lines");
+        final ServiceCase test = test("comments-lines").with(PULLS);
         for (final String changed : new String[] {"startLine", "porelo/forgeAccountId"}) {
             final Map<String, Object> page = page(test);
             final String document = (String) page.get("document");
             page.put(
                     "document",
                     changed.equals("startLine")
-                            ? document.replace("\"startLine\":10", "\"startLine\":11")
+                            ? document.replace("\"startLine\":12", "\"startLine\":11")
                             : document.replace(
                                     "\"porelo/forgeAccountId\":\"583231\"",
                                     "\"porelo/forgeAccountId\":\"999\""));
@@ -62,7 +73,7 @@ class ServiceExpectationTest {
 
     @Test
     void aCompleteClaimCannotConcealAHeldComment() throws Exception {
-        final ServiceCase test = test("comments-held-bidi");
+        final ServiceCase test = test("comments-held-bidi").with(PULLS);
         final Map<String, Object> page = page(test);
         page.put(
                 "document", ((String) page.get("document")).replace("\"partial\"", "\"complete\""));
@@ -205,7 +216,7 @@ class ServiceExpectationTest {
 
     @Test
     void aTokenEncodedInsideAProfileDocumentIsRejectedBeforeAnyDiffCanPrintIt() throws Exception {
-        final ServiceCase test = test("comments-lines");
+        final ServiceCase test = test("comments-lines").with(PULLS);
         final Map<String, Object> page = page(test);
         final String token = "lent-only-in-memory";
         page.put(

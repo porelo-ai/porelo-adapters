@@ -1,8 +1,7 @@
 {
   "method": "Comments",
-  "forge": "github",
   "parameters": {
-    "url": "{{web}}/fixture-org/fixture-repo/pull/11"
+    "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11"
   },
   "expected": {
     "answer": {
@@ -28,7 +27,7 @@
             ],
             "columnKind": "unicodeCodePoints",
             "properties": {
-              "porelo/pullRequest": "{{web}}/fixture-org/fixture-repo/pull/11",
+              "porelo/pullRequest": "{{web}}/fixture-org/fixture-repo/{{pulls}}/11",
               "porelo/baseRevisionId": "80816f1cded6167373c9b41b162b5319de20eb20",
               "porelo/completeness": "partial"
             },
@@ -47,7 +46,7 @@
                         "uri": "src/main/java/Gate.java"
                       },
                       "region": {
-                        "startLine": 10,
+                        "startLine": 12,
                         "endLine": 12
                       }
                     }
@@ -78,7 +77,7 @@
                         "uri": "src/main/java/Gate.java"
                       },
                       "region": {
-                        "startLine": 10,
+                        "startLine": 12,
                         "endLine": 12
                       }
                     }

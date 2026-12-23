@@ -1,0 +1,37 @@
+{
+  "service": "issues",
+  "method": "Schema",
+  "parameters": {
+    "board": "{{web}}/{{board}}"
+  },
+  "expected": {
+    "answer": {
+      "schema": {
+        "columns": [
+          "Todo",
+          "Done"
+        ],
+        "fields": [
+          {
+            "name": "Estimate",
+            "kind": "number",
+            "options": []
+          },
+          {
+            "name": "Note",
+            "kind": "text",
+            "options": []
+          }
+        ],
+        "types": [
+          "Task"
+        ],
+        "scopes": [
+          "{{web}}/fixture-org/fixture-repo"
+        ],
+        "capabilities": "{{capabilities}}",
+        "limits": "{{limits}}"
+      }
+    }
+  }
+}

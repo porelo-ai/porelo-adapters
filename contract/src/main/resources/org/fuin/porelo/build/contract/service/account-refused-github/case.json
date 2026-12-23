@@ -1,9 +1,0 @@
-{
-  "method": "Account",
-  "forge": "github",
-  "parameters": {},
-  "expected": {
-    "error": "CredentialRefused",
-    "fields": {}
-  }
-}

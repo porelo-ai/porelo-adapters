@@ -1,0 +1,22 @@
+{
+  "service": "directory",
+  "method": "Profile",
+  "parameters": {
+    "login": "octo"
+  },
+  "expected": {
+    "outcomes": {
+      "refused": {
+        "error": "CredentialRefused",
+        "fields": {}
+      },
+      "token-unused": {
+        "answer": {
+          "login": "octo",
+          "name": "Octo Cat",
+          "email": "octo@example.org"
+        }
+      }
+    }
+  }
+}

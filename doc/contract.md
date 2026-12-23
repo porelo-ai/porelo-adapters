@@ -1,7 +1,8 @@
 # Build adapter contract
 
 `porelo-build-contract` is a published JUnit 5 test library that holds a forge adapter to the questions, verdicts,
-refusals and answer rules Porelo relies on, for its build, review, directory and administration services. It knows nothing of a forge's wire format: every case is answered by the
+refusals and answer rules Porelo relies on, for its build, review, directory, administration and issues services.
+Every case is the same for every forge, so an adapter for a further forge takes the suite as it is. It knows nothing of a forge's wire format: every case is answered by the
 adapter's own reader built on a fake of its forge client's interface, and the suite checks what reaches Porelo.
 
 ## Using the suite
@@ -15,9 +16,53 @@ adapter's own reader built on a fake of its forge client's interface, and the su
    `super(MyFakedAdapter.class, "forge-name")`. `declared()` returns the `AdapterDescription` the adapter must
    describe, which a test of its own passes to `AdapterDescribeContract.check`; `expectedBuildAnswer(name)` returns
    what the adapter must answer for each build case on its fake: the head's commit, `null` for an absent branch, the
-   `Build`, or the `BuildRefused` with the reason and retry time.
+   `Build`, or the `BuildRefused` with the reason and retry time; `serviceValues(name)` returns what differs at the
+   forge in a case of the other services, as the next section says.
 
 `JavaExecutable.write(directory, main[, properties])` is also available for tests that need an executable launcher.
+
+## An adapter for a further forge
+
+No case names a forge, and no file of the suite changes for a new one. The adapter's test tree brings three things:
+
+1. **The describe.** `declared()` alone chooses the cases: each case whose function it names runs, no other. A test of
+   the suite fails with the name of every described function, of any service, that no case asks.
+2. **A scene for each case that runs**: what the fake of the forge client holds, by the case's name. The tables below
+   say what each scene must hold; the parameters and the expected answer in the case's `case.json` give the names,
+   numbers and addresses. A scene states what the real forge would answer, and it holds what a wrong adapter would
+   trip over, such as another owner's pull request from a branch of the same name.
+3. **The values the forge decides**, from `serviceValues(name)`:
+
+| Placeholder | What it stands for | Cases |
+|---|---|---|
+| `{{pulls}}` | the segment of a pull request's address before its number | all that name a pull request's address |
+| `{{authorization}}`, `{{scopes}}` | the path a sign-in is granted at, and the scopes it asks for, which may be empty | `sign-in`, `sign-in-no-client` |
+| `{{api}}` | the path of the forge's API, which is no instance's address | `sign-in-refused` |
+| `{{members}}`, `{{administration}}`, `{{contents}}`, `{{workflows}}` | the forge's own name of each permission | `reach`, `reach-missing` |
+| `{{board}}` | the path of a board's address | all of the issues service |
+| `{{capabilities}}` | what the tracker offers of what one may lack, a list | `issues-schema` |
+| `{{limits}}` | the most the tracker takes, an object | `issues-schema` |
+
+Where the contract allows more than one outcome, the case lists them by name and `serviceValues(name)` picks one with
+`outcome(...)`:
+
+| Case | Outcomes |
+|---|---|
+| `sign-in`, `sign-in-no-client` | `device`: a code the person types; `browser`: a page that leads back |
+| `profile-without-token` | `open`: answered; `refused`: `CredentialRefused` |
+| `profile-refused`, `keys-refused` | `refused`: `CredentialRefused`; `token-unused`: answered, for a forge read without the token |
+| `keys-signing` | `answered`; `unsupported`: `NotSupported` naming `keys:signing` |
+| `reachable`, `reachable-search` | `named`: an empty repository has a default branch; `absent`: it has none |
+| `comments-span` | `lines`: a thread over several lines keeps them; `last-line`: the forge holds the last alone |
+| `comments-outside-profile` | `left-out`: a comment on a whole file is left out and the page is complete; `held`: the page is partial |
+| `reply-unknown-thread` | `sent`: the forge refuses the reply; `looked-up`: the adapter finds no such thread and sends none |
+| `post-lines` | `written`; `one-line`: `NotInProfile` naming the region, nothing written |
+
+The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, and for a value
+that is a placeholder itself. `{{web}}`, `{{token}}`, `{{uuid}}`, `{{changes}}`, `{{opaque}}` and `{{message}}` are the
+suite's own: the instance's address, the token, an identity, a change token of 1 to 64 letters, digits, `-` and
+`_`, a version or token a caller only sends
+back, and a message that carries no secret.
 
 ## How a case runs
 
@@ -77,22 +122,22 @@ values its fake leads to, and the suite holds the answer to them.
 - **`comment` and `thread-open` are checked each alone**: a `Post` carries `opens`, so a reply to an adapter that
   serves only new threads is answered `NotSupported` for `comment` before it reaches the adapter.
 
-## Cases of the review, directory and administration services
+## Cases of the review, directory, administration and issues services
 
-The cases of these three services lie in the contract module's resource folder
+The cases of these four services lie in the contract module's resource folder
 `org/fuin/porelo/build/contract/service/`, one folder per case, listed in its `cases.json`; `ServiceCase` reads them,
 `ServiceProcess` runs each against a fresh executable and `ServiceExpectation` compares the answer.
 
-Each published case names its method, the service it belongs to (`review` unless it says `directory` or `admin`),
-the forge whose adapter answers it, its parameters and the expected answer or error; `{{web}}` in them stands for the
-instance's address. A case that says `withoutToken` is asked without a token, as the directory's `profile` and `keys`
-may be. A case runs for an adapter of that forge whose declared describe names the case's function of the case's
-service. A case that sends a write names in `writes` the forge-client calls it makes, in order, and the suite holds
-the adapter to exactly those: the faked client reports each write it receives, so `close-pull-request-<forge>` is
-held to one `closePull`, a close that finds the pull request closed already to none, and an open from a fork to one
-`createPull <owner>:<branch>`. A case without `writes`
-leaves them unchecked. A case names a method of its own service, and only `Profile` and `Keys` may say `withoutToken`.
-No answer or error may carry the token.
+Each published case names its method, the service it belongs to (`review` unless it says `directory`, `admin` or
+`issues`), its parameters and the expected answer or error; `{{web}}` in them stands for the instance's address. A case
+that says `withoutToken` is asked without a token, as the directory's `profile` and `keys` may be. A case runs for an
+adapter whose declared describe names the case's function of the case's service. A case that sends a write names it in
+`writes`, in order, and the suite holds the adapter to exactly those: the faked client reports each write it receives
+with `FakedCase.wrote`, so `close-pull-request` is held to one `closePull`, a close that finds the pull request closed
+already to none, and an open from a fork to one `createPull <owner>:<branch>`. The names are the suite's, whatever the
+client calls the method: `openThread`, `reply`, `resolveThread` and `changeIssue` among them. Every case of `Post`,
+`Resolve` and `Execute` lists its writes; another case without `writes` leaves them unchecked. A case names a method of
+its own service, and only `Profile` and `Keys` may say `withoutToken`. No answer or error may carry the token.
 
 | Service | Method | Function |
 |---|---|---|
@@ -105,94 +150,136 @@ No answer or error may carry the token.
 | directory | `Repositories`, `Installation`, `Revision` | `repositories`, `installation`, `revision` |
 | admin | `DeployKeys`, `AddDeployKey`, `RemoveDeployKey` | `deploy-keys` |
 | admin | `CreateRepository` | `repository-create` |
+| issues | `Schema`, `WholeBoard`, `Reload`, `Issues`, `ChangedSince` | `read` |
+| issues | `Unlisted`, `Comments`, `Labels`, `Execute` | `unlisted`, `comments`, `labels`, `execute` |
 
-The cases for opening a pull request use the branch `porelo/t` and no title, each for GitHub by the suffix
-`-github`, and the fork cases the same branch of the fork `forker`:
+The cases for a pull request's threads. The scene holds two threads: comments 101 and 102 on line 12 of the new side of
+`src/main/java/Gate.java`, open, and 201, 202 and 203 on line 4 of the old side of `doc/a b.md`, resolved:
+
+| Case | The fake answers |
+|---|---|
+| `comments-lines` | the two threads |
+| `comments-span` | the same with the first thread on lines 10 to 12, where the forge knows such a thread |
+| `comments-pending` | beside them a comment its author has not submitted, which no answer shows |
+| `comments-held-bidi`, `comments-held-zero-width` | comment 202 with a character that hides text: held back, the page partial |
+| `comments-cut-off` | more than one call reads, the page partial |
+| `comments-outside-profile` | beside them a comment on a whole file |
+| `post-line`, `post-mention` | a new thread on line 10 written once, answered with its id 4467633645 |
+| `post-lines` | a new thread on lines 10 to 12 |
+| `post-suggestion`, `post-bidi`, `post-zero-width`, `post-general`, `post-file`, `post-other-pull-request` | nothing: `NotInProfile`, no write |
+| `post-lost-answer` | the write's answer lost, `WriteOutcomeUnknown` |
+| `reply`, `reply-unknown-thread`, `reply-lost-answer` | a reply to thread 101 written once; a thread the forge does not know, `NoSuchThread`; the answer lost, `WriteOutcomeUnknown` |
+| `resolve-open`, `resolve-already-resolved` | thread 201 open, resolved with one write; resolved already, no write |
+| `resolve-unknown-complete`, `resolve-unknown-partial`, `resolve-lost-answer` | a thread not there; one that cannot be told from a cut read; the write's answer lost |
+| `token-refused`, `token-error` | the client's refused credential; a failure whose words carry the token, which no answer repeats |
+
+The cases for opening a pull request use the branch `porelo/t` and no title, and
+the fork cases the same branch of the fork `forker`:
 
 | Case | The fake answers |
 |---|---|
 | `pull-request-opened` | none open; the pull request is opened once |
 | `pull-request-open` | the one open from the branch; nothing is opened |
 | `pull-request-refused` | the client's refused credential, answered `CredentialRefused` |
-| `pull-request-opened-fork-<forge>` | opened from the fork `forker` with a title and a body; the create names `forker:porelo/t` |
-| `pull-request-opened-renamed-fork-<forge>` | opened from `forker` with no title: the subject read in the account's fork found among the upstream's forks under its new name |
-| `pull-request-unforked-<forge>` | `forker` holds a repository of the upstream's name but no fork of it: `Unreachable`, nothing read in it and no write |
-| `pull-request-of-from-<forge>` | the open pull request of `porelo/t` from the fork `forker`, found by owner and branch together |
-| `pull-request-origin-<forge>` | a pull request's facts with who opened it, its branch, the owner of the head repository, its base branch and when |
+| `pull-request-opened-fork` | opened from the fork `forker` with a title and a body; the create names `forker:porelo/t` |
+| `pull-request-opened-renamed-fork` | opened from `forker` with no title: the subject read in the account's fork found among the upstream's forks under its new name |
+| `pull-request-unforked` | `forker` holds a repository of the upstream's name but no fork of it: `Unreachable`, nothing read in it and no write |
+| `pull-request-of-from` | the open pull request of `porelo/t` from the fork `forker`, found by owner and branch together |
+| `pull-request-origin` | a pull request's facts with an approving review, who opened it, its branch, the owner of the head repository, its base branch and when |
+| `pull-request-not-approved` | the same with no approving review, `approved` false |
 
-The cases for signing in and for the account a token stands for, each for GitHub and Forgejo by its suffix:
-
-| Case | What it checks |
-|---|---|
-| `sign-in-<forge>` | the grant at the instance's own address, with the client id given; the forge is asked nothing |
-| `sign-in-<forge>-no-client` | the same grant naming no client id when none is given |
-| `sign-in-refused-<forge>` | the API's address given as the instance's, refused before any call |
-| `account-<forge>` | the token's account id and login |
-| `account-refused-<forge>` | a token the forge refuses, answered `CredentialRefused` |
-| `account-no-account-<forge>` | a token the forge takes but shows no account for (GitHub: a 403 on the account read, such as an app's installation token; Forgejo: a 403 for a missing scope), answered `NoAccount` |
-
-The cases for listing, closing and forking pull requests, each for GitHub and Forgejo by its suffix:
+The cases for signing in and for the account a token stands for:
 
 | Case | What it checks |
 |---|---|
-| `list-pull-requests-<forge>` | one open pull request from a fork, its address, number, title, head commit, state and where it comes from |
-| `list-pull-requests-fork-gone-<forge>` | the same row whose fork is gone, the source owner left out |
-| `list-pull-requests-refused-<forge>` | the client's refused credential, answered `CredentialRefused` |
-| `list-pull-requests-missing-<forge>` | a repository the forge does not show, answered `NoSuchRepository` |
-| `list-pull-requests-rate-limited-<forge>` | a rate limit with a delay of 30 seconds, answered `RateLimited` |
-| `close-pull-request-<forge>` | an open pull request closed with one write, answered with nothing |
-| `close-pull-request-missing-<forge>` | a pull request the forge does not show, answered `NoSuchPullRequest`, no write |
-| `close-pull-request-already-closed-<forge>` | a pull request closed already, answered with nothing and no write |
-| `close-pull-request-lost-answer-<forge>` | a close whose answer is lost, answered `WriteOutcomeUnknown` |
-| `close-pull-request-comment-<forge>` | an open pull request closed with a comment: the comment is written, then the close |
-| `close-pull-request-comment-posted-<forge>` | the comment already said by the token's account, so only the close is written |
-| `close-pull-request-closed-comment-<forge>` | a pull request closed already is done with no write, the comment not posted |
-| `close-pull-request-comment-lost-answer-<forge>` | the comment's answer lost, answered `WriteOutcomeUnknown`, the close not sent |
-| `fork-<forge>` | a fork made into the token's account, answered with its address and `forked` true |
-| `fork-existing-<forge>` | the account's fork found there, answered with `forked` false and no write |
-| `fork-renamed-<forge>` | the account's fork found among the upstream's forks under another name, answered with its address, `forked` false and no write |
-| `fork-missing-<forge>` | a repository the forge does not show, answered `NoSuchRepository` |
-| `fork-lost-answer-<forge>` | a fork whose answer is lost, answered `WriteOutcomeUnknown` |
-| `fork-rate-limited-<forge>` | a rate limit with a delay of 30 seconds, answered `RateLimited` with `retryAfter` 30 |
+| `sign-in` | the grant at the instance's own address, with the client id given; the forge is asked nothing |
+| `sign-in-no-client` | the same grant naming no client id when none is given |
+| `sign-in-refused` | the API's address given as the instance's, refused before any call |
+| `account` | the token's account id and login |
+| `account-refused` | a token the forge refuses, answered `CredentialRefused` |
+| `account-no-account` | a token the forge takes but shows no account for, such as an app's installation token or one without the scope, answered `NoAccount` |
 
-The cases for the directory service, each for GitHub and Forgejo by its suffix unless it says one:
+The cases for listing, closing and forking pull requests:
 
 | Case | What it checks |
 |---|---|
-| `profile-<forge>`, `profile-missing-<forge>` | a profile with its name and email address; a login the forge does not know, `NoSuchAccount` |
-| `profile-without-token-<forge>` | GitHub answers the profile without a token; Forgejo answers `CredentialRefused` |
-| `keys-<forge>`, `keys-missing-<forge>` | a person's Ed25519 keys without a token, as `ssh-ed25519 <base64>` (GitHub reads the sign-in keys from the person's key page); an unknown login, `NoSuchAccount` |
-| `keys-signing-<forge>` | GitHub lists the signing keys; Forgejo answers `NotSupported` naming `keys:signing`, decided per call |
-| `profile-refused-forgejo`, `keys-refused-forgejo` | a token Forgejo refuses on a profile or a key list, `CredentialRefused`; GitHub reads both without the token, so it has no such case |
-| `membership-<forge>`, `membership-refused-<forge>` | an owner's role; a refused credential, `CredentialRefused`; a 403 that says the token lacks the permission to see the members is `Failed` and has no case |
-| `membership-none-<forge>` | a person who is no member, role `none` |
-| `membership-missing-organization-<forge>` | a 404, for an organization the forge does not know or one the token may not see, `NoSuchOrganization` |
-| `reach-<forge>` | one entry per need in order, with the forge's own permission names; GitHub takes the token's scopes from the client |
-| `reach-missing-<forge>` | a read refused for want of the permission, `missing` for that need alone |
-| `reach-refused-<forge>` | a 401 on the account read, `CredentialRefused` |
-| `reachable-<forge>`, `reachable-search-<forge>` | the repositories the token reaches, a missing push right left out and Forgejo's empty repository without a default branch; only the full names that hold the search, case ignored |
-| `reachable-second-page-<forge>` | the page a cursor names, the last repository of 51, with no cursor after it |
-| `reachable-refused-<forge>` | a refused credential, `CredentialRefused` |
-| `installation-github`, `installation-none-github` | an installation token that sees a repository, `seesRepositories` true; one that sees none, false |
-| `repositories-forgejo`, `repositories-missing-forgejo` | an organization's repositories, with a mirror's origin only for a mirror; an unknown organization, `NoSuchOrganization` |
-| `repositories-second-page-forgejo` | the page a cursor names, the last repository of 51, with no cursor after it |
-| `revision-<forge>`, `revision-missing-<forge>`, `revision-rate-limited-<forge>` | the newest commit as a full commit id; a repository the forge does not show, `NoSuchRepository`; a rate limit, `RateLimited` |
-| `revision-empty-<forge>` | an empty repository, answered with no commit |
+| `list-pull-requests` | one open pull request from a fork, its address, number, title, head commit, state and where it comes from |
+| `list-pull-requests-fork-gone` | the same row whose fork is gone, the source owner left out |
+| `list-pull-requests-refused` | the client's refused credential, answered `CredentialRefused` |
+| `list-pull-requests-missing` | a repository the forge does not show, answered `NoSuchRepository` |
+| `list-pull-requests-rate-limited` | a rate limit with a delay of 30 seconds, answered `RateLimited` |
+| `close-pull-request` | an open pull request closed with one write, answered with nothing |
+| `close-pull-request-missing` | a pull request the forge does not show, answered `NoSuchPullRequest`, no write |
+| `close-pull-request-already-closed` | a pull request closed already, answered with nothing and no write |
+| `close-pull-request-lost-answer` | a close whose answer is lost, answered `WriteOutcomeUnknown` |
+| `close-pull-request-comment` | an open pull request closed with a comment: the comment is written, then the close |
+| `close-pull-request-comment-posted` | the comment already said by the token's account, so only the close is written |
+| `close-pull-request-closed-comment` | a pull request closed already is done with no write, the comment not posted |
+| `close-pull-request-comment-lost-answer` | the comment's answer lost, answered `WriteOutcomeUnknown`, the close not sent |
+| `fork` | a fork made into the token's account, answered with its address and `forked` true |
+| `fork-existing` | the account's fork found there, answered with `forked` false and no write |
+| `fork-renamed` | the account's fork found among the upstream's forks under another name, answered with its address, `forked` false and no write |
+| `fork-missing` | a repository the forge does not show, answered `NoSuchRepository` |
+| `fork-lost-answer` | a fork whose answer is lost, answered `WriteOutcomeUnknown` |
+| `fork-rate-limited` | a rate limit with a delay of 30 seconds, answered `RateLimited` with `retryAfter` 30 |
 
-The cases for the administration service, each for GitHub and Forgejo by its suffix:
+The cases for the directory service:
 
 | Case | What it checks |
 |---|---|
-| `deploy-keys-<forge>` | a repository's deploy keys with id, title, key and read-only flag |
-| `deploy-keys-refused-<forge>`, `deploy-keys-missing-<forge>`, `deploy-keys-rate-limited-<forge>` | `CredentialRefused`, `NoSuchRepository`, `RateLimited` with its delay |
-| `add-deploy-key-<forge>` | a key added with one write, answered with its id and `added` true |
-| `add-deploy-key-existing-<forge>` | the key held already, answered with its id and `added` false and no write |
-| `add-deploy-key-lost-answer-<forge>` | a write whose answer is lost, answered `WriteOutcomeUnknown` |
-| `remove-deploy-key-<forge>` | a key removed with one write, answered with nothing |
-| `remove-deploy-key-already-gone-<forge>` | a key the forge no longer has, answered with nothing after the one delete |
-| `create-repository-<forge>` | a private repository made with one write, answered with its https address and `created` true |
-| `create-repository-existing-<forge>` | a matching repository there already, answered with `created` false and no write |
-| `create-repository-missing-organization-<forge>` | an organization the forge does not show, `NoSuchOrganization` |
+| `profile`, `profile-missing` | a profile with its name and email address; a login the forge does not know, `NoSuchAccount` |
+| `profile-without-token` | a profile asked without a token, answered or refused as the forge has it |
+| `keys`, `keys-missing` | a person's Ed25519 keys without a token, as `ssh-ed25519 <base64>`; an unknown login, `NoSuchAccount` |
+| `keys-signing` | the signing keys, or `NotSupported` naming `keys:signing`, decided per call |
+| `profile-refused`, `keys-refused` | a token the forge would refuse on a profile or a key list |
+| `membership`, `membership-refused` | an owner's role; a refused credential, `CredentialRefused`; a 403 that says the token lacks the permission to see the members is `Failed` and has no case |
+| `membership-none` | a person who is no member, role `none` |
+| `membership-missing-organization` | a 404, for an organization the forge does not know or one the token may not see, `NoSuchOrganization` |
+| `reach` | one entry per need in order, with the forge's own permission names |
+| `reach-missing` | a read refused for want of the permission, `missing` for that need alone |
+| `reach-refused` | a 401 on the account read, `CredentialRefused` |
+| `reachable`, `reachable-search` | the repositories the token reaches, a missing push right left out and an empty repository with a default branch or without one; only the full names that hold the search, case ignored |
+| `reachable-second-page` | the page a cursor names, the last repository of 51, with no cursor after it |
+| `reachable-refused` | a refused credential, `CredentialRefused` |
+| `installation`, `installation-none` | an installation token that sees a repository, `seesRepositories` true; one that sees none, false |
+| `repositories`, `repositories-missing` | an organization's repositories, with a mirror's origin only for a mirror; an unknown organization, `NoSuchOrganization` |
+| `repositories-second-page` | the page a cursor names, the last repository of 51, with no cursor after it |
+| `revision`, `revision-missing`, `revision-rate-limited` | the newest commit as a full commit id; a repository the forge does not show, `NoSuchRepository`; a rate limit, `RateLimited` |
+| `revision-empty` | an empty repository, answered with no commit |
+
+The cases for the administration service:
+
+| Case | What it checks |
+|---|---|
+| `deploy-keys` | a repository's deploy keys with id, title, key and read-only flag |
+| `deploy-keys-refused`, `deploy-keys-missing`, `deploy-keys-rate-limited` | `CredentialRefused`, `NoSuchRepository`, `RateLimited` with its delay |
+| `add-deploy-key` | a key added with one write, answered with its id and `added` true |
+| `add-deploy-key-existing` | the key held already, answered with its id and `added` false and no write |
+| `add-deploy-key-lost-answer` | a write whose answer is lost, answered `WriteOutcomeUnknown` |
+| `remove-deploy-key` | a key removed with one write, answered with nothing |
+| `remove-deploy-key-already-gone` | a key the forge no longer has, answered with nothing after the one delete |
+| `create-repository` | a private repository made with one write, answered with its https address and `created` true |
+| `create-repository-existing` | a matching repository there already, answered with `created` false and no write |
+| `create-repository-missing-organization` | an organization the forge does not show, `NoSuchOrganization` |
+
+The cases for the issues service. The scene holds one board with the columns Todo and Done and the fields Estimate and
+Note, issue 1 of `fixture-org/fixture-repo` on it in Todo, and issue 2 open off it. An adapter that keeps the board in a
+cache has it read before the case, except where the table says otherwise; the suite gives each case a cache folder of its
+own through `XDG_CACHE_HOME`:
+
+| Case | What it checks |
+|---|---|
+| `issues-schema` | the board's columns, fields, scopes, abilities and limits |
+| `issues-whole-board`, `issues-reload` | the whole board with a token for the next question |
+| `issues-reload-refused` | nothing read yet and a refused credential, `CredentialRefused` |
+| `issues-named`, `issues-named-missing` | an issue named; one the tracker does not know, among the missing |
+| `issues-changed-since` | a token the adapter never gave, answered with the whole board |
+| `issues-unlisted`, `issues-unlisted-not-loaded` | the open issue off the board; a board not read yet, `NotLoaded` |
+| `issues-comments`, `issues-comments-refused` | an issue's one comment; a refused credential, `CredentialRefused` |
+| `issues-labels`, `issues-labels-refused` | a scope's one label; a refused credential, `CredentialRefused` |
+| `issues-execute` | a title set with one write, answered `written` |
+| `issues-execute-conflict` | a version the caller never saw, answered `conflict` with no write |
+| `issues-execute-refused` | a refused credential, the batch answered `notWritten` with `credentialRefused` as its reason and no write |
 
 A function an adapter's describe leaves out has no case: the build API's describe contract checks that it is
 answered `NotSupported` before any request, as it does for the functions of every service.

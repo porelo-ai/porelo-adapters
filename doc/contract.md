@@ -40,6 +40,7 @@ No case names a forge, and no file of the suite changes for a new one. The adapt
 | `{{api}}` | the path of the forge's API, which is no instance's address | `sign-in-refused` |
 | `{{members}}`, `{{administration}}`, `{{contents}}`, `{{workflows}}` | the forge's own name of each permission | `reach`, `reach-missing` |
 | `{{board}}` | the path of a board's address | all of the issues service |
+| `{{comment}}` | the comment's address for a person | `issues-comments` |
 | `{{capabilities}}` | what the tracker offers of what one may lack, a list | `issues-schema` |
 | `{{limits}}` | the most the tracker takes, an object | `issues-schema` |
 | `{{defaultLabels}}` | the labels the forge gives a new repository, a list | `issues-schema` |
@@ -285,7 +286,7 @@ own through `XDG_CACHE_HOME`:
 | `issues-named`, `issues-named-missing` | an issue named; one the tracker does not know, among the missing |
 | `issues-changed-since` | a token the adapter never gave, answered with the whole board |
 | `issues-unlisted`, `issues-unlisted-not-loaded` | the open issue off the board; a board not read yet, `NotLoaded` |
-| `issues-comments`, `issues-comments-refused` | an issue's one comment; a refused credential, `CredentialRefused` |
+| `issues-comments`, `issues-comments-refused` | an issue's one comment with its address and its author's standing, `member`; a refused credential, `CredentialRefused` |
 | `issues-labels`, `issues-labels-refused` | a scope's one label; a refused credential, `CredentialRefused` |
 | `issues-execute` | a title set with one write, answered `written` |
 | `issues-execute-conflict` | a version the caller never saw, answered `conflict` with no write |

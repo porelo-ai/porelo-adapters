@@ -35,7 +35,6 @@ import org.fuin.porelo.issues.api.TrackerException;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.CommandResult;
-import org.fuin.porelo.issues.api.model.Author;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
@@ -460,12 +459,12 @@ public final class GitHubIssueTracker implements IssueTracker {
             final CommentPage page =
                     texts.comments(call, References.issue(view.issue().value()), cursor);
             for (final TrackerComment comment : page.comments()) {
-                final @Nullable String author = comment.author();
+                final @Nullable String url = comment.url();
                 answer.add(
                         new Comment(
                                 new CommentRef(comment.id()),
-                                null,
-                                author == null ? null : new Author(author, Author.Standing.NONE),
+                                url == null ? null : URI.create(url),
+                                IssueModel.author(comment.author(), comment.authorStanding()),
                                 Instant.parse(comment.created()),
                                 comment.body()));
             }

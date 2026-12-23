@@ -7,13 +7,16 @@ import static org.fuin.porelo.build.github.tracker.TrackerScene.REPOSITORY;
 import static org.fuin.porelo.build.github.tracker.TrackerScene.TOKEN;
 import static org.fuin.porelo.build.github.tracker.TrackerScene.WEB;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +27,7 @@ import org.fuin.porelo.build.github.tracker.TrackerScene.Built;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.model.AuthorAssociation;
 import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.Failure;
@@ -31,6 +35,7 @@ import org.fuin.porelo.issues.api.TrackerException;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
+import org.fuin.porelo.issues.api.model.Author;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.CommandId;
@@ -406,6 +411,55 @@ class GitHubIssueTrackerTest {
         assertThat(scene.rest.deadlines)
                 .as("every page read by the one limit of the call")
                 .hasSize(1);
+    }
+
+    /**
+     * Harm: a reader takes a comment of the organization's own people for a stranger's, or a
+     * stranger's for theirs, and cannot open the comment where it was written.
+     */
+    @Test
+    void aCommentCarriesItsAuthorsStandingAsGitHubSaysAndItsAddress() {
+        final TrackerScene scene = new TrackerScene(copies);
+        final String address = "https://github.com/acme/app/issues/1#issuecomment-";
+        final Map<AuthorAssociation, Author.Standing> said = new LinkedHashMap<>();
+        said.put(AuthorAssociation.OWNER, Author.Standing.OWNER);
+        said.put(AuthorAssociation.MEMBER, Author.Standing.MEMBER);
+        said.put(AuthorAssociation.COLLABORATOR, Author.Standing.COLLABORATOR);
+        said.put(AuthorAssociation.CONTRIBUTOR, Author.Standing.CONTRIBUTOR);
+        said.put(AuthorAssociation.FIRST_TIME_CONTRIBUTOR, Author.Standing.NONE);
+        said.put(AuthorAssociation.NONE, Author.Standing.NONE);
+        long id = 100;
+        for (final AuthorAssociation association : said.keySet()) {
+            scene.rest.issueComments.add(
+                    Models.of(
+                            IssueComment.class,
+                            "id",
+                            id,
+                            "htmlUrl",
+                            URI.create(address + id),
+                            "body",
+                            "seen",
+                            "user",
+                            Models.of(SimpleUser.class, "login", "alice"),
+                            "authorAssociation",
+                            association,
+                            "createdAt",
+                            OffsetDateTime.parse("2026-11-01T00:00:00Z")));
+            id++;
+        }
+
+        final List<Comment> comments = scene.tracker.read(new View.Comments(ref(1)));
+
+        assertThat(comments)
+                .extracting(comment -> comment.author())
+                .as("the standing GitHub gives, one by one")
+                .containsExactlyElementsOf(
+                        said.values().stream().map(each -> new Author("alice", each)).toList());
+        assertThat(comments)
+                .extracting(comment -> String.valueOf(comment.url()))
+                .as("the address of each comment")
+                .startsWith(address + 100, address + 101)
+                .doesNotContain("null");
     }
 
     /** A call that holds the board at its look until it is let go. */

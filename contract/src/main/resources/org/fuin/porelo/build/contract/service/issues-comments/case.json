@@ -10,9 +10,10 @@
       "comments": [
         {
           "ref": "7",
+          "url": "{{comment}}",
           "author": {
             "name": "octo",
-            "standing": "none"
+            "standing": "member"
           },
           "written": "2026-12-01T10:00:00Z",
           "text": "Seen here too."

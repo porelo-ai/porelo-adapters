@@ -93,7 +93,7 @@ public final class IssueCases {
                         "user",
                         Models.of(SimpleUser.class, "login", "octo", "id", 5L),
                         "authorAssociation",
-                        AuthorAssociation.NONE,
+                        AuthorAssociation.MEMBER,
                         "createdAt",
                         OffsetDateTime.parse("2026-12-01T10:00:00Z")));
         if (name.equals("issues-schema")) {

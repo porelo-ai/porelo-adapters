@@ -10,6 +10,7 @@ import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.build.api.contract.AdapterDescribeContract;
 import org.fuin.porelo.build.contract.AdapterContract;
+import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.build.contract.JavaExecutable;
 import org.fuin.porelo.build.contract.ServiceValues;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
@@ -221,6 +222,14 @@ class GitHubContractTest extends AdapterContract {
                                                             "low", "Low"))))
                             .outcome("priority");
             case "reply-unknown-thread" -> PULLS.outcome("sent");
+            case "issues-comments" ->
+                    ServiceValues.of(
+                            Map.of(
+                                    "board",
+                                    BOARD,
+                                    "comment",
+                                    FakedCase.WEB
+                                            + "fixture-org/fixture-repo/issues/1#issuecomment-7"));
             case String issues when issues.startsWith("issues-") ->
                     ServiceValues.of(Map.of("board", BOARD));
             default -> PULL_ADDRESSES.contains(name) ? PULLS : ServiceValues.NONE;

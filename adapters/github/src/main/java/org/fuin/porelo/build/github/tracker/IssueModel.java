@@ -148,11 +148,21 @@ final class IssueModel {
     }
 
     private static @Nullable Author author(final TrackerIssue read) {
-        final @Nullable String login = read.author();
+        return author(read.author(), read.authorStanding());
+    }
+
+    /**
+     * Makes an author of what a read says, one whose standing GitHub does not say as of none.
+     *
+     * @param login The login, or null where GitHub names no account.
+     * @param standing How it stands to the repository, or null.
+     * @return The author, or null without a login.
+     */
+    static @Nullable Author author(
+            final @Nullable String login, final TrackerIssue.@Nullable Standing standing) {
         if (login == null) {
             return null;
         }
-        final TrackerIssue.@Nullable Standing standing = read.authorStanding();
         return new Author(
                 login,
                 standing == null ? Author.Standing.NONE : Author.Standing.valueOf(standing.name()));

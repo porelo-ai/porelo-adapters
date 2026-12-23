@@ -1,5 +1,6 @@
 package org.fuin.porelo.build.github.issues;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -32,7 +33,7 @@ public final class CommentReads {
     static final int MOST_PAGE_BYTES = 1024 * 1024 - 4096;
 
     /** What one comment's names and punctuation take in an answer beside its texts. */
-    private static final int COMMENT_FRAMING = 96;
+    private static final int COMMENT_FRAMING = 128;
 
     private final Pace pace;
 
@@ -162,11 +163,14 @@ public final class CommentReads {
             final org.fuin.porelo.forge.github.model.IssueComment comment) {
         final SimpleUser user = comment.user();
         final String body = comment.body();
+        final URI url = comment.htmlUrl();
         return new TrackerComment(
                 String.valueOf(comment.id()),
                 body == null ? "" : body,
                 user == null ? null : user.login(),
-                time(comment.createdAt()));
+                IssueAnswers.standing(comment.authorAssociation()),
+                time(comment.createdAt()),
+                url == null ? null : url.toString());
     }
 
     private static String time(final OffsetDateTime time) {
@@ -177,10 +181,12 @@ public final class CommentReads {
     /** The bytes a comment takes in an answer, its texts escaped as JSON escapes them. */
     private static long bytes(final TrackerComment comment) {
         final String author = comment.author();
+        final String url = comment.url();
         return COMMENT_FRAMING
                 + escaped(comment.id())
                 + escaped(comment.body())
                 + (author == null ? 0 : escaped(author))
+                + (url == null ? 0 : escaped(url))
                 + escaped(comment.created());
     }
 

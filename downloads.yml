@@ -22,11 +22,11 @@ hosts:
       mechanism: none
       reason: GitHub's runner fetches the actions, pinned by commit, and the checkout; nothing else serves them.
 
-    # delete-runs.yml, started by hand.
+    # delete-runs.yml, started by hand, and packages.yml, once a day.
     - host: api.github.com
       kind: api
       mechanism: none
-      reason: A manual workflow deletes runs through gh; only GitHub holds them.
+      reason: One deletes runs through gh, the other opens the packages' pull request; only GitHub holds both.
 
     # Maven Central, in every workflow.
     - host: repo.maven.apache.org
@@ -46,7 +46,7 @@ hosts:
       mechanism: none
       reason: The publish target itself; a failed deployment is run again by hand.
 
-    # rpm, where the runner lacks it: the mirrors porelo-packages asks in order.
+    # rpm, where the runner lacks it, and packages.yml, once a day: the mirrors porelo-packages asks in order.
     - host: azure.archive.ubuntu.com
       kind: package
       mechanism: porelo-packages
@@ -65,11 +65,13 @@ hosts:
       kind: api
       mechanism: pinned_retry
 
-    # The task image's base, by digest in porelo.yml.
+    # The task image's base, by digest in porelo.yml, and packages.yml's fresh container, by digest.
     - host: docker.io
       kind: image
       mechanism: none
-      reason: Podman pulls it where Porelo builds the task image, without the checkout and its shared scripts.
+      reason: >-
+          Podman pulls the base where Porelo builds the task image, without the checkout and its shared scripts; the
+          package job installs its list in a fresh container, and a day without it moves no list.
 
     # The Forgejo the recording scripts under adapters/forgejo/src/test/record start.
     - host: codeberg.org

@@ -1,0 +1,226 @@
+# Proposes, once a day, the versions the archive offers now for each packages/<distribution>.list, resolved from the
+# root packages packages/<distribution>.roots names with everything apt installs with them. A moved list that
+# installs in a fresh container becomes one pull request, opened as the GitHub App porelo-update so that its Build
+# runs, and GitHub squashes it onto main once the checks main's ruleset requires are green. A red one stays open for
+# the repository's agent.
+#
+# This file and .github/scripts/package-list.sh are porelo-buildtools' own, copied byte for byte and held to it by
+# check-shared: they are changed there, in .github/shared/packages, never in a copy.
+name: Propose the pinned Ubuntu packages
+on:
+    schedule:
+        # Apart from every other schedule of the repositories that hold this file.
+        - cron: '53 5 * * *'
+    workflow_dispatch:
+permissions:
+    contents: read
+# One run at a time, each to its end: one stopped halfway would leave a branch without its request.
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+jobs:
+    lists:
+        # On GitHub alone, since gh and the token speak to no other forge, and from main alone, which the request is
+        # against.
+        if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        outputs:
+            distributions: ${{ steps.lists.outputs.distributions }}
+        steps:
+            # Asked first and every day, so that a missing secret shows before the day a list moves.
+            - name: The app's secrets are available
+              env:
+                  APP_ID: ${{ secrets.PORELO_UPDATE_APP_ID != '' }}
+                  APP_PRIVATE_KEY: ${{ secrets.PORELO_UPDATE_APP_PRIVATE_KEY != '' }}
+              run: |
+                  set -euo pipefail
+                  for name in APP_ID APP_PRIVATE_KEY; do
+                      [ "${!name}" = true ] || {
+                          echo "::error::organization secret PORELO_UPDATE_$name is not available to this repository"
+                          exit 1
+                      }
+                  done
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Each list with its roots
+              id: lists
+              run: |
+                  set -euo pipefail
+                  shopt -s nullglob
+                  distributions=
+                  for file in packages/*.list packages/*.roots; do
+                      name=${file##*/}
+                      distribution=${name%.*}
+                      [[ $distribution =~ ^ubuntu-[0-9]{2}\.[0-9]{2}$ ]] \
+                          || { echo "::error::$file is not named for an Ubuntu release"; exit 1; }
+                      for other in list roots; do
+                          [ -s "packages/$distribution.$other" ] \
+                              || { echo "::error::packages/$distribution.$other is missing or empty"; exit 1; }
+                      done
+                      distributions+="$distribution"$'\n'
+                  done
+                  [ -n "$distributions" ] || { echo '::error::packages/ holds no list'; exit 1; }
+                  echo "distributions=$(printf '%s' "$distributions" | sort -u | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+    packages:
+        needs: lists
+        strategy:
+            fail-fast: false
+            matrix:
+                distribution: ${{ fromJSON(needs.lists.outputs.distributions) }}
+        # The archive is asked by the release itself, which alone knows its sources.
+        runs-on: ${{ matrix.distribution }}
+        # Packages that contradict each other are asked for again for 15 minutes before the run may say so.
+        timeout-minutes: 45
+        # The job's own token only reads; what writes is the app's.
+        permissions:
+            contents: read
+            checks: read
+            pull-requests: read
+        env:
+            DISTRIBUTION: ${{ matrix.distribution }}
+            BRANCH: update/packages-${{ matrix.distribution }}
+            APP: porelo-update
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: The versions the archive offers now
+              id: list
+              run: |
+                  set -euo pipefail
+                  mapfile -t roots < "packages/$DISTRIBUTION.roots"
+                  for root in "${roots[@]}"; do
+                      # apt reads a name that ends in a minus as a package to remove.
+                      [[ $root =~ ^[a-z0-9][a-z0-9.+-]*[a-z0-9+]$ ]] \
+                          || { echo "::error::packages/$DISTRIBUTION.roots: '$root' is no package name"; exit 1; }
+                  done
+                  bash .github/scripts/package-list.sh "$DISTRIBUTION" "${roots[@]}" > "$RUNNER_TEMP/packages.list"
+                  cp "$RUNNER_TEMP/packages.list" "packages/$DISTRIBUTION.list"
+                  moved=0
+                  git diff --quiet || moved=$?
+                  case $moved in
+                      0) echo 'the list is what the archive offers' ;;
+                      1) git --no-pager diff -U0; echo 'moved=yes' >> "$GITHUB_OUTPUT" ;;
+                      *) exit "$moved" ;;
+                  esac
+
+            # A red request, and a branch somebody worked on, belong to the repository's agent: the request until it is
+            # merged or closed, the branch until it is merged or deleted.
+            - name: What stands on the branch
+              id: branch
+              if: steps.list.outputs.moved == 'yes'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  repository="repos/$GITHUB_REPOSITORY"
+                  head="$(gh api "$repository/git/matching-refs/heads/$BRANCH" \
+                      --jq ".[] | select(.ref == \"refs/heads/$BRANCH\") | .object.sha")"
+                  [ -n "$head" ] || { echo 'write=yes' >> "$GITHUB_OUTPUT"; exit 0; }
+                  # A fork's branch may have the same name, so only this repository's own counts.
+                  request="$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
+                      --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')"
+                  others="$(gh api "$repository/compare/main...$head" --jq "[.commits[].commit
+                      | .author.email, .committer.email
+                      | select(endswith(\"+${APP}[bot]@users.noreply.github.com\") | not)] | length")"
+                  # A squash leaves the merged branch ahead of main, whoever worked on it.
+                  merged="$(gh pr list --head "$BRANCH" --base main --state merged --json headRefOid,isCrossRepository \
+                      --jq "any(.[]; (.isCrossRepository | not) and .headRefOid == \"$head\")")"
+                  if [ "$others" -gt 0 ] && [ "$merged" != true ]; then
+                      echo "::notice::$BRANCH holds commits that are not the app's and is left as it is"
+                      exit 0
+                  fi
+                  if [ -n "$request" ]; then
+                      red="$(gh api --paginate "$repository/commits/$head/check-runs?per_page=100" --jq '.check_runs[]
+                          | select(.conclusion | IN("failure", "timed_out", "action_required", "startup_failure"))
+                          | .name')"
+                      if [ -n "$red" ]; then
+                          echo "::notice::request #$request is red and left as it is: ${red//$'\n'/, }"
+                          exit 0
+                      fi
+                  fi
+                  { echo 'write=yes'; echo "head=$head"; echo "request=$request"; } >> "$GITHUB_OUTPUT"
+
+            # In a container that has none of them yet: the runner has some already, in versions of its own, so neither it
+            # nor a Build that installs only what is missing shows that the list holds together.
+            - name: The new versions install in a fresh container
+              if: steps.branch.outputs.write == 'yes'
+              run: |
+                  set -euo pipefail
+                  . .github/actions/porelo-fetch/pinned.sh
+                  case $DISTRIBUTION in
+                      ubuntu-24.04) image=docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 ;;
+                      ubuntu-26.04) image=docker.io/library/ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944 ;;
+                      *) echo "::error::packages.yml names no image of $DISTRIBUTION to install the list in"; exit 1 ;;
+                  esac
+                  pinned_retry "the image of $DISTRIBUTION" docker pull --quiet "$image"
+                  mapfile -t pins < "packages/$DISTRIBUTION.list"
+                  docker run --rm --volume "$PWD/.github/actions/porelo-fetch:/porelo-fetch:ro" "$image" \
+                      bash /porelo-fetch/porelo-packages.sh install "$DISTRIBUTION" "${pins[@]}" || {
+                      echo "::error::packages/$DISTRIBUTION.list does not install in a fresh container; no request is opened"
+                      exit 1
+                  }
+
+            # For this repository alone, since neither owner nor repositories is named; it lives one hour.
+            - name: The app's token
+              id: token
+              if: steps.branch.outputs.write == 'yes'
+              uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+              with:
+                  # GitHub takes the App ID here too; the input app-id is deprecated.
+                  client-id: ${{ secrets.PORELO_UPDATE_APP_ID }}
+                  private-key: ${{ secrets.PORELO_UPDATE_APP_PRIVATE_KEY }}
+                  permission-contents: write
+                  permission-pull-requests: write
+            - name: Open the pull request and let GitHub merge it when green
+              if: steps.branch.outputs.write == 'yes'
+              env:
+                  GH_TOKEN: ${{ steps.token.outputs.token }}
+                  HEAD: ${{ steps.branch.outputs.head }}
+                  REQUEST: ${{ steps.branch.outputs.request }}
+              run: |
+                  set -euo pipefail
+                  title="Move the pinned Ubuntu ${DISTRIBUTION#ubuntu-} packages"
+                  id="$(gh api "users/$APP%5Bbot%5D" --jq .id)"
+                  git config user.name "${APP}[bot]"
+                  git config user.email "$id+${APP}[bot]@users.noreply.github.com"
+                  git checkout -b "$BRANCH"
+                  git commit -m "$title" -- "packages/$DISTRIBUTION.list"
+                  # The checkout keeps no token, so git gets it for these pushes alone: through its environment, masked.
+                  basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+                  echo "::add-mask::$basic"
+                  push() {
+                      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+                          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" git push "$@"
+                  }
+                  if [ -n "$HEAD" ]; then
+                      # Deleted, not moved: a branch made on an older main holds that main's workflows, which the app may
+                      # not change. The lease refuses where somebody pushed to it since it was looked at.
+                      push --force-with-lease="refs/heads/$BRANCH:$HEAD" origin ":refs/heads/$BRANCH"
+                      [ -z "$REQUEST" ] || gh pr comment "$REQUEST" --body "Run $GITHUB_RUN_NUMBER opens a fresh request."
+                  fi
+                  push origin "$BRANCH"
+                  url="$(gh pr create --title "$title" --head "$BRANCH" --base main \
+                      --body 'The versions the archive offers now. GitHub merges this once the required checks are green.')"
+                  echo "$url"
+                  # Without such a rule nothing holds the request back until its checks are green.
+                  strict="$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq 'any(.[];
+                      .type == "required_status_checks"
+                      and .parameters.strict_required_status_checks_policy
+                      and (.parameters.required_status_checks | length > 0))')"
+                  [ "$strict" = true ] || {
+                      echo "::error::no ruleset requires checks on an up-to-date branch of main; $url waits for a person"
+                      exit 1
+                  }
+                  # Not `gh pr merge --auto`, which merges at once where it finds nothing to wait for; this refuses there.
+                  # shellcheck disable=SC2016
+                  gh api graphql --silent -f id="$(gh pr view "$url" --json id --jq .id)" -f query='
+                      mutation($id: ID!) {
+                          enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
+                              clientMutationId
+                          }
+                      }'

@@ -9,6 +9,8 @@ updates:
       directories:
           - "/"
           - "/.github/actions/*"
+      # A copy of porelo-buildtools' file, which check-shared holds to it; its pins move there.
+      exclude-paths: [".github/workflows/packages.yml"]
       schedule:
           interval: weekly
       # A release becomes old enough to take after three days, as every other pin here.

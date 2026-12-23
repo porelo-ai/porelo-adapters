@@ -6,8 +6,8 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A repository's owner and name, taken from its https or ssh address, and the one rule for a name a
- * forge takes. The address must lie on the instance: an https address under its web root, an ssh
+ * A repository's owner and name, taken from its web or ssh address, and the one rule for a name a
+ * forge takes. The address must lie on the instance: a web address under its web root, an ssh
  * address on its web host, or for github.com on its documented ssh.github.com (the ssh port is not
  * compared), so a token is never meant for a repository of another host.
  *
@@ -28,15 +28,19 @@ public record RepositoryAddress(String owner, String name) {
     /**
      * Reads an address.
      *
-     * @param address The repository's https or ssh address.
-     * @param webRoot The instance's web root, {@code https://host[:port][/prefix]/}.
+     * @param address The repository's https or ssh address, or its http address on an instance
+     *     whose web root is http.
+     * @param webRoot The instance's web root, {@code https://host[:port][/prefix]/}, or the same
+     *     over http where the caller takes such an instance, on the loopback interface alone.
      * @return Owner and name.
      * @throws IllegalArgumentException When the address is none of these or lies on another host;
      *     the message names no part of it.
      */
     public static RepositoryAddress parse(String address, String webRoot) {
         final String rest;
-        if (address.regionMatches(true, 0, "https://", 0, 8)) {
+        if (address.regionMatches(true, 0, "https://", 0, 8)
+                || webRoot.startsWith("http://")
+                        && address.regionMatches(true, 0, "http://", 0, 7)) {
             if (!address.regionMatches(true, 0, webRoot, 0, webRoot.length())) {
                 throw new IllegalArgumentException("not an address on this instance");
             }

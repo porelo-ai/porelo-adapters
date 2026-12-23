@@ -32,6 +32,7 @@ import org.fuin.porelo.forge.forgejo.model.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ForgejoDirectoryTest {
 
@@ -651,6 +652,16 @@ class ForgejoDirectoryTest {
 
     @Test
     void anEmptyRepositoryHasNoRevision() {
+    /** Harm: a host's own forge takes a credential and then cannot be asked for its repository. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"http://127.0.0.1:3000/", "http://[::1]:3000/", "http://localhost:3000/"})
+    void aRepositoryOfAForgejoOnTheLoopbackIsAnsweredOverHttp(final String web) {
+        forge.answer("commits:acme/app", List.of(FakeForgejo.make(Commit.class, "sha", SHA)));
+
+        assertThat(directory.revision(web, TOKEN, web + "acme/app.git")).isEqualTo(SHA);
+    }
+
         forge.answer("commits:acme/app", List.of());
         forge.answer("commits:acme/bare", ForgejoException.refused(409, "Git Repository is empty"));
 

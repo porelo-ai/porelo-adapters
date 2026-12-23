@@ -1,0 +1,2 @@
+title: The directory and administration services of the Forgejo adapter take the http address of a repository on a Forgejo of the same machine, as its describe names such addresses.
+type: fixed

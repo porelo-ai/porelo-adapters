@@ -91,6 +91,15 @@ class ForgejoAdminTest {
     }
 
     @Test
+    void theKeysOfARepositoryOnTheLoopbackAreListedOverHttp() {
+        forgejo.deployKeyPages(page -> new Page<DeployKey>(List.of(), false));
+
+        final String web = "http://127.0.0.1:3000/";
+        assertThat(admin.deployKeys(web, TOKEN, web + "acme/widgets.git")).isEmpty();
+        assertThat(asked(forgejo, "deployKeys")).containsExactly("acme/widgets 1 50");
+    }
+
+    @Test
     void aListThatRepeatsAKeyIsFailed() {
         forgejo.deployKeyPages(page -> new Page<>(List.of(held(5, "a", KEY, true)), true));
 

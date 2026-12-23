@@ -52,6 +52,34 @@ class NamesTest {
                         });
     }
 
+    /** An instance whose web root is http lies on the loopback interface, as its adapter holds. */
+    @Test
+    void aRepositoryOfAnInstanceOverHttpIsNamedByItsHttpAddress() {
+        final RepositoryAddress found =
+                Names.repository(
+                        "http://127.0.0.1:3000/git/acme/app.git", "http://127.0.0.1:3000/git/");
+
+        assertThat(found.owner()).isEqualTo("acme");
+        assertThat(found.name()).isEqualTo("app");
+    }
+
+    /** Harm: a repository of another server on this machine is asked for with this one's token. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "http://127.0.0.1:3001/acme/app",
+                "http://127.0.0.1:30001/acme/app",
+                "http://localhost:3000/acme/app",
+                "http://127.0.0.1/acme/app",
+                "https://127.0.0.1:3000/acme/app",
+                "http://ann@127.0.0.1:3000/acme/app",
+                "http://forge.example/acme/app"
+            })
+    void anAddressOfAnotherInstanceIsRefusedByOneOverHttp(String address) {
+        assertThatThrownBy(() -> Names.repository(address, "http://127.0.0.1:3000/"))
+                .isInstanceOf(DirectoryFailure.class);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "-a", "a/b", "a b", "a?x=1"})
     void aNameNoForgeTakesIsRefused(String name) {

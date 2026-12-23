@@ -626,7 +626,8 @@ The administration service writes with the token as it does at GitHub, each writ
 - **Its describe names the same instances** as git addresses: `https://<host>/`, and `http://127.0.0.1:<port>/`,
   `http://[::1]:<port>/` and `http://localhost:<port>/` for a host's own Forgejo at any port, so Porelo takes a
   credential for such an instance; no other host is named over http. Such an instance gives no git transport, since
-  Porelo's git takes only ssh and https addresses: the form serves the instance's lookup and its credential alone.
+  Porelo's git takes only ssh and https addresses: the form serves the instance's lookup, its credential, and the
+  directory and administration services, which take a repository's http address on the same host and port.
 
 #### Signing in at Forgejo
 

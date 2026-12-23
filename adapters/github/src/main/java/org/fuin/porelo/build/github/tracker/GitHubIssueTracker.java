@@ -24,6 +24,8 @@ import org.fuin.porelo.forge.github.GitHubClient;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.Strictness;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.CommentPage;
 import org.fuin.porelo.issues.api.Failure;
@@ -86,7 +88,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Pace pace,
             final Access access,
             final BoardRef board) {
-        this(calls, pace, access, board, Caches.fromEnvironment(System.err::println));
+        this(calls, pace, access, board, Caches.fromEnvironment(pace.telemetry()));
     }
 
     /**
@@ -131,12 +133,13 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Path files,
             final Supplier<String> token,
             final BoardRef board) {
+        final Http unobserved = new Http(http, HttpObserver.NONE);
         final GitHub rest =
-                new GitHubClient(apiBase, webBase, http, Strictness.LENIENT)
+                new GitHubClient(apiBase, webBase, unobserved, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
                         .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
         final GitHubProjects projects =
-                new GitHubGraphQl(apiBase, http, Strictness.LENIENT)
+                new GitHubGraphQl(apiBase, unobserved, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
                         .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
         final Clock clock = Clock.systemUTC();
@@ -219,7 +222,10 @@ public final class GitHubIssueTracker implements IssueTracker {
                 return write(access, key, cache, batches, until, line);
             } finally {
                 caches.save(key, cache);
-                caches.log(line.end(board));
+                final String ended = line.end();
+                caches.log(
+                        "github write: " + WriteLine.address(board) + ", " + ended,
+                        "github write: " + ended);
             }
         }
     }
@@ -269,14 +275,16 @@ public final class GitHubIssueTracker implements IssueTracker {
             // A failure of the adapter's own after the first write: what was sent may stand, so
             // every command is answered unknown and every issue named is read again.
             Executor.named(batches).forEach(ref -> cache.markReadAgainByReference(ref.value()));
-            System.err.println(
-                    ("github write: the batches failed in the adapter, every command unknown: "
-                                    + e.getClass().getName()
-                                    + ": "
-                                    + e.getMessage()
-                                    + " at "
-                                    + (e.getStackTrace().length == 0 ? "?" : e.getStackTrace()[0]))
-                            .replace(access.token(), "<token>"));
+            final String own =
+                    "github write: the batches failed in the adapter, every command unknown: "
+                            + e.getClass().getName();
+            final String where =
+                    " at " + (e.getStackTrace().length == 0 ? "?" : e.getStackTrace()[0]);
+            pace.lines()
+                    .line(
+                            (own + ": " + e.getMessage() + where)
+                                    .replace(access.token(), "<token>"),
+                            own + where);
             final Failure why = new Failure.Internal("The adapter failed after it began to write");
             final List<BatchResult> unknown = new ArrayList<>();
             for (final Batch batch : batches) {
@@ -307,7 +315,7 @@ public final class GitHubIssueTracker implements IssueTracker {
             // The cache, from this process or from its file after a restart, is the source: it
             // answers alone, and GitHub is asked only by a poll's soft refresh or before a write.
             if (!cache.loaded()) {
-                hardRefresh(started(access, until), key, cache, "no cache was held", progress);
+                hardRefresh(started(access, until), key, cache, Refresh.HARD_EMPTY, progress);
             }
             // The answer's token is a cache time handed out, kept in the file for a restart.
             final BoardContent answer = cache.board();
@@ -322,7 +330,7 @@ public final class GitHubIssueTracker implements IssueTracker {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         synchronized (cache.refreshing()) {
-            hardRefresh(started(access, until), key, cache, "a reload was asked", progress);
+            hardRefresh(started(access, until), key, cache, Refresh.HARD_RELOAD, progress);
             final BoardContent answer = cache.board();
             // The answer's token is the latest time handed out, which the file keeps too.
             caches.save(key, cache);
@@ -360,21 +368,33 @@ public final class GitHubIssueTracker implements IssueTracker {
             final IssueCall call,
             final Caches.Key key,
             final Cache cache,
-            final String cause,
+            final Refresh refresh,
             final Progress progress) {
         final long began = System.nanoTime();
         // One refresh of a cache at a time; it is reentrant for a poll that finds no cache.
         synchronized (cache.refreshing()) {
-            HardRefresh.run(call, pace, References.project(board.value()), cache, progress::read);
-            caches.save(key, cache);
+            final References.Project project = References.project(board.value());
+            refresh.recorded(
+                    call,
+                    pace,
+                    project,
+                    cache,
+                    () -> {
+                        final long at = HardRefresh.run(call, pace, project, cache, progress::read);
+                        caches.save(key, cache);
+                        return at;
+                    });
         }
-        caches.log(
-                "github cache: hard refresh of "
-                        + board.value()
-                        + " in "
+        final String took =
+                " in "
                         + (System.nanoTime() - began) / 1_000_000
                         + " ms, because "
-                        + cause);
+                        + (refresh == Refresh.HARD_EMPTY
+                                ? "no cache was held"
+                                : "a reload was asked");
+        caches.log(
+                "github cache: hard refresh of " + WriteLine.address(board) + took,
+                "github cache: hard refresh of a board" + took);
     }
 
     /**

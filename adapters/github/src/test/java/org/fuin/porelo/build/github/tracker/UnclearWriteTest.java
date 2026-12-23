@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.fuin.porelo.build.github.issues.CallMeter;
@@ -36,6 +37,8 @@ import org.fuin.porelo.forge.github.fake.Fault;
 import org.fuin.porelo.forge.github.fake.Served;
 import org.fuin.porelo.forge.github.model.IssuesCreateRequest;
 import org.fuin.porelo.forge.github.model.PublicUser;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
@@ -52,6 +55,7 @@ import org.fuin.porelo.issues.api.model.IssueId;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.LocalId;
 import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -401,6 +405,33 @@ class UnclearWriteTest {
     }
 
     @Test
+    void theLineOfALookupThatFailedLeavesTheMachineWithoutTheCallersIds() {
+        // Harm: an id a caller chose, or GitHub's words of an issue, is exported with the log.
+        final Issue like = plain(1).getFirst();
+        losing.add(Lost.AFTER);
+        meanwhile = () -> github.faults().next(50, "", Fault.RATE_LIMIT);
+
+        tracker.execute(
+                new Batch(
+                        new BatchId("planted-batch"),
+                        List.of(
+                                new Command.CreateIssue(
+                                        new CommandId("planted-command"),
+                                        new LocalId("new"),
+                                        like.scope(),
+                                        "planted-title",
+                                        "",
+                                        null))),
+                Duration.ofMinutes(5));
+
+        assertThat(telemetry.lines())
+                .as("the exported lines")
+                .extracting(TelemetryInMemory.ExportedLine::text)
+                .anyMatch(each -> each.startsWith("github write: a command not looked up: "))
+                .noneMatch(each -> each.contains("planted"));
+    }
+
+    @Test
     void ofTwoEqualCommentsOneLostEachIsMadeOnce() {
         // Harm: the comment that arrived taken for the lost one, which is then missing.
         final IssueRef issue = plain(1).getFirst().ref();
@@ -578,6 +609,9 @@ class UnclearWriteTest {
 
     private Pace shared;
 
+    private final TelemetryInMemory telemetry =
+            TelemetryInMemory.service("test", "1", Map.of(), System.err);
+
     /** One pace for every tracker, as the adapter's one process has. */
     private Pace pace() {
         if (shared == null) {
@@ -585,7 +619,8 @@ class UnclearWriteTest {
                     new Pace(
                             new BoardClock(),
                             LimitFactors.DEFAULT,
-                            wait -> Edits.advance(board, wait));
+                            wait -> Edits.advance(board, wait),
+                            telemetry);
         }
         return shared;
     }
@@ -595,10 +630,17 @@ class UnclearWriteTest {
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHub rest =
                 losing(
-                        new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                        new GitHubClient(
+                                        github.base(),
+                                        URI.create(WEB),
+                                        new Http(http, HttpObserver.NONE),
+                                        Strictness.LENIENT)
                                 .withListener(CallMeter::heard));
         final GitHubGraphQl projects =
-                new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                new GitHubGraphQl(
+                                github.base(),
+                                new Http(http, HttpObserver.NONE),
+                                Strictness.LENIENT)
                         .withListener(CallMeter::heard);
         return new IssueCall.Maker(web -> rest, web -> projects, LIMIT, new BoardClock());
     }
@@ -654,7 +696,7 @@ class UnclearWriteTest {
                 new GitHubClient(
                                 github.base(),
                                 URI.create(WEB),
-                                HttpClient.newHttpClient(),
+                                new Http(HttpClient.newHttpClient(), HttpObserver.NONE),
                                 Strictness.LENIENT)
                         .createIssue(
                                 "fake-token-elsewhere",

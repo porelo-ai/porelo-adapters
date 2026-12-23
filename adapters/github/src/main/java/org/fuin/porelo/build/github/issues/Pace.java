@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.fuin.porelo.forge.github.Batch;
 import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -22,7 +23,11 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GraphQlCost;
 import org.fuin.porelo.forge.github.RateLimit;
+import org.fuin.porelo.forge.http.Before;
+import org.fuin.porelo.forge.http.Http;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
+import org.fuin.porelo.issues.api.IssuesService;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 
@@ -43,6 +48,9 @@ import org.jspecify.annotations.Nullable;
  * what the pace keeps never holds a token.
  */
 public class Pace {
+
+    /** What the log lines of the issues service are filed under. */
+    private static final String LOGGER = "github issues";
 
     /** The wait when GitHub names none, before the factor {@code retries}. */
     static final Duration WITHOUT_A_WORD = Duration.ofMinutes(1);
@@ -143,6 +151,10 @@ public class Pace {
 
         private final Duration spacing;
 
+        private final Telemetry telemetry;
+
+        private final IssuesService.Lines lines;
+
         private final byte[] salt = new byte[32];
 
         /** The issues and comments made or found, by node id, since when. */
@@ -158,7 +170,13 @@ public class Pace {
                     }
                 };
 
-        Shared(final Clock clock, final Sleeper sleeper, final Duration spacing) {
+        Shared(
+                final Clock clock,
+                final Sleeper sleeper,
+                final Duration spacing,
+                final Telemetry telemetry) {
+            this.telemetry = telemetry;
+            this.lines = telemetry.logger(LOGGER)::line;
             this.clock = clock;
             this.sleeper = sleeper;
             this.spacing = spacing;
@@ -211,7 +229,23 @@ public class Pace {
             final LimitFactors limits,
             final Sleeper sleeper,
             final Duration spacing) {
-        this(new Shared(clock, sleeper, spacing), limits);
+        this(new Shared(clock, sleeper, spacing, Telemetry.off()), limits);
+    }
+
+    /**
+     * Makes the pace of an adapter that records what it does.
+     *
+     * @param clock What time it is.
+     * @param limits The factors.
+     * @param sleeper Waits for a write's turn.
+     * @param telemetry What the adapter records with, the calls this paces included.
+     */
+    public Pace(
+            final Clock clock,
+            final LimitFactors limits,
+            final Sleeper sleeper,
+            final Telemetry telemetry) {
+        this(new Shared(clock, sleeper, SPACING, telemetry), limits);
     }
 
     private Pace(final Shared shared, final LimitFactors limits) {
@@ -240,6 +274,25 @@ public class Pace {
      */
     Clock clock() {
         return shared.clock;
+    }
+
+    /** {@return what the adapter records with} */
+    public Telemetry telemetry() {
+        return shared.telemetry;
+    }
+
+    /** {@return where the log lines of the calls this paces go} */
+    public IssuesService.Lines lines() {
+        return shared.lines;
+    }
+
+    /**
+     * Returns the way work goes to another thread with the context of the call that hands it on.
+     *
+     * @return What gives back the work to run there, asked anew for each thread.
+     */
+    public UnaryOperator<Runnable> carried() {
+        return shared.telemetry::carried;
     }
 
     /** {@return what time it is, for when a write was sent} */
@@ -326,9 +379,18 @@ public class Pace {
      *     times, each within the call's deadline.
      */
     public <T> T read(final IssueCall call, final Supplier<T> read) {
+        Duration held = Duration.ZERO;
         for (int tried = 0; ; tried++) {
             try {
-                return readOnce(call, read);
+                return readOnce(
+                        call,
+                        told(
+                                new Before(
+                                        tried + 1,
+                                        Duration.ZERO,
+                                        held,
+                                        tried == 0 ? "" : "GitHub gave no answer"),
+                                read));
             } catch (final GitHubException e) {
                 // A query too costly fails again as it is; its caller asks a smaller one instead.
                 if (e.kind() != FailureKind.UNAVAILABLE
@@ -340,13 +402,14 @@ public class Pace {
                 if (!shared.clock.instant().plus(pause).isBefore(call.deadline())) {
                     throw e;
                 }
-                System.err.println(
+                final String next = "asked again in " + pause.toMillis() + " ms";
+                shared.lines.line(
                         "github read: GitHub gave no answer ("
                                 + (e.status() == 0 ? "" : e.status() + ", ")
                                 + e.getMessage()
-                                + "), asked again in "
-                                + pause.toMillis()
-                                + " ms");
+                                + "), "
+                                + next,
+                        "github read: GitHub gave no answer (status " + e.status() + "), " + next);
                 try {
                     shared.sleeper.sleep(pause);
                 } catch (final InterruptedException stopped) {
@@ -354,8 +417,33 @@ public class Pace {
                     e.addSuppressed(stopped);
                     throw e;
                 }
+                held = pause;
             }
         }
+    }
+
+    /**
+     * Refuses a request unsent while a hold runs. It has no span of its own, so the current one
+     * tells it.
+     */
+    private ForgeIssuesRefused held(final Duration left) {
+        shared.telemetry
+                .current()
+                .event(
+                        "request held back for the rate limit",
+                        Map.of("porelo.http.retry_after_seconds", seconds(left)));
+        return rateLimited(left);
+    }
+
+    /** {@return a wait in whole seconds, rounded up, at least one} */
+    private static long seconds(final Duration wait) {
+        final long whole = wait.toSeconds();
+        return Math.max(1, wait.toNanosPart() > 0 ? whole + 1 : whole);
+    }
+
+    /** A client call whose requests are each told what went before them. */
+    private static <T> Supplier<T> told(final Before before, final Supplier<T> request) {
+        return () -> ScopedValue.where(Http.BEFORE, before).call(request::get);
     }
 
     /** Sends one read of a call once; see {@link #read(IssueCall, Supplier)}. */
@@ -368,7 +456,7 @@ public class Pace {
             limit = limit(key(call.web(), call.token()));
             final Duration held = heldFor(limit);
             if (held != null) {
-                throw rateLimited(held);
+                throw held(held);
             }
             probe = admit(limit, openLook());
             began = limit.holds;
@@ -413,7 +501,7 @@ public class Pace {
             limit = limit(key(call.web(), call.token()));
             final Duration held = heldFor(limit);
             if (held != null) {
-                throw rateLimited(held);
+                throw held(held);
             }
             final Instant now = shared.clock.instant();
             final Instant last = limit.next;
@@ -452,7 +540,7 @@ public class Pace {
                 // A hold set while this write slept covers it as well.
                 final Duration held = heldFor(limit);
                 if (held != null) {
-                    throw rateLimited(held);
+                    throw held(held);
                 }
                 if (!shared.clock.instant().isBefore(deadline)) {
                     throw IssueCall.unreachable();
@@ -463,13 +551,22 @@ public class Pace {
         synchronized (shared) {
             final Duration held = heldFor(limit);
             if (held != null) {
-                throw rateLimited(held);
+                throw held(held);
             }
             probe = admit(limit, null);
         }
         final T answer;
         try {
-            answer = call.meter().sending(write);
+            answer =
+                    call.meter()
+                            .sending(
+                                    told(
+                                            new Before(
+                                                    1,
+                                                    wait,
+                                                    Duration.ZERO,
+                                                    wait.isPositive() ? "its turn" : ""),
+                                            write));
         } catch (final GitHubException e) {
             call.meter().answered(null);
             throw limited(limit, e, creates, began);
@@ -813,8 +910,6 @@ public class Pace {
      * @return The error.
      */
     static ForgeIssuesRefused rateLimited(final Duration wait, final @Nullable String words) {
-        final long whole = wait.toSeconds();
-        return ForgeIssuesRefused.rateLimited(
-                Math.max(1, wait.toNanosPart() > 0 ? whole + 1 : whole), words);
+        return ForgeIssuesRefused.rateLimited(seconds(wait), words);
     }
 }

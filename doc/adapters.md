@@ -52,6 +52,38 @@ sends with a token, and the forge's name to show.
 | Git user name | `x-access-token` | `x-access-token` |
 | Name to show | GitHub | Forgejo |
 
+### What the adapters record
+
+An adapter that serves sends spans, measures and log lines to an OpenTelemetry collector, under the service name
+`porelo-adapter-github` or `porelo-adapter-forgejo`: to the address its environment names in
+`OTEL_EXPORTER_OTLP_ENDPOINT`, else to `http://127.0.0.1:4318`; `OTEL_SDK_DISABLED=true` turns it off. Without a
+collector that answers, the adapter works as it does without one. `describe` asks no collector.
+
+- **Each call** has a span, under the trace the call brings in its `traceparent` header.
+- **Each request to the forge** has a span under its call, also one sent side by side with others: method, the path
+  with its parameters named, status, duration, bytes, the repository or project once the forge confirmed it, and what
+  the forge said of its rate limit. A request of the GitHub adapter's issues service also has the number of its try and
+  the waits before it.
+- **A request the GitHub adapter holds back** while a rate limit is known spent is an event on the span of the refresh
+  it belongs to, else of the call, with the seconds left in `porelo.http.retry_after_seconds`; nothing is sent.
+- **Each refresh of the GitHub adapter's cache** has a span with these keys:
+
+| Key | What it says |
+|---|---|
+| `porelo.cache.refresh` | `hard` or `soft` |
+| `porelo.cache.cause` | of a hard refresh: `empty` when no cache was held, `reload` when a person asked |
+| `porelo.board` | the project's owner and number, `unknown` until GitHub answered for it |
+| `porelo.cache.requests`, `porelo.cache.not_modified` | the requests of this refresh, and the 304 answers among them |
+| `porelo.graphql.cost`, `porelo.cache.bytes` | the GraphQL points and the bytes of the answers |
+
+- **Two measures of the cache**: `porelo.cache.refresh.duration` by refresh and cause, of those that succeeded, and
+  `porelo.cache.file.duration` by `porelo.cache.file`, `read` or `write`.
+- **Each log line** is printed to standard error whole, and sent with its call's trace.
+
+What never leaves the machine: a token, a title, a body, a comment, a column's name, a person's name but for the owner
+of a repository or project, the ids a caller gave its commands, the full address of a board or an issue, and the words
+of an error, the forge's own included. A log line that holds any of these is sent without them.
+
 ## GitHub Actions
 
 ### What it answers

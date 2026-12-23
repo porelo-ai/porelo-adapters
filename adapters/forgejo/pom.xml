@@ -59,6 +59,18 @@
             <version>${porelo.forge-clients.version}</version>
         </dependency>
 
+        <!-- What the client sends its requests through, told to the telemetry. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-http</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-telemetry</artifactId>
+            <version>${porelo.telemetry.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

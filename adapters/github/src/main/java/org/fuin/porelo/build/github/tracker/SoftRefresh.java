@@ -87,6 +87,15 @@ final class SoftRefresh {
             final Pace pace,
             final References.Project project,
             final Cache cache) {
+        return Refresh.SOFT.recorded(
+                call, pace, project, cache, () -> refreshed(call, pace, project, cache));
+    }
+
+    private static Map<ScopeRef, Failure> refreshed(
+            final IssueCall call,
+            final Pace pace,
+            final References.Project project,
+            final Cache cache) {
         final Map<String, Cached.Repository> held = cache.repositories();
         final List<String> outside = cache.outsideIds();
         final GitHubGraphQl.Look look =

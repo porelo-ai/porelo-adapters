@@ -75,6 +75,20 @@
             <version>${porelo.forge-clients.version}</version>
         </dependency>
 
+        <!-- What the pace tells each request the client sends: its try and the waits before it. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-http</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+        </dependency>
+
+        <!-- Records the calls, the refreshes of a board's cache and the log lines. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-telemetry</artifactId>
+            <version>${porelo.telemetry.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

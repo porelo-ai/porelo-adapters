@@ -2,10 +2,14 @@ package org.fuin.porelo.build.github.tracker;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.fuin.porelo.issues.api.IssuesService;
+import org.fuin.porelo.telemetry.DurationMeasure;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,7 +22,9 @@ public final class Caches {
 
     private final InstantSource clock;
 
-    private final Consumer<String> log;
+    private final IssuesService.Lines lines;
+
+    private final DurationMeasure took;
 
     /** The caches in memory, by the path of their file. */
     private final Map<Path, Cache> held = new HashMap<>();
@@ -28,12 +34,18 @@ public final class Caches {
      *
      * @param files Where the caches' files lie.
      * @param clock The adapter's clock, which a cache time is taken from.
-     * @param log Told in one line what happened to a file, never anything of an issue.
+     * @param lines Told in one line what happened to a file, never anything of an issue.
+     * @param took Counts how long each read and write of a file took.
      */
-    Caches(final CacheFile files, final InstantSource clock, final Consumer<String> log) {
+    Caches(
+            final CacheFile files,
+            final InstantSource clock,
+            final IssuesService.Lines lines,
+            final DurationMeasure took) {
+        this.took = took;
         this.files = files;
         this.clock = clock;
-        this.log = log;
+        this.lines = lines;
     }
 
     /**
@@ -55,20 +67,41 @@ public final class Caches {
      */
     public static Caches inFolder(
             final Path folder, final Consumer<String> log, final InstantSource clock) {
+        return inFolder(folder, clock, (whole, own) -> log.accept(whole), (time, by) -> {});
+    }
+
+    /**
+     * {@return the caches in a folder, on a clock of the caller's, their lines in both forms}
+     *
+     * @param folder The folder.
+     * @param clock The clock the caches' times and their weekly comparison read.
+     * @param lines Told what happened to a file and to a board.
+     * @param took Counts how long each read and write of a file took.
+     */
+    static Caches inFolder(
+            final Path folder,
+            final InstantSource clock,
+            final IssuesService.Lines lines,
+            final DurationMeasure took) {
         // An older adapter kept its board copies and lists in two folders of the same folder.
         return new Caches(
                 new CacheFile(folder, folder.resolve("boards"), folder.resolve("lists")),
                 clock,
-                log);
+                lines,
+                took);
     }
 
     /**
      * {@return the caches in the user's cache directory, as XDG names it}
      *
-     * @param log Told in one line what happened to a file.
+     * @param telemetry Told what happened to a file and how long its reads and writes took.
      */
-    public static Caches fromEnvironment(final Consumer<String> log) {
-        return new Caches(CacheFile.fromEnvironment(), InstantSource.system(), log);
+    public static Caches fromEnvironment(final Telemetry telemetry) {
+        return new Caches(
+                CacheFile.fromEnvironment(),
+                InstantSource.system(),
+                telemetry.logger("github cache")::line,
+                telemetry.duration("porelo.cache.file.duration"));
     }
 
     /**
@@ -84,8 +117,10 @@ public final class Caches {
         if (in != null) {
             return in;
         }
+        final long began = System.nanoTime();
         final Cached.@Nullable State read =
-                files.read(key.web(), key.owner(), key.number(), key.token(), log);
+                files.read(key.web(), key.owner(), key.number(), key.token(), this::log);
+        took(began, "read");
         final Cache made = new Cache(read == null ? Cached.State.empty() : read, clock);
         held.put(path, made);
         return made;
@@ -104,23 +139,40 @@ public final class Caches {
             if (!cache.takeDirty()) {
                 return;
             }
+            final long began = System.nanoTime();
             try {
                 files.write(key.web(), key.owner(), key.number(), key.token(), cache.state());
             } catch (final IOException | RuntimeException e) {
                 cache.markDirty();
                 // The class alone: a message may name the file's path.
-                log.accept("github cache: file not written, " + e.getClass().getSimpleName());
+                log("github cache: file not written, " + e.getClass().getSimpleName());
+            } finally {
+                took(began, "write");
             }
         }
+    }
+
+    private void took(final long began, final String what) {
+        took.record(Duration.ofNanos(System.nanoTime() - began), Map.of("porelo.cache.file", what));
     }
 
     /**
      * Writes one line to the log the caches were made with.
      *
-     * @param line The line, which names no secret.
+     * @param line The line, which names no secret and nothing of a board.
      */
     void log(final String line) {
-        log.accept(line);
+        lines.line(line, line);
+    }
+
+    /**
+     * Writes one line of a board to the log the caches were made with.
+     *
+     * @param whole The line for this machine, which names no secret.
+     * @param own The line without the board, which may leave it.
+     */
+    void log(final String whole, final String own) {
+        lines.line(whole, own);
     }
 
     /**

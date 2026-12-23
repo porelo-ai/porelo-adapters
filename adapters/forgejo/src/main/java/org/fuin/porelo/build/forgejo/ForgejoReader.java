@@ -1,7 +1,6 @@
 package org.fuin.porelo.build.forgejo;
 
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -9,6 +8,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.Build;
+import org.fuin.porelo.build.api.BuildAdapter;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
@@ -26,6 +26,7 @@ import org.fuin.porelo.build.forgejo.directory.ForgejoDirectory;
 import org.fuin.porelo.build.forgejo.review.ForgejoInstance;
 import org.fuin.porelo.build.forgejo.review.ForgejoPullRequests;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
+import org.fuin.porelo.build.http.AdapterRecording;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
@@ -35,6 +36,8 @@ import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
 import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -148,10 +151,11 @@ public final class ForgejoReader
          * Returns the clients that reach Forgejo over the network through one transport.
          *
          * @param limits The time factors, whose {@code services} scales the connect bound.
+         * @param observer Told of each request.
          * @return They.
          */
-        static Clients overNetwork(final LimitFactors limits) {
-            final HttpClient http = Transport.trusting(limits);
+        static Clients overNetwork(final LimitFactors limits, final HttpObserver observer) {
+            final Http http = new Http(Transport.trusting(limits), observer);
             return new Clients() {
                 @Override
                 public Forgejo api(final String api) {
@@ -243,7 +247,15 @@ public final class ForgejoReader
      */
     public static void main(final String[] arguments) {
         BuildMain.run(
-                new ForgejoReader(Clients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT),
+                AdapterRecording.of("porelo-adapter-forgejo"),
+                (telemetry, limits) ->
+                        new BuildAdapter(
+                                new ForgejoReader(
+                                        factors ->
+                                                Clients.overNetwork(factors, telemetry.observer()),
+                                        Clock.systemUTC(),
+                                        limits),
+                                List.of()),
                 arguments);
     }
 

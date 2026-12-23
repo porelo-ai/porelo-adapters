@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import org.fuin.porelo.build.api.Build;
+import org.fuin.porelo.build.api.BuildAdapter;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
@@ -26,6 +27,7 @@ import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.github.review.GitHubReviewReader;
 import org.fuin.porelo.build.github.tracker.Caches;
 import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
+import org.fuin.porelo.build.http.AdapterRecording;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
 import org.fuin.porelo.build.http.directory.DirectoryServing;
@@ -34,6 +36,7 @@ import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.issues.api.IssuesService;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -159,12 +162,18 @@ public final class GitHubReader
     /** The process's caches, made on the first issues call so a build read never needs them. */
     private static final class ProcessCaches {
 
+        private final Telemetry telemetry;
+
         private @Nullable Caches made;
+
+        ProcessCaches(final Telemetry telemetry) {
+            this.telemetry = telemetry;
+        }
 
         synchronized Caches get() {
             Caches held = made;
             if (held == null) {
-                held = Caches.fromEnvironment(System.err::println);
+                held = Caches.fromEnvironment(telemetry);
                 made = held;
             }
             return held;
@@ -182,7 +191,23 @@ public final class GitHubReader
             final Function<LimitFactors, GitHubClients> clients,
             final Clock clock,
             final LimitFactors limits) {
-        this(clients, clock, limits, new Pace(clock, limits));
+        this(clients, clock, limits, Telemetry.off());
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param clients Makes the forge clients, their connect bound scaled by the factors given.
+     * @param clock What time it is, for what a call has left.
+     * @param limits The time factors, whose {@code services} scales each deadline.
+     * @param telemetry What the issues service, its pace and its caches record with.
+     */
+    GitHubReader(
+            final Function<LimitFactors, GitHubClients> clients,
+            final Clock clock,
+            final LimitFactors limits,
+            final Telemetry telemetry) {
+        this(clients, clock, limits, new Pace(clock, limits, Thread::sleep, telemetry));
     }
 
     private GitHubReader(
@@ -190,7 +215,7 @@ public final class GitHubReader
             final Clock clock,
             final LimitFactors limits,
             final Pace pace) {
-        this(clients, clock, limits, pace, new ProcessCaches());
+        this(clients, clock, limits, pace, new ProcessCaches(pace.telemetry()));
     }
 
     /**
@@ -227,8 +252,9 @@ public final class GitHubReader
      */
     public IssuesService issues() {
         return new IssuesService(
-                (access, board) ->
-                        new GitHubIssueTracker(calls, pace, access, board, caches.get()));
+                (access, board) -> new GitHubIssueTracker(calls, pace, access, board, caches.get()),
+                pace.lines(),
+                pace.carried());
     }
 
     /**
@@ -270,10 +296,20 @@ public final class GitHubReader
      * @param arguments As every reader takes them.
      */
     public static void main(final String[] arguments) {
-        final GitHubReader reader =
-                new GitHubReader(
-                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
-        BuildMain.run(reader, arguments, List.of(reader.issues()));
+        BuildMain.run(
+                AdapterRecording.of("porelo-adapter-github"),
+                (telemetry, limits) -> {
+                    final GitHubReader reader =
+                            new GitHubReader(
+                                    factors ->
+                                            GitHubClients.overNetwork(
+                                                    factors, telemetry.observer()),
+                                    Clock.systemUTC(),
+                                    limits,
+                                    telemetry);
+                    return new BuildAdapter(reader, List.of(reader.issues()));
+                },
+                arguments);
     }
 
     /** Returns a pull request's facts, as {@link GitHubReviewReader} reads them. */

@@ -1,0 +1,7 @@
+{
+  "resources": [
+    {
+      "glob": "porelo-adapters-version.properties"
+    }
+  ]
+}

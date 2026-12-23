@@ -17,6 +17,7 @@ import org.fuin.porelo.contracts.adapter.issues.IssuesClient;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.contracts.base.WireRecord;
 import org.fuin.porelo.contracts.http.CallFailedException;
+import org.fuin.porelo.contracts.http.ClientTracer;
 import org.fuin.porelo.contracts.http.ContractException;
 import org.fuin.porelo.contracts.http.ErrorKind;
 import org.fuin.porelo.contracts.http.HttpClient;
@@ -87,6 +88,25 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
     }
 
     /**
+     * Finds the adapter in the running account's catalog as {@link #InstalledIssueTrackers(String,
+     * Path, LimitFactors)} does, and hands the caller's trace on with every call.
+     *
+     * @param implementation The adapter's name, or {@code null} to take the only one offering the
+     *     issues service.
+     * @param socket Where it creates its socket; in an owner-only directory.
+     * @param limits The factors its time limits follow.
+     * @param tracer Asked once for each call, on the caller's thread, for the trace to send.
+     * @throws BuildReaderException As the constructor without a tracer.
+     */
+    public InstalledIssueTrackers(
+            final @Nullable String implementation,
+            final Path socket,
+            final LimitFactors limits,
+            final ClientTracer tracer) {
+        this(implementation, AdapterDirectory.account(), socket, limits, tracer);
+    }
+
+    /**
      * Finds the adapter in the given catalog, starts it and checks its describe.
      *
      * @param implementation The adapter's name, or {@code null} to take the only one offering the
@@ -102,7 +122,32 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
             final AdapterDirectory catalog,
             final Path socket,
             final LimitFactors limits) {
-        this.adapter = new Adapter(implementation, catalog, socket, limits);
+        this(new Adapter(implementation, catalog, socket, limits), limits);
+    }
+
+    /**
+     * Finds the adapter in the given catalog as {@link #InstalledIssueTrackers(String,
+     * AdapterDirectory, Path, LimitFactors)} does, and hands the caller's trace on with every call.
+     *
+     * @param implementation The adapter's name, or {@code null} to take the only one offering the
+     *     issues service.
+     * @param catalog Where the installed adapters are found.
+     * @param socket Where it creates its socket; in an owner-only directory.
+     * @param limits The factors its time limits follow.
+     * @param tracer Asked once for each call, on the caller's thread, for the trace to send.
+     * @throws BuildReaderException As the constructor without a tracer.
+     */
+    public InstalledIssueTrackers(
+            final @Nullable String implementation,
+            final AdapterDirectory catalog,
+            final Path socket,
+            final LimitFactors limits,
+            final ClientTracer tracer) {
+        this(new Adapter(implementation, catalog, socket, limits, tracer), limits);
+    }
+
+    private InstalledIssueTrackers(final Adapter adapter, final LimitFactors limits) {
+        this.adapter = adapter;
         this.limits = limits;
         try {
             adapter.description().checkedFor(SERVICE, List.of(IssuesContract.CONTRACT));
@@ -317,6 +362,15 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
                 final Path socket,
                 final LimitFactors limits) {
             super(SERVICE, implementation, catalog, socket, limits);
+        }
+
+        Adapter(
+                final @Nullable String implementation,
+                final AdapterDirectory catalog,
+                final Path socket,
+                final LimitFactors limits,
+                final ClientTracer tracer) {
+            super(SERVICE, implementation, catalog, socket, limits, tracer);
         }
 
         /** The line of each board called so far, kept until the service closes. */

@@ -182,7 +182,7 @@ public final class SideBySideChanges {
         } else {
             try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
                 for (int one = 0; one < Math.min(ParallelReads.AT_ONCE, parts.size()); one++) {
-                    workers.execute(counted);
+                    workers.execute(pace.carried().apply(counted));
                 }
             }
         }

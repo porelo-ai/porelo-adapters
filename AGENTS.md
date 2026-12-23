@@ -11,6 +11,8 @@ log. It holds no secret: Porelo reads the forge token from the vault on the host
   else of `porelo`'s**,
   but for the acceptance module's tests, which also take `porelo-acceptance-kit`. Each comes only from `porelo`'s
   `main` as published, never from a branch; a change of one arrives as a hand-over from `porelo`.
+- **What the adapters record goes through `porelo-telemetry`**, and their clients' requests through
+  `porelo-forge-http`; `porelo-issues-api` names neither, since a caller with a telemetry of its own uses it.
 - **Nothing here runs in a task**, and no answer reaches one except through Porelo.
 - **The token never follows a redirect**: the adapters hand their forge clients a transport that follows none, and
   the clients send no credential to GitHub's log host.

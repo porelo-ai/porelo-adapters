@@ -17,12 +17,20 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.BuildMain;
 import org.fuin.porelo.build.api.BuildReader;
+import org.fuin.porelo.build.api.ExtraService;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
+import org.fuin.porelo.contracts.adapter.issues.Operation;
+import org.fuin.porelo.contracts.base.Contract;
+import org.fuin.porelo.contracts.http.ClientCall;
+import org.fuin.porelo.contracts.http.ClientTracer;
+import org.fuin.porelo.contracts.http.ContractRoutes;
+import org.fuin.porelo.contracts.http.TraceContext;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
@@ -77,6 +85,9 @@ class InstalledIssueTrackersTest {
         /** The environment variable holding the name to show, unset for an adapter without one. */
         static final String NAMED = "SERVED_NAMED";
 
+        /** What the log's name is followed by for the file of the traces. */
+        static final String TRACES = ".traces";
+
         /** How long a schema takes: longer than {@link #HASTY} gives one answer of a stream. */
         static final Duration SLOW = Duration.ofSeconds(4);
 
@@ -92,7 +103,35 @@ class InstalledIssueTrackersTest {
             BuildMain.run(
                     new Served(),
                     arguments,
-                    List.of(IssuesService.of((access, board) -> new Tracker())));
+                    List.of(noting(IssuesService.of((access, board) -> new Tracker()))));
+        }
+
+        /** The service with the trace of each call noted beside the log as it came on the wire. */
+        private static ExtraService noting(final ExtraService service) {
+            return new ExtraService() {
+                @Override
+                public Contract contract() {
+                    return service.contract();
+                }
+
+                @Override
+                public ContractRoutes routes(final AdapterDescription description) {
+                    return service.routes(description)
+                            .wrapped(
+                                    (route, handler) ->
+                                            (call, answers) -> {
+                                                final TraceContext trace = call.trace();
+                                                note(
+                                                        Path.of(System.getenv(LOG) + TRACES),
+                                                        route.operation().call()
+                                                                + " "
+                                                                + (trace == null
+                                                                        ? "none"
+                                                                        : trace.traceparent()));
+                                                handler.handle(call, answers);
+                                            });
+                }
+            };
         }
 
         @Override
@@ -137,9 +176,13 @@ class InstalledIssueTrackersTest {
         }
 
         static void log(final String line) {
+            note(Path.of(System.getenv(LOG)), line);
+        }
+
+        private static void note(final Path file, final String line) {
             try {
                 Files.writeString(
-                        Path.of(System.getenv(LOG)),
+                        file,
                         line + "\n",
                         StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE,
@@ -504,6 +547,73 @@ class InstalledIssueTrackersTest {
         }
     }
 
+    /** Harm: what the adapter did for a caller stands in no trace of that caller, or in two. */
+    @Test
+    void aTracerIsAskedOnceForEachCallAndItsTraceReachesTheAdapter() throws IOException {
+        final List<String> asked = new CopyOnWriteArrayList<>();
+        final List<String> ended = new CopyOnWriteArrayList<>();
+        final ClientTracer tracer =
+                operation -> {
+                    if (operation instanceof Operation) {
+                        asked.add(operation.call());
+                    }
+                    final int span = asked.size();
+                    return new ClientCall() {
+                        @Override
+                        public TraceContext trace() {
+                            return new TraceContext(traceparent(span + 1), null);
+                        }
+
+                        @Override
+                        public void ended(final @Nullable String error) {
+                            if (operation instanceof Operation) {
+                                ended.add(operation.call() + " " + error);
+                            }
+                        }
+                    };
+                };
+        try (InstalledIssueTrackers trackers =
+                new InstalledIssueTrackers(
+                        "tracker",
+                        catalog(null),
+                        directory.resolve("t.sock"),
+                        LimitFactors.DEFAULT,
+                        tracer)) {
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            Files.writeString(directory.resolve("release"), "go");
+            board.read(new View.Labels(new ScopeRef("acme/app")));
+            board.execute(List.of(oneMove()), Duration.ofMinutes(5));
+        }
+
+        assertThat(asked).as("asked once for each call").containsExactly("Labels", "Execute");
+        assertThat(ended)
+                .as("told the end of each, without an error")
+                .containsExactly("Labels null", "Execute null");
+        assertThat(traces())
+                .as("the trace of each call as the adapter got it")
+                .containsExactly("Labels " + traceparent(2), "Execute " + traceparent(3));
+    }
+
+    /**
+     * Harm: an adapter is sent a trace nobody gave, so calls hang under a parent that never was.
+     */
+    @Test
+    void withoutATracerNoTraceIsSent() throws IOException {
+        try (InstalledIssueTrackers trackers = trackers()) {
+            trackers.open(ACCESS, BOARD).read(new View.Labels(new ScopeRef("acme/app")));
+        }
+
+        assertThat(traces()).as("the call as the adapter got it").containsExactly("Labels none");
+    }
+
+    private static String traceparent(final int span) {
+        return "00-0af7651916cd43dd8448eb211c80319c-%016x-01".formatted(span);
+    }
+
+    private List<String> traces() throws IOException {
+        return Files.readAllLines(directory.resolve("log" + Served.TRACES));
+    }
+
     /** Harm: a person is told the name of a program where they know the product by another. */
     @Test
     void theNameToShowIsTheDescribesAndAbsentWithoutOne() throws Exception {
@@ -538,6 +648,12 @@ class InstalledIssueTrackersTest {
 
     private InstalledIssueTrackers trackers(final LimitFactors limits, final @Nullable String named)
             throws IOException {
+        return new InstalledIssueTrackers(
+                "tracker", catalog(named), directory.resolve("t.sock"), limits);
+    }
+
+    /** The catalog holding the served adapter alone. */
+    private AdapterDirectory catalog(final @Nullable String named) throws IOException {
         final Path catalog = directory.resolve("adapters");
         final Path home = catalog.resolve("tracker");
         Files.createDirectories(home);
@@ -562,11 +678,7 @@ class InstalledIssueTrackersTest {
                         + Served.class.getName()
                         + "' \"$@\"\n");
         Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"));
-        return new InstalledIssueTrackers(
-                "tracker",
-                new AdapterDirectory(List.of(catalog)),
-                directory.resolve("t.sock"),
-                limits);
+        return new AdapterDirectory(List.of(catalog));
     }
 
     private List<String> log() throws IOException {

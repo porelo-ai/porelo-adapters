@@ -1,6 +1,8 @@
 package org.fuin.porelo.build.github.tracker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -48,6 +50,8 @@ import org.fuin.porelo.forge.github.fake.Edits;
 import org.fuin.porelo.forge.github.fake.FakeGitHub;
 import org.fuin.porelo.forge.github.fake.Fault;
 import org.fuin.porelo.forge.github.fake.Served;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.TrackerException;
@@ -69,6 +73,7 @@ import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -140,6 +145,16 @@ class BoardEventsTest {
 
     /** The lines the tracker logged. */
     private final ConcurrentLinkedQueue<String> logged = new ConcurrentLinkedQueue<>();
+
+    /** What the tracker recorded. */
+    private final TelemetryInMemory telemetry =
+            TelemetryInMemory.service("test", "1", Map.of(), System.err);
+
+    /** What each read and write of the cache's file was counted by. */
+    private final ConcurrentLinkedQueue<Map<String, ?>> fileTimes = new ConcurrentLinkedQueue<>();
+
+    /** The same lines as they may leave the machine. */
+    private final ConcurrentLinkedQueue<String> exported = new ConcurrentLinkedQueue<>();
 
     /** The issues, by node id, whose items GitHub's reads of the project do not show yet. */
     private final Set<String> unseen = ConcurrentHashMap.newKeySet();
@@ -377,8 +392,18 @@ class BoardEventsTest {
                                 "https://marker-user:marker-secret@github.com/orgs/"
                                         + ORG
                                         + "/projects/1"));
-        // This process has its own copy to read the board into.
-        named.read(new View.WholeBoard());
+        exported.clear();
+        logged.clear();
+        // The board's file answers a whole read, so only a reload makes the refresh whose line
+        // counts.
+        named.read(new View.Reload());
+        assertThat(logged)
+                .as("the hard refresh's line, the board named by its address alone")
+                .filteredOn(each -> each.contains("hard refresh"))
+                .singleElement()
+                .asString()
+                .contains(" " + BOARD.value() + " ")
+                .doesNotContain("marker");
         logged.clear();
         named.execute(
                 List.of(
@@ -405,6 +430,111 @@ class BoardEventsTest {
                 .doesNotContain("marker")
                 .doesNotContain(TOKEN)
                 .doesNotContain(issue.ref().value());
+        assertThat(exported)
+                .as("the lines of the refresh and the write as they may leave the machine")
+                .anyMatch(each -> each.startsWith("github cache: hard refresh of a board in "))
+                .anyMatch(each -> each.startsWith("github write: 1 batches, 3 commands, "))
+                .noneMatch(each -> each.contains("marker"))
+                .noneMatch(each -> each.contains("github.com"))
+                .noneMatch(each -> each.contains(ORG))
+                .noneMatch(each -> each.contains(TOKEN));
+    }
+
+    @Test
+    void eachHardRefreshIsRecordedWithItsCauseAndWhatItCostAtGitHub() {
+        // Harm: a slow start of the board shows no reason, or the cost of another call.
+        tracker.read(new View.WholeBoard());
+        final int first = total();
+        github.clearServed();
+        tracker.read(new View.Reload());
+
+        assertThat(refreshes())
+                .as("the read of an empty cache and the person's reload")
+                .extracting(
+                        each -> each.attributes().get("porelo.cache.cause"),
+                        each -> each.attributes().get("porelo.board"),
+                        each -> each.attributes().get("porelo.cache.requests"),
+                        TelemetryInMemory.FinishedSpan::failed)
+                .containsExactly(
+                        tuple("empty", ORG + "/1", (long) first, false),
+                        tuple("reload", ORG + "/1", (long) total(), false));
+        assertThat(refreshes())
+                .as("GitHub's bytes and points of each")
+                .allSatisfy(
+                        each ->
+                                assertThat(each.attributes())
+                                        .containsEntry("porelo.cache.refresh", "hard")
+                                        .containsEntry("porelo.cache.not_modified", 0L)
+                                        .hasEntrySatisfying(
+                                                "porelo.cache.bytes",
+                                                bytes ->
+                                                        assertThat((Long) bytes)
+                                                                .isGreaterThan(1_000L))
+                                        .hasEntrySatisfying(
+                                                "porelo.graphql.cost",
+                                                cost -> assertThat((Long) cost).isPositive()));
+        assertThat(telemetry.measures())
+                .as("the length of a refresh by its kind and cause")
+                .filteredOn(each -> each.name().equals("porelo.cache.refresh.duration"))
+                .extracting(TelemetryInMemory.Measured::attributes)
+                .containsExactlyInAnyOrder(
+                        Map.of("porelo.cache.refresh", "hard", "porelo.cache.cause", "empty"),
+                        Map.of("porelo.cache.refresh", "hard", "porelo.cache.cause", "reload"));
+        assertThat(fileTimes)
+                .as("the reads and writes of the cache's file")
+                .contains(
+                        Map.of("porelo.cache.file", "read"), Map.of("porelo.cache.file", "write"));
+    }
+
+    @Test
+    void theSoftRefreshOfAWriteCountsNothingTheWriteItselfAsked() {
+        // Harm: the write's own requests are taken for the refresh's, so the wrong one is tuned.
+        final BoardContent whole = whole();
+        final Issue issue = onBoard(whole, 4);
+        settle();
+        github.clearServed();
+        tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+        final List<TelemetryInMemory.FinishedSpan> made = refreshes();
+        final TelemetryInMemory.FinishedSpan soft = made.getLast();
+
+        assertThat(soft.attributes())
+                .as("the refresh before the write")
+                .containsEntry("porelo.cache.refresh", "soft")
+                .containsEntry("porelo.board", ORG + "/1")
+                .doesNotContainKey("porelo.cache.cause");
+        assertThat(total()).as("requests of the write with its mutation").isGreaterThan(1);
+        assertThat((Long) soft.attributes().get("porelo.cache.requests"))
+                .as("requests of the refresh alone, the mutation not among them")
+                .isBetween(1L, (long) total() - mutations(kinds()));
+    }
+
+    @Test
+    void aBoardGitHubDoesNotKnowIsRecordedAsUnknown() {
+        // Harm: a name somebody mistyped or guessed leaves the machine as a board's.
+        final GitHubIssueTracker other =
+                opened(new BoardRef(WEB + "orgs/" + ORG + "/projects/4711"));
+
+        assertThatThrownBy(() -> other.read(new View.WholeBoard()))
+                .as("the read of a project that is not there")
+                .isInstanceOf(TrackerException.class);
+
+        assertThat(refreshes())
+                .as("the refresh that failed")
+                .singleElement()
+                .satisfies(
+                        each -> {
+                            assertThat(each.failed()).isTrue();
+                            assertThat(each.attributes())
+                                    .containsEntry("porelo.board", "unknown")
+                                    .containsKey("error.type");
+                        });
+        assertThat(telemetry.spans().toString()).as("all spans").doesNotContain("4711");
+    }
+
+    private List<TelemetryInMemory.FinishedSpan> refreshes() {
+        return telemetry.spans().stream()
+                .filter(each -> each.attributes().containsKey("porelo.cache.refresh"))
+                .toList();
     }
 
     /** The parts of the one line a write left in the log, its times in milliseconds. */
@@ -785,7 +915,7 @@ class BoardEventsTest {
         unlisted.add(node);
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+        new GitHubGraphQl(github.base(), new Http(http, HttpObserver.NONE), Strictness.LENIENT)
                 .addProjectItems("someone-elses-token", board.projectId(), List.of(node));
         final Command move =
                 new Command.MoveTo(new CommandId("m1"), off.ref(), otherColumn(whole, off));
@@ -830,7 +960,10 @@ class BoardEventsTest {
         assertThat(caches.cache(new Caches.Key(WEB, ORG, 1, TOKEN)).itemCount())
                 .as("the count of items kept")
                 .isEqualTo(
-                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                        new GitHubGraphQl(
+                                        github.base(),
+                                        new Http(http, HttpObserver.NONE),
+                                        Strictness.LENIENT)
                                 .look(
                                         "someone-elses-token",
                                         board.projectId(),
@@ -1797,21 +1930,38 @@ class BoardEventsTest {
     /** Opens a tracker of the board under the address given. */
     private GitHubIssueTracker opened(final BoardRef address) {
         // The pace waits by moving the board's clock, never on real time.
-        final Pace pace = new Pace(clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait));
+        final Pace pace =
+                new Pace(
+                        clock, LimitFactors.DEFAULT, wait -> Edits.advance(board, wait), telemetry);
         // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHubClient rest =
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                new GitHubClient(
+                                github.base(),
+                                URI.create(WEB),
+                                new Http(http, HttpObserver.NONE),
+                                Strictness.LENIENT)
                         .withListener(CallMeter::heard);
         final GitHubProjects projects =
                 behind(
-                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                        new GitHubGraphQl(
+                                        github.base(),
+                                        new Http(http, HttpObserver.NONE),
+                                        Strictness.LENIENT)
                                 .withListener(CallMeter::heard));
         final IssueCall.Maker calls =
                 new IssueCall.Maker(
                         web -> rest, web -> projects, Duration.ofMinutes(5), Clock.systemUTC());
-        caches = Caches.inFolder(files.resolve("cache"), logged::add, clock);
+        caches =
+                Caches.inFolder(
+                        files.resolve("cache"),
+                        clock,
+                        (whole, own) -> {
+                            logged.add(whole);
+                            exported.add(own);
+                        },
+                        (took, by) -> fileTimes.add(by));
         return new GitHubIssueTracker(
                 calls, pace, new Access(URI.create(WEB), TOKEN), address, caches);
     }
@@ -2123,7 +2273,7 @@ class BoardEventsTest {
     private void addToBoard(final String reference) {
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+        new GitHubGraphQl(github.base(), new Http(http, HttpObserver.NONE), Strictness.LENIENT)
                 .addProjectItems(
                         "someone-elses-token",
                         board.projectId(),
@@ -2138,7 +2288,11 @@ class BoardEventsTest {
         final int hash = ref.value().indexOf('#');
         final String[] repository = ref.value().substring(0, hash).split("/");
         return Objects.requireNonNull(
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                new GitHubClient(
+                                github.base(),
+                                URI.create(WEB),
+                                new Http(http, HttpObserver.NONE),
+                                Strictness.LENIENT)
                         .issue(
                                 "someone-elses-token",
                                 repository[0],
@@ -2155,7 +2309,11 @@ class BoardEventsTest {
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final GitHubClient other =
-                new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT);
+                new GitHubClient(
+                        github.base(),
+                        URI.create(WEB),
+                        new Http(http, HttpObserver.NONE),
+                        Strictness.LENIENT);
         int holding = 0;
         @Nullable String after = null;
         do {
@@ -2179,7 +2337,9 @@ class BoardEventsTest {
     private void removeItemOf(final Issue issue) {
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-        final GitHubGraphQl other = new GitHubGraphQl(github.base(), http, Strictness.LENIENT);
+        final GitHubGraphQl other =
+                new GitHubGraphQl(
+                        github.base(), new Http(http, HttpObserver.NONE), Strictness.LENIENT);
         final String number = issue.ref().value().substring(issue.ref().value().indexOf('#') + 1);
         @Nullable String after = null;
         while (true) {

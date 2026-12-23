@@ -14,6 +14,7 @@ import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.OptionalAccess;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,9 @@ class ForgejoWiringTest {
 
     private final ForgejoReader reader =
             new ForgejoReader(
-                    ForgejoReader.Clients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
+                    limits -> ForgejoReader.Clients.overNetwork(limits, HttpObserver.NONE),
+                    Clock.systemUTC(),
+                    LimitFactors.DEFAULT);
 
     @Test
     void aBuildAtAnInstanceThatDoesNotAnswerIsUnreachable() {

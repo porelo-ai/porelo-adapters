@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 
 /**
@@ -52,10 +53,11 @@ public interface GitHubClients {
      * trusts public roots and the account's configured authorities and follows no redirect.
      *
      * @param limits The time factors, whose {@code services} scales the connect bound.
+     * @param observer Told of each request.
      * @return The clients.
      * @throws IllegalStateException When the account's certificates cannot be read.
      */
-    static GitHubClients overNetwork(final LimitFactors limits) {
-        return new NetworkClients(limits);
+    static GitHubClients overNetwork(final LimitFactors limits, final HttpObserver observer) {
+        return new NetworkClients(limits, observer);
     }
 }

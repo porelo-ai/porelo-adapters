@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 
 /**
@@ -60,7 +61,7 @@ final class GraphQlRefusals {
                 });
         server.start();
         try {
-            new NetworkClients(LimitFactors.DEFAULT)
+            new NetworkClients(LimitFactors.DEFAULT, HttpObserver.NONE)
                     .threadsForWeb("http://127.0.0.1:" + server.getAddress().getPort() + "/")
                     .reviewThreads(token, "fixture-org", "fixture-repo", 11, null);
         } catch (GitHubException refused) {

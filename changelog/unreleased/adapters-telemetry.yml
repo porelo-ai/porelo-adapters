@@ -1,0 +1,2 @@
+title: Both adapters continue the trace of a call and send spans, measures and log lines to the OpenTelemetry collector their environment names, for each call, each request to the forge and each refresh of the GitHub adapter's cache, without a token or a word of an issue.
+type: added

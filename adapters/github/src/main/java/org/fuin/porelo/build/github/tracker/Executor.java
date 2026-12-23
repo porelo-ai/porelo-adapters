@@ -1077,14 +1077,17 @@ final class Executor {
                 }
                 return take.apply(found.items().getFirst());
             } catch (final RuntimeException e) {
-                System.err.println(
-                        ("github write: "
-                                        + batches.get(job.batch).id().value()
-                                        + "/"
-                                        + job.command.id().value()
-                                        + " not looked up: "
-                                        + Outcomes.words(e))
-                                .replace(call.token(), "<token>"));
+                pace.lines()
+                        .line(
+                                ("github write: "
+                                                + batches.get(job.batch).id().value()
+                                                + "/"
+                                                + job.command.id().value()
+                                                + " not looked up: "
+                                                + Outcomes.words(e))
+                                        .replace(call.token(), "<token>"),
+                                "github write: a command not looked up: "
+                                        + e.getClass().getSimpleName());
                 return unclear;
             }
         }
@@ -1900,16 +1903,23 @@ final class Executor {
                                     ? failure.getClass().getSimpleName() + ": " + failure.message()
                                     : null;
             if (why != null) {
-                System.err.println(
-                        ("github write: "
-                                        + batches.get(job.batch).id().value()
-                                        + "/"
-                                        + job.command.id().value()
-                                        + " "
-                                        + result.kind().name().toLowerCase(Locale.ROOT)
-                                        + ": "
-                                        + why)
-                                .replace(call.token(), "<token>"));
+                final String kind = result.kind().name().toLowerCase(Locale.ROOT);
+                pace.lines()
+                        .line(
+                                ("github write: "
+                                                + batches.get(job.batch).id().value()
+                                                + "/"
+                                                + job.command.id().value()
+                                                + " "
+                                                + kind
+                                                + ": "
+                                                + why)
+                                        .replace(call.token(), "<token>"),
+                                "github write: a command "
+                                        + kind
+                                        + (failure == null
+                                                ? ""
+                                                : ": " + failure.getClass().getSimpleName()));
             }
         }
 

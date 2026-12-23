@@ -2,7 +2,11 @@ package org.fuin.porelo.build.github.issues;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.FakeGitHubProjects;
 import org.fuin.porelo.forge.github.Batch;
@@ -23,7 +28,11 @@ import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GraphQlCost;
 import org.fuin.porelo.forge.github.RateLimit;
+import org.fuin.porelo.forge.http.Before;
+import org.fuin.porelo.forge.http.Http;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
+import org.fuin.porelo.telemetry.Span;
+import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
 
@@ -513,6 +522,117 @@ class PaceTest {
 
         assertRateLimited(() -> quick.write(call, sending, true), 60);
         assertThat(sent).as("only the first eighty sent").hasSize(Pace.CREATES);
+    }
+
+    @Test
+    void theLineOfAReadAskedAgainLeavesTheMachineWithoutGitHubsWords() {
+        // Harm: a failure that quotes an issue is exported with the log.
+        final ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        final TelemetryInMemory telemetry =
+                TelemetryInMemory.service(
+                        "test",
+                        "1",
+                        Map.of(),
+                        new PrintStream(printed, true, StandardCharsets.UTF_8));
+        final Pace telling = new Pace(clock, LimitFactors.DEFAULT, clock::pass, telemetry);
+        final AtomicInteger tries = new AtomicInteger();
+
+        telling.read(
+                call,
+                () -> {
+                    if (tries.getAndIncrement() == 0) {
+                        throw GitHubException.of(FailureKind.UNAVAILABLE, "planted title", null);
+                    }
+                    return "answered";
+                });
+
+        assertThat(printed.toString(StandardCharsets.UTF_8).lines())
+                .as("the line for this machine")
+                .singleElement()
+                .asString()
+                .contains("planted title", "asked again in 2000 ms");
+        assertThat(telemetry.lines())
+                .as("the line that may leave it")
+                .extracting(TelemetryInMemory.ExportedLine::text)
+                .singleElement()
+                .asString()
+                .contains("GitHub gave no answer", "asked again in 2000 ms")
+                .doesNotContain("planted");
+    }
+
+    /** Harm: a call that asked nothing for an hour's hold shows no reason why. */
+    @Test
+    void aRequestHeldBackIsToldOnTheSpanOfItsCallWithTheTimeLeft() {
+        final TelemetryInMemory telemetry =
+                TelemetryInMemory.service("test", "1", Map.of(), System.err);
+        final Pace telling = new Pace(clock, LimitFactors.DEFAULT, clock::pass, telemetry);
+        assertRateLimited(
+                () -> telling.read(call, failing(rateLimited(Duration.ofSeconds(30)))), 30);
+        clock.pass(Duration.ofSeconds(10));
+
+        try (Span ofTheCall = telemetry.span("call").start()) {
+            assertRateLimited(() -> telling.read(call, sending), 20);
+            assertRateLimited(() -> telling.write(call, sending, false), 20);
+        }
+
+        assertThat(sent).as("requests sent while the hold runs").isEmpty();
+        assertThat(telemetry.spans())
+                .as("the call's span")
+                .singleElement()
+                .extracting(TelemetryInMemory.FinishedSpan::events)
+                .asInstanceOf(InstanceOfAssertFactories.list(TelemetryInMemory.Happened.class))
+                .as("one event for each request held back")
+                .extracting(TelemetryInMemory.Happened::attributes)
+                .containsExactly(
+                        Map.of("porelo.http.retry_after_seconds", 20L),
+                        Map.of("porelo.http.retry_after_seconds", 20L));
+    }
+
+    /** Harm: a slow call shows no wait of the adapter's own, so GitHub is blamed for it. */
+    @Test
+    void aReadSentAgainIsToldItsTryAndThePauseBeforeIt() {
+        final List<Before> told = new ArrayList<>();
+
+        pace.read(
+                call,
+                () -> {
+                    told.add(Http.BEFORE.get());
+                    if (told.size() < 3) {
+                        throw GitHubException.of(FailureKind.UNAVAILABLE, "no answer", null);
+                    }
+                    return "answered";
+                });
+
+        assertThat(told)
+                .as("the try and the pause of each of the three")
+                .extracting(Before::attempt, Before::held, Before::queued)
+                .containsExactly(
+                        tuple(1, Duration.ZERO, Duration.ZERO),
+                        tuple(2, Duration.ofSeconds(2), Duration.ZERO),
+                        tuple(3, Duration.ofSeconds(8), Duration.ZERO));
+        assertThat(Http.BEFORE.isBound()).as("nothing left for the next request").isFalse();
+    }
+
+    /** Harm: a write that waited for its turn reads as one GitHub was slow to answer. */
+    @Test
+    void aWriteIsToldTheWaitForItsTurn() {
+        final List<Before> told = new ArrayList<>();
+        for (int write = 0; write <= Pace.BURST; write++) {
+            pace.write(
+                    call,
+                    () -> {
+                        told.add(Http.BEFORE.get());
+                        return "answered";
+                    },
+                    false);
+        }
+
+        assertThat(told.subList(0, Pace.BURST))
+                .as("the writes of the burst")
+                .allMatch(before -> before.queued().isZero());
+        assertThat(told.getLast())
+                .as("the write after the burst")
+                .isEqualTo(new Before(1, Pace.SPACING, Duration.ZERO, "its turn"));
     }
 
     @Test

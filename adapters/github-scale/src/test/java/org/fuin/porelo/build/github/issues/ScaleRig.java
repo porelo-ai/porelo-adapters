@@ -43,6 +43,8 @@ import org.fuin.porelo.forge.github.fake.CostModel;
 import org.fuin.porelo.forge.github.fake.Edits;
 import org.fuin.porelo.forge.github.fake.FakeGitHub;
 import org.fuin.porelo.forge.github.fake.Served;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.IssueTracker;
 import org.fuin.porelo.issues.api.model.BoardRef;
@@ -400,7 +402,11 @@ final class ScaleRig implements AutoCloseable {
         this.own =
                 new GitHubGraphQl(
                         github.base(),
-                        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                        new Http(
+                                HttpClient.newBuilder()
+                                        .followRedirects(HttpClient.Redirect.NEVER)
+                                        .build(),
+                                HttpObserver.NONE),
                         Strictness.LENIENT);
         this.tracker = adapter();
     }
@@ -423,13 +429,20 @@ final class ScaleRig implements AutoCloseable {
         final GitHub rest =
                 counted(
                         GitHub.class,
-                        new GitHubClient(github.base(), URI.create(WEB), http, Strictness.LENIENT)
+                        new GitHubClient(
+                                        github.base(),
+                                        URI.create(WEB),
+                                        new Http(http, HttpObserver.NONE),
+                                        Strictness.LENIENT)
                                 .withListener(CallMeter::heard)
                                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final GitHubProjects projects =
                 counted(
                         GitHubProjects.class,
-                        new GitHubGraphQl(github.base(), http, Strictness.LENIENT)
+                        new GitHubGraphQl(
+                                        github.base(),
+                                        new Http(http, HttpObserver.NONE),
+                                        Strictness.LENIENT)
                                 .withListener(CallMeter::heard)
                                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final IssueCall.Maker calls =

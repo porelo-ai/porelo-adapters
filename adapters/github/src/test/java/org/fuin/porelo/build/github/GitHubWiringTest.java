@@ -15,6 +15,7 @@ import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
@@ -30,13 +31,18 @@ class GitHubWiringTest {
     private static final ForgeAccess SILENT = new ForgeAccess("https://127.0.0.1:9/", TOKEN);
 
     private final GitHubReader shipped =
-            new GitHubReader(GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
+            new GitHubReader(
+                    limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                    Clock.systemUTC(),
+                    LimitFactors.DEFAULT);
 
     @Test
     void aBuildReadOfAClosedPortIsUnreachable() {
         final GitHubReader reader =
                 new GitHubReader(
-                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
+                        limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                        Clock.systemUTC(),
+                        LimitFactors.DEFAULT);
 
         assertThatThrownBy(
                         () ->
@@ -59,7 +65,9 @@ class GitHubWiringTest {
     void anApiAddressTheClientDoesNotTakeIsRefusedBeforeAnyRequest() {
         final GitHubReader reader =
                 new GitHubReader(
-                        GitHubClients::overNetwork, Clock.systemUTC(), LimitFactors.DEFAULT);
+                        limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                        Clock.systemUTC(),
+                        LimitFactors.DEFAULT);
 
         assertThatThrownBy(
                         () ->

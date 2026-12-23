@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -28,6 +29,7 @@ import org.fuin.porelo.contracts.http.standin.HttpStandIn;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.CommandId;
@@ -88,6 +90,150 @@ class IssuesStreamTest {
                         .as("the batch written in 1.5 s with 0.7 s for each answer")
                         .containsExactly(result);
             }
+        }
+    }
+
+    @Test
+    void theTrackersWorkOfAStreamedReadRunsInWhatTheCallsOwnThreadCarried() throws IOException {
+        // Harm: the requests of a streamed read reach no trace, or the trace of another call.
+        final ThreadLocal<String> context = new ThreadLocal<>();
+        final List<String> handedOnBy = new CopyOnWriteArrayList<>();
+        final List<String> workedIn = new CopyOnWriteArrayList<>();
+        final IssueTracker tracker =
+                new IssueTracker() {
+                    @Override
+                    public <R> R read(final View<R> view, final Progress progress) {
+                        workedIn.add(String.valueOf(context.get()));
+                        @SuppressWarnings("unchecked")
+                        final R board = (R) new BoardContent(List.of(), new ChangeToken("t1"));
+                        return board;
+                    }
+
+                    @Override
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
+                        throw new UnsupportedOperationException("not asked");
+                    }
+                };
+        final IssuesService service =
+                new IssuesService(
+                        (a, b) -> {
+                            workedIn.add("opened");
+                            return tracker;
+                        },
+                        IssuesService.Lines.PRINTED,
+                        work -> {
+                            handedOnBy.add(Thread.currentThread().getName());
+                            return () -> {
+                                context.set("the call's");
+                                work.run();
+                            };
+                        });
+        try (BuildServer server = served(service);
+                HttpClient client = IssuesOverSocket.client(server.socketPath())) {
+            new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000)).read(new View.WholeBoard());
+        }
+        assertThat(workedIn).as("what the read ran in").containsExactly("opened", "the call's");
+        assertThat(handedOnBy)
+                .as("asked once, on the call's thread and not on the one that works")
+                .singleElement()
+                .isNotEqualTo("issues-tracker-work");
+    }
+
+    @Test
+    void aFailureThatQuotesAnIssueIsPrintedWholeAndHandedOnWithoutItsWords() throws IOException {
+        // Harm: an issue's text or the lent token leaves the machine in a log line.
+        final List<String> whole = new CopyOnWriteArrayList<>();
+        final List<String> own = new CopyOnWriteArrayList<>();
+        final IssueTracker failing =
+                new IssueTracker() {
+                    @Override
+                    public <R> R read(final View<R> view, final Progress progress) {
+                        throw new IllegalStateException("planted title, sent with " + TOKEN);
+                    }
+
+                    @Override
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
+                        return List.of();
+                    }
+                };
+        final IssuesService service =
+                new IssuesService(
+                        (a, b) -> failing,
+                        (printed, words) -> {
+                            whole.add(printed);
+                            own.add(words);
+                        },
+                        work -> work);
+        try (BuildServer server = served(service);
+                HttpClient client = IssuesOverSocket.client(server.socketPath())) {
+            final InstalledIssueTracker tracker =
+                    new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000));
+            assertThatThrownBy(() -> tracker.read(new View.WholeBoard()))
+                    .as("the read that failed in the adapter")
+                    .isInstanceOf(TrackerException.class);
+        }
+        assertThat(whole)
+                .as("the line for this machine")
+                .singleElement()
+                .asString()
+                .contains("planted title", "IllegalStateException")
+                .doesNotContain(TOKEN);
+        assertThat(own)
+                .as("the line that may leave it")
+                .singleElement()
+                .asString()
+                .contains("failed in the adapter", "IllegalStateException")
+                .doesNotContain("planted", TOKEN);
+    }
+
+    @Test
+    void theLinesOfResultsTheServiceCannotSendAreHandedOnWithoutTheCallersIds() throws IOException {
+        // Harm: an id a caller chose leaves the machine in a log line.
+        final List<CommandResult> tooMany = new ArrayList<>();
+        for (int at = 0; at < 4000; at++) {
+            tooMany.add(new CommandResult.Done(new CommandId("planted-" + at + "x".repeat(1000))));
+        }
+        for (final BatchResult result :
+                List.of(
+                        new BatchResult.Written(
+                                new BatchId("planted-other"),
+                                List.of(),
+                                Map.of(),
+                                Map.of(),
+                                List.of()),
+                        new BatchResult.Written(
+                                new BatchId("planted-b1"),
+                                tooMany,
+                                Map.of(),
+                                Map.of(),
+                                List.of()))) {
+            final List<String> whole = new CopyOnWriteArrayList<>();
+            final List<String> own = new CopyOnWriteArrayList<>();
+            final IssuesService service =
+                    new IssuesService(
+                            (a, b) -> answering(List.of(result)),
+                            (printed, words) -> {
+                                whole.add(printed);
+                                own.add(words);
+                            },
+                            work -> work);
+            try (BuildServer server = served(service);
+                    HttpClient client = IssuesOverSocket.client(server.socketPath())) {
+                new InstalledIssueTracker(client, ACCESS, BOARD, ms(20_000))
+                        .execute(
+                                List.of(IssuesExamples.batch("planted-b1")), Duration.ofMinutes(5));
+            } catch (final TrackerException e) {
+                // What the caller is told is another test's; here only the line counts.
+            }
+            assertThat(whole)
+                    .as("the lines for this machine")
+                    .anyMatch(each -> each.contains("planted-"));
+            assertThat(own)
+                    .as("the lines that may leave it")
+                    .anyMatch(each -> each.startsWith("issues Execute: the "))
+                    .noneMatch(each -> each.contains("planted"));
         }
     }
 

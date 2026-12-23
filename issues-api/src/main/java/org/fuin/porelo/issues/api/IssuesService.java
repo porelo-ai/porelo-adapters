@@ -20,6 +20,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.ExtraService;
 import org.fuin.porelo.contracts.adapter.issues.Asked;
@@ -110,6 +111,27 @@ public final class IssuesService implements ExtraService {
 
     private final Duration beat;
 
+    private final Lines lines;
+
+    private final UnaryOperator<Runnable> carried;
+
+    /** Where the service's log lines go. */
+    @FunctionalInterface
+    public interface Lines {
+
+        /** Prints each line on standard error and hands it on nowhere. */
+        Lines PRINTED = (whole, own) -> System.err.println(whole);
+
+        /**
+         * Takes one line, without the lent token in either form.
+         *
+         * @param whole the line to print on this machine; it may repeat a tracker's words, and so
+         *     an issue's
+         * @param own the service's own words of it alone, for what leaves the machine
+         */
+        void line(String whole, String own);
+    }
+
     /**
      * Serves the trackers a source opens.
      *
@@ -117,7 +139,22 @@ public final class IssuesService implements ExtraService {
      *     to the tracker yet
      */
     public IssuesService(final BiFunction<Access, BoardRef, IssueTracker> trackers) {
-        this(trackers, BEAT);
+        this(trackers, Lines.PRINTED, UnaryOperator.identity());
+    }
+
+    /**
+     * Serves the trackers a source opens, for an adapter that records what it does.
+     *
+     * @param trackers opens the tracker of one board for the access one call lends
+     * @param lines where the log lines go
+     * @param carried asked on a call's own thread with the work another thread is to run for it;
+     *     gives back what that thread runs, so that the call's context comes along
+     */
+    public IssuesService(
+            final BiFunction<Access, BoardRef, IssueTracker> trackers,
+            final Lines lines,
+            final UnaryOperator<Runnable> carried) {
+        this(trackers, BEAT, lines, carried);
     }
 
     /**
@@ -127,8 +164,18 @@ public final class IssuesService implements ExtraService {
      * @param beat how long the tracker may work before a reply of nothing new goes out
      */
     IssuesService(final BiFunction<Access, BoardRef, IssueTracker> trackers, final Duration beat) {
+        this(trackers, beat, Lines.PRINTED, UnaryOperator.identity());
+    }
+
+    private IssuesService(
+            final BiFunction<Access, BoardRef, IssueTracker> trackers,
+            final Duration beat,
+            final Lines lines,
+            final UnaryOperator<Runnable> carried) {
         this.trackers = Objects.requireNonNull(trackers, "trackers");
         this.beat = Objects.requireNonNull(beat, "beat");
+        this.lines = Objects.requireNonNull(lines, "lines");
+        this.carried = Objects.requireNonNull(carried, "carried");
     }
 
     /**
@@ -194,14 +241,10 @@ public final class IssuesService implements ExtraService {
             throw IssuesWire.error(IssuesWire.scrubbed(ex.failure(), access.token()));
         } catch (RuntimeException ex) {
             final StackTraceElement[] at = ex.getStackTrace();
-            told(
-                    operation.call()
-                            + " failed in the adapter: "
-                            + ex.getClass().getName()
-                            + ": "
-                            + ex.getMessage()
-                            + (at.length > 0 ? " at " + at[0] : ""),
-                    access.token());
+            final String own =
+                    operation.call() + " failed in the adapter: " + ex.getClass().getName();
+            final String where = at.length > 0 ? " at " + at[0] : "";
+            told(own + ": " + ex.getMessage() + where, own + where, access.token());
             throw IssuesWire.error(new Failure.Internal(said(ex, access.token())));
         }
     }
@@ -523,16 +566,16 @@ public final class IssuesService implements ExtraService {
     }
 
     /** Refuses results that are not one for each batch, in the batches' order. */
-    private static void inPlace(
+    private void inPlace(
             final List<BatchResult> results, final List<Batch> batches, final String token) {
         if (results.size() != batches.size()) {
-            told(
+            final String own =
                     "Execute: the tracker answered "
                             + results.size()
                             + " result(s) for "
                             + batches.size()
-                            + " batch(es)",
-                    token);
+                            + " batch(es)";
+            told(own, own, token);
             throw IssuesWire.error(
                     new Failure.Internal(
                             "The tracker answered another number of results than batches"));
@@ -544,6 +587,7 @@ public final class IssuesService implements ExtraService {
                                 + results.get(at).batch().value()
                                 + " in the place of "
                                 + batches.get(at).id().value(),
+                        "Execute: the tracker answered a batch in the place of another",
                         token);
                 throw IssuesWire.error(
                         new Failure.Internal(
@@ -558,8 +602,7 @@ public final class IssuesService implements ExtraService {
      * past the reply's budget is sent without them, which the interface allows; the caller reads
      * them by name.
      */
-    private static org.fuin.porelo.contracts.adapter.issues.BatchResult fitting(
-            final BatchResult result) {
+    private org.fuin.porelo.contracts.adapter.issues.BatchResult fitting(final BatchResult result) {
         final org.fuin.porelo.contracts.adapter.issues.BatchResult wire =
                 IssuesWire.batchResult(result);
         if (fits(wire)) {
@@ -591,14 +634,15 @@ public final class IssuesService implements ExtraService {
         }
         // Even its commands' words do not fit: what each did is no longer sent, so each is
         // unknown, and the caller reads before it writes again rather than losing the batch.
-        System.err.println(
-                "issues Execute: the result of batch "
-                        + result.batch().value()
-                        + " took "
+        final String took =
+                " took "
                         + size(cut)
                         + " bytes even cut, past a reply's "
                         + REPLY_BUDGET
-                        + ": every command answered unknown");
+                        + ": every command answered unknown";
+        lines.line(
+                "issues Execute: the result of batch " + result.batch().value() + took,
+                "issues Execute: the result of a batch" + took);
         return IssuesWire.batchResult(unknown(bare));
     }
 
@@ -695,17 +739,16 @@ public final class IssuesService implements ExtraService {
             return work.get();
         }
         final CompletableFuture<T> done = new CompletableFuture<>();
-        final Thread worker =
-                Thread.ofVirtual()
-                        .name("issues-tracker-work")
-                        .start(
-                                () -> {
-                                    try {
-                                        done.complete(work.get());
-                                    } catch (Throwable failed) {
-                                        done.completeExceptionally(failed);
-                                    }
-                                });
+        final Runnable run =
+                carried.apply(
+                        () -> {
+                            try {
+                                done.complete(work.get());
+                            } catch (Throwable failed) {
+                                done.completeExceptionally(failed);
+                            }
+                        });
+        final Thread worker = Thread.ofVirtual().name("issues-tracker-work").start(run);
         try {
             while (true) {
                 try {
@@ -797,9 +840,13 @@ public final class IssuesService implements ExtraService {
         }
     }
 
-    /** Logs on stderr why a call failed in the adapter, the token never. */
-    private static void told(final String why, final String token) {
-        System.err.println("issues " + IssuesProtocol.scrubbed(why, token));
+    /**
+     * Logs why a call failed in the adapter, whole and in the service's own words, the token never.
+     */
+    private void told(final String whole, final String own, final String token) {
+        lines.line(
+                "issues " + IssuesProtocol.scrubbed(whole, token),
+                "issues " + IssuesProtocol.scrubbed(own, token));
     }
 
     private static String said(final RuntimeException failure, final String token) {

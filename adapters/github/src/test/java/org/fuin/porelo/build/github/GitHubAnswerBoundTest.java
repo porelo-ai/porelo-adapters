@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 import org.fuin.porelo.build.http.Transport;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -73,7 +74,8 @@ class GitHubAnswerBoundTest {
         }
     }
 
-    private final NetworkClients clients = new NetworkClients(LimitFactors.DEFAULT);
+    private final NetworkClients clients =
+            new NetworkClients(LimitFactors.DEFAULT, HttpObserver.NONE);
 
     @Test
     void theApiClientRefusesAnAnswerOverTheBound() {

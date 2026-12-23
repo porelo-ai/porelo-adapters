@@ -82,10 +82,9 @@ final class WriteLine {
      * Ends the call and words its line. Every part is cut to whole milliseconds and the rest is
      * what they leave of the total, so the parts always add up to it.
      *
-     * @param board The board, whose project the call read from its address already.
-     * @return The line.
+     * @return The line after the words that name the write and its board.
      */
-    String end(final BoardRef board) {
+    String end() {
         final CallMeter asked = meter == null ? new CallMeter() : meter;
         final long total = millis(System.nanoTime() - entered);
         final long waited = millis(held - waiting);
@@ -93,10 +92,7 @@ final class WriteLine {
         final long lookup = millis(asked.lookup().toNanos());
         final long write = millis(wrote - looked - asked.lookup().toNanos());
         final Map<Integer, Integer> statuses = asked.statuses();
-        return "github write: "
-                + address(board)
-                + ", "
-                + batches
+        return batches
                 + " batches, "
                 + commands
                 + " commands, waited "
@@ -120,7 +116,7 @@ final class WriteLine {
     }
 
     /** {@return the board's address without the user information one may carry, such as a token} */
-    private static String address(final BoardRef board) {
+    static String address(final BoardRef board) {
         final URI uri = URI.create(board.value());
         return "https://"
                 + uri.getHost()

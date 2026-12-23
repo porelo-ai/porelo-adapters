@@ -84,6 +84,8 @@ class ModuleRelationsTest {
                                     PORELO + ".contracts.adapter.ecosystem",
                                     PORELO + ".contracts.adapter.issues",
                                     PORELO + ".contracts.adapter.review")),
+                    Map.entry("porelo-forge-http", List.of(PORELO + ".forge.http")),
+                    Map.entry("porelo-telemetry", List.of(PORELO + ".telemetry")),
                     Map.entry(
                             "porelo-forge-client-github",
                             List.of(PORELO + ".forge.github", PORELO + ".forge.github.model")),
@@ -135,7 +137,12 @@ class ModuleRelationsTest {
                 new Module(
                         "adapters/http",
                         "porelo-adapter-http",
-                        Set.of("porelo-build-api", "porelo-wire", "porelo-wire-adapter")),
+                        Set.of(
+                                "porelo-build-api",
+                                "porelo-wire",
+                                "porelo-wire-adapter",
+                                "porelo-contracts-http",
+                                "porelo-telemetry")),
                 new Module("adapters/review", "porelo-adapter-review", Set.of("porelo-build-api")),
                 new Module(
                         "adapters/github",
@@ -149,6 +156,8 @@ class ModuleRelationsTest {
                                 "porelo-contracts-base",
                                 "porelo-contracts-adapter",
                                 "porelo-adapter-review",
+                                "porelo-forge-http",
+                                "porelo-telemetry",
                                 "porelo-forge-client-github")),
                 new Module(
                         "adapters/forgejo",
@@ -160,6 +169,8 @@ class ModuleRelationsTest {
                                 "porelo-wire-adapter",
                                 "porelo-contracts-base",
                                 "porelo-adapter-review",
+                                "porelo-forge-http",
+                                "porelo-telemetry",
                                 "porelo-forge-client-forgejo")));
     }
 

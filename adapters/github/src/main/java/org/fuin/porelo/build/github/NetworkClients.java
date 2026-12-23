@@ -1,7 +1,6 @@
 package org.fuin.porelo.build.github;
 
 import java.net.URI;
-import java.net.http.HttpClient;
 import org.fuin.porelo.build.github.issues.CallMeter;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
@@ -9,6 +8,8 @@ import org.fuin.porelo.forge.github.GitHubClient;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
+import org.fuin.porelo.forge.http.Http;
+import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.wire.LimitFactors;
 
 /**
@@ -17,10 +18,10 @@ import org.fuin.porelo.wire.LimitFactors;
  */
 final class NetworkClients implements GitHubClients {
 
-    private final HttpClient http;
+    private final Http http;
 
-    NetworkClients(final LimitFactors limits) {
-        this.http = Transport.trusting(limits);
+    NetworkClients(final LimitFactors limits, final HttpObserver observer) {
+        this.http = new Http(Transport.trusting(limits), observer);
     }
 
     @Override

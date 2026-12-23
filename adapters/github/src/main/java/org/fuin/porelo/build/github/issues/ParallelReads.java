@@ -66,7 +66,9 @@ public final class ParallelReads {
         final AtomicBoolean stop = new AtomicBoolean();
         try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int worker = 0; worker < Math.min(atOnce, tasks.size()); worker++) {
-                workers.execute(() -> work(call, tasks, waiting, failures, stop, until));
+                workers.execute(
+                        pace.carried()
+                                .apply(() -> work(call, tasks, waiting, failures, stop, until)));
             }
         }
         if (!failures.isEmpty()) {
@@ -174,7 +176,7 @@ public final class ParallelReads {
                 outstanding[0]++;
             }
             try {
-                workers.execute(() -> lane(read, isGraphQl));
+                workers.execute(pace.carried().apply(() -> lane(read, isGraphQl)));
             } catch (final RuntimeException | Error e) {
                 ended();
                 throw e;

@@ -2,9 +2,12 @@ package org.fuin.porelo.build.github.tracker;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,6 +52,7 @@ import org.fuin.porelo.issues.api.model.LocalId;
 import org.fuin.porelo.issues.api.model.Part;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.model.Version;
+import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -1294,27 +1298,85 @@ class ExecutorTest {
                                 "no node id for an issue, asked with " + TOKEN);
                     });
         }
-        final java.io.ByteArrayOutputStream logged = new java.io.ByteArrayOutputStream();
-        final java.io.PrintStream before = System.err;
-        final BatchResult.Written result;
-        System.setErr(
-                new java.io.PrintStream(logged, true, java.nio.charset.StandardCharsets.UTF_8));
-        try {
-            result =
-                    written(
-                            execute(batch("move", new Command.MoveTo(id(), SEVEN, "Done")))
-                                    .getFirst());
-        } finally {
-            System.setErr(before);
-        }
+        final ByteArrayOutputStream logged = new ByteArrayOutputStream();
+        final Pace telling =
+                new Pace(
+                        clock,
+                        LimitFactors.DEFAULT,
+                        clock::pass,
+                        TelemetryInMemory.service(
+                                "test",
+                                "1",
+                                Map.of("OTEL_SDK_DISABLED", "true"),
+                                new PrintStream(logged, true, StandardCharsets.UTF_8)));
+
+        final BatchResult.Written result =
+                written(
+                        Executor.execute(
+                                        call,
+                                        telling,
+                                        cache(),
+                                        "acme",
+                                        FIELDS,
+                                        List.of(
+                                                batch(
+                                                        "move",
+                                                        new Command.MoveTo(id(), SEVEN, "Done"))))
+                                .getFirst());
 
         assertThat(result.commands())
                 .as("the move answered unknown")
                 .satisfiesExactly(each -> assertUnknown(each, new CommandId("c1")));
-        assertThat(logged.toString(java.nio.charset.StandardCharsets.UTF_8))
+        assertThat(logged.toString(StandardCharsets.UTF_8))
                 .as("a log line naming the command, the failure's class and its words")
                 .contains("move/c1", "unknown", "IllegalStateException", "no node id for an issue")
                 .doesNotContain(TOKEN);
+    }
+
+    @Test
+    void theLineOfAFailedCommandLeavesTheMachineWithoutItsIdsAndTheFailuresWords() {
+        // Harm: a refusal that quotes an issue, or an id a caller chose, is exported with the log.
+        new Held(7);
+        for (int sent = 0; sent < 2; sent++) {
+            projects.changeAnswers.add(
+                    changes -> {
+                        throw new IllegalStateException("planted title, asked with " + TOKEN);
+                    });
+        }
+        final ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        final TelemetryInMemory telemetry =
+                TelemetryInMemory.service(
+                        "test",
+                        "1",
+                        Map.of(),
+                        new PrintStream(printed, true, StandardCharsets.UTF_8));
+        final Pace telling = new Pace(clock, LimitFactors.DEFAULT, clock::pass, telemetry);
+
+        Executor.execute(
+                call,
+                telling,
+                cache(),
+                "acme",
+                FIELDS,
+                List.of(batch("planted-batch", new Command.MoveTo(id(), SEVEN, "Done"))));
+
+        assertThat(printed.toString(StandardCharsets.UTF_8).lines())
+                .as("the lines of the move and of its one resend for this machine")
+                .hasSize(2)
+                .allSatisfy(
+                        line ->
+                                assertThat(line)
+                                        .contains("planted-batch/c1", "planted title")
+                                        .doesNotContain(TOKEN));
+        assertThat(telemetry.lines())
+                .as("the same lines as they may leave it")
+                .extracting(TelemetryInMemory.ExportedLine::text)
+                .hasSize(2)
+                .allSatisfy(
+                        line ->
+                                assertThat(line)
+                                        .startsWith("github write: a command unknown")
+                                        .doesNotContain("planted", "c1", TOKEN));
     }
 
     /** Scripts the next look at the board to find its time at the instant given. */

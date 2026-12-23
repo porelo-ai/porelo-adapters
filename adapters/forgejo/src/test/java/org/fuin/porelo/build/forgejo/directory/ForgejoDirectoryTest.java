@@ -13,9 +13,11 @@ import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
 import org.fuin.porelo.build.api.ReachableRepository;
 import org.fuin.porelo.build.api.TokenReach;
+import org.fuin.porelo.build.api.TokenReach.Need;
 import org.fuin.porelo.build.api.TokenReach.State;
 import org.fuin.porelo.build.forgejo.FakeForgejo;
 import org.fuin.porelo.build.forgejo.FakeForgejo.Failure;
+import org.fuin.porelo.build.forgejo.review.ForgejoSignIn;
 import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.forge.forgejo.FailureKind;
@@ -260,6 +262,28 @@ class ForgejoDirectoryTest {
 
     private static List<State> states(List<TokenReach> reach) {
         return reach.stream().map(TokenReach::state).toList();
+    }
+
+    /**
+     * Harm: a person signs in, and what the token serves is refused for a scope nobody asked for,
+     * so an organization is joined unread.
+     */
+    @Test
+    void theSignInAsksForWhatAPersonsTokenServes() {
+        reachable();
+        final String asked = ForgejoSignIn.grant(forge, "client").scopes();
+
+        assertThat(asked.split(" "))
+                .as("the scopes the reach names, but for making a repository in an organization")
+                .containsAll(
+                        directory.reach(WEB, TOKEN, "acme", "app").stream()
+                                .filter(each -> each.need() != Need.ADMINISTRATION)
+                                .map(TokenReach::permission)
+                                .toList())
+                .as("the scope the account is read with")
+                .contains("read:user")
+                .as("nothing beside them")
+                .hasSize(3);
     }
 
     @Test

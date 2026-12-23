@@ -15,10 +15,10 @@ public final class ForgejoSignIn {
 
     /**
      * The scopes asked: writing the repository (opening a pull request, writing a review comment,
-     * and with it every read of a pull request and a build) and reading the account the token
-     * stands for.
+     * and with it every read of a pull request and a build), reading the account the token stands
+     * for, and reading an organization the person joins: who owns it and its repositories.
      */
-    static final String SCOPES = "write:repository read:user";
+    static final String SCOPES = "write:repository read:user read:organization";
 
     private ForgejoSignIn() {}
 

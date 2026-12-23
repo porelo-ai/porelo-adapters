@@ -638,8 +638,12 @@ The administration service writes with the token as it does at GitHub, each writ
 - **The client** is the public OAuth2 application the instance's administrator registered once, without a client
   secret and with a loopback redirect; Forgejo accepts the loopback redirect on any port. The adapter answers the
   client id Porelo gives from the person's settings for the instance, and none when none is given.
-- **The scopes** asked are `write:repository read:user`, the review token's scopes below; Forgejo holds a signed-in
-  token to them, so it writes no issue and reads no organization.
+- **The scopes** asked are `write:repository read:user read:organization`: the review token's scopes below, and
+  reading an organization a person joins, its owners and its repositories. Forgejo holds a signed-in token to them, so
+  it changes no organization, makes no repository in one (`write:organization`), and closes no pull request with a
+  comment (`write:issue`); closing one without a comment works.
+- **An application the person has already authorized with other scopes** is refused by Forgejo with "a grant exists with
+  different scope". The person takes the application away in Forgejo under *Settings*, *Applications*, and signs in again.
 - **How long it holds**: Forgejo's access token holds for an hour by default and comes with a refresh token, which
   Porelo uses at the token URL without a client secret.
 - **`account`** answers whose a token is, as the Forgejo client reads the signed-in user: the account's id and login. A token Forgejo refuses,

@@ -31,10 +31,10 @@ import org.jspecify.annotations.Nullable;
  * adapter's test gives both with {@link ServiceValues}, and {@link #with} settles them.
  *
  * <p>A case names its service in {@code service}, {@code review} when it names none. One that lends
- * no token, as the directory's profile and keys may be asked, says {@code withoutToken}. One that
- * sends a write names in {@code writes} the forge-client calls the write makes, in order, and the
- * suite holds the adapter to exactly those; a case without it leaves the writes unchecked. An
- * outcome that says {@code unsent} is reached before any write.
+ * no token, as the directory's profile and keys may be and its host keys are asked, says {@code
+ * withoutToken}. One that sends a write names in {@code writes} the forge-client calls the write
+ * makes, in order, and the suite holds the adapter to exactly those; a case without it leaves the
+ * writes unchecked. An outcome that says {@code unsent} is reached before any write.
  *
  * @param unsent The names of the outcomes that send no write.
  */
@@ -73,7 +73,7 @@ record ServiceCase(
             Set.of("web", "token", "uuid", "changes", "opaque", "message");
 
     /** The methods that may be asked without a token. */
-    private static final Set<String> TOKENLESS = Set.of("Profile", "Keys");
+    private static final Set<String> TOKENLESS = Set.of("Profile", "Keys", "HostKeys");
 
     static List<ServiceCase> all() throws IOException {
         final Object parsed = Json.parseExact(resource("cases.json"));
@@ -114,7 +114,8 @@ record ServiceCase(
                 throw new IOException("A case says withoutToken with true or false: " + name);
             }
             if (withoutToken && !TOKENLESS.contains(method)) {
-                throw new IOException("Only a profile or keys case lends no token: " + name);
+                throw new IOException(
+                        "Only a profile, keys or host keys case lends no token: " + name);
             }
             final @Nullable List<String> writes = writes(definition.get("writes"), name);
             if (writes == null && WRITING.contains(method)) {

@@ -5,32 +5,69 @@
     "board": "{{web}}/{{board}}"
   },
   "expected": {
-    "answer": {
-      "schema": {
-        "columns": [
-          "Todo",
-          "Done"
-        ],
-        "fields": [
-          {
-            "name": "Estimate",
-            "kind": "number",
-            "options": []
-          },
-          {
-            "name": "Note",
-            "kind": "text",
-            "options": []
+    "outcomes": {
+      "priority": {
+        "answer": {
+          "schema": {
+            "columns": [
+              "Todo",
+              "Done"
+            ],
+            "fields": [
+              {
+                "name": "Estimate",
+                "kind": "number",
+                "options": []
+              },
+              {
+                "name": "Note",
+                "kind": "text",
+                "options": []
+              }
+            ],
+            "types": [
+              "Task"
+            ],
+            "scopes": [
+              "{{web}}/fixture-org/fixture-repo"
+            ],
+            "capabilities": "{{capabilities}}",
+            "limits": "{{limits}}",
+            "defaultLabels": "{{defaultLabels}}",
+            "priority": "{{priority}}"
           }
-        ],
-        "types": [
-          "Task"
-        ],
-        "scopes": [
-          "{{web}}/fixture-org/fixture-repo"
-        ],
-        "capabilities": "{{capabilities}}",
-        "limits": "{{limits}}"
+        }
+      },
+      "no-priority": {
+        "answer": {
+          "schema": {
+            "columns": [
+              "Todo",
+              "Done"
+            ],
+            "fields": [
+              {
+                "name": "Estimate",
+                "kind": "number",
+                "options": []
+              },
+              {
+                "name": "Note",
+                "kind": "text",
+                "options": []
+              }
+            ],
+            "types": [
+              "Task"
+            ],
+            "scopes": [
+              "{{web}}/fixture-org/fixture-repo"
+            ],
+            "capabilities": "{{capabilities}}",
+            "limits": "{{limits}}",
+            "defaultLabels": "{{defaultLabels}}"
+          }
+        }
       }
     }
   }

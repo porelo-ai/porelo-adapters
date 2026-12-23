@@ -37,6 +37,8 @@ import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.AdapterDirectory;
+import org.fuin.porelo.wire.adapter.ForgeFacts;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -72,6 +74,9 @@ class InstalledIssueTrackersTest {
         /** The environment variable naming the file whose existence lets a write answer. */
         static final String RELEASE = "SERVED_RELEASE";
 
+        /** The environment variable holding the name to show, unset for an adapter without one. */
+        static final String NAMED = "SERVED_NAMED";
+
         /** How long a schema takes: longer than {@link #HASTY} gives one answer of a stream. */
         static final Duration SLOW = Duration.ofSeconds(4);
 
@@ -92,6 +97,24 @@ class InstalledIssueTrackersTest {
 
         @Override
         public AdapterDescription describe() {
+            final AdapterDescription unnamed = unnamed();
+            return System.getenv(NAMED) == null
+                    ? unnamed
+                    : unnamed.withFacts(
+                            new ForgeFacts(
+                                    List.of(),
+                                    List.of(),
+                                    null,
+                                    null,
+                                    List.of(),
+                                    null,
+                                    null,
+                                    null,
+                                    null,
+                                    System.getenv(NAMED)));
+        }
+
+        private static AdapterDescription unnamed() {
             return AdapterDescription.of(
                     "tracker",
                     List.of(),
@@ -481,6 +504,18 @@ class InstalledIssueTrackersTest {
         }
     }
 
+    /** Harm: a person is told the name of a program where they know the product by another. */
+    @Test
+    void theNameToShowIsTheDescribesAndAbsentWithoutOne() throws Exception {
+        try (InstalledIssueTrackers named = trackers(LimitFactors.DEFAULT, "Tracker Pro")) {
+            assertThat(named.displayName()).as("as the describe gives it").isEqualTo("Tracker Pro");
+            assertThat(named.implementation()).as("the adapter's own name").isEqualTo("tracker");
+        }
+        try (InstalledIssueTrackers unnamed = trackers()) {
+            assertThat(unnamed.displayName()).as("never made up").isNull();
+        }
+    }
+
     private static Batch oneMove() {
         return oneMove("b1");
     }
@@ -498,6 +533,11 @@ class InstalledIssueTrackersTest {
     }
 
     private InstalledIssueTrackers trackers(final LimitFactors limits) throws IOException {
+        return trackers(limits, null);
+    }
+
+    private InstalledIssueTrackers trackers(final LimitFactors limits, final @Nullable String named)
+            throws IOException {
         final Path catalog = directory.resolve("adapters");
         final Path home = catalog.resolve("tracker");
         Files.createDirectories(home);
@@ -512,7 +552,9 @@ class InstalledIssueTrackersTest {
                         + Served.RELEASE
                         + "='"
                         + directory.resolve("release")
-                        + "' exec '"
+                        + "' "
+                        + (named == null ? "" : Served.NAMED + "='" + named + "' ")
+                        + "exec '"
                         + Path.of(System.getProperty("java.home"), "bin", "java")
                         + "' -cp '"
                         + System.getProperty("java.class.path")

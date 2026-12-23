@@ -70,6 +70,7 @@ public final class PullRequestFacts {
     /**
      * What a pull request is.
      *
+     * @param number Its number.
      * @param repository The repository's https URL.
      * @param head The head commit.
      * @param base The base branch's commit.
@@ -83,6 +84,7 @@ public final class PullRequestFacts {
      * @param account The account the token stands for, once read; {@code null} before.
      */
     public record Facts(
+            long number,
             String repository,
             String head,
             String base,
@@ -103,6 +105,7 @@ public final class PullRequestFacts {
          */
         public Facts with(Account account) {
             return new Facts(
+                    number,
                     repository,
                     head,
                     base,
@@ -124,6 +127,7 @@ public final class PullRequestFacts {
          */
         public Facts withMergeCommit(String commit) {
             return new Facts(
+                    number,
                     repository,
                     head,
                     base,
@@ -381,6 +385,7 @@ public final class PullRequestFacts {
                             + " their form");
         }
         return new Facts(
+                address.number(),
                 repository,
                 head,
                 base,
@@ -432,11 +437,10 @@ public final class PullRequestFacts {
      * @param branch The branch's name.
      * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
      *     own branch.
-     * @param host The web host, to write the pull request's URL.
-     * @return The pull request's URL, or {@code null} when there is none.
+     * @return The pull request's place, or {@code null} when there is none.
      */
-    public @Nullable String openOf(
-            String token, Address upstream, String branch, @Nullable String from, String host) {
+    public @Nullable Address openOf(
+            String token, Address upstream, String branch, @Nullable String from) {
         checkBranch(branch);
         if (from != null) {
             checkOwner(from);
@@ -447,7 +451,7 @@ public final class PullRequestFacts {
                 || dots(upstream.repo())) {
             throw new IllegalArgumentException("not a repository");
         }
-        return openOfChecked(token, upstream, branch, from, host);
+        return openOfChecked(token, upstream, branch, from);
     }
 
     /**
@@ -478,8 +482,8 @@ public final class PullRequestFacts {
         }
     }
 
-    private @Nullable String openOfChecked(
-            String token, Address upstream, String branch, @Nullable String from, String host) {
+    private @Nullable Address openOfChecked(
+            String token, Address upstream, String branch, @Nullable String from) {
         final List<PullRequestSimple> open =
                 client.pullsOfHead(
                                 token,
@@ -493,7 +497,7 @@ public final class PullRequestFacts {
         if (open.isEmpty()) {
             return null;
         }
-        return webUrl(host, upstream, open.get(0).number());
+        return new Address(upstream.owner(), upstream.repo(), open.get(0).number());
     }
 
     private List<PullRequestReview> reviews(String token, Address address) {

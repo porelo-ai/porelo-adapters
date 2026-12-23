@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.DirectoryReader.KeyKind;
 import org.fuin.porelo.build.api.DirectoryReader.Role;
 import org.fuin.porelo.build.api.PersonProfile;
@@ -43,6 +44,12 @@ import org.jspecify.annotations.Nullable;
  * of GitHub's.
  */
 public final class GitHubDirectory implements ForgeDirectory {
+
+    /**
+     * A host key as {@code <type> <base64>}: no line of another form reaches a known-hosts file.
+     */
+    private static final Pattern HOST_KEY =
+            Pattern.compile("[a-z0-9][a-z0-9@.-]{0,63} [A-Za-z0-9+/]{1,2048}={0,2}");
 
     /** A list of keys is read this many to a page, and this many pages: a person holds fewer. */
     private static final int PAGE = 100;
@@ -146,6 +153,31 @@ public final class GitHubDirectory implements ForgeDirectory {
             }
         }
         throw new DirectoryFailure(Kind.FAILED, "GitHub lists more keys than are read");
+    }
+
+    /**
+     * Lists the SSH host keys GitHub publishes in its meta answer, which takes no token.
+     *
+     * @param api The instance's web address.
+     * @return Each as {@code <type> <base64>}, in GitHub's order; empty when the instance publishes
+     *     none.
+     * @throws DirectoryFailure Failed when an answered key has another form: a list cut short would
+     *     read as a host that dropped a key.
+     */
+    @Override
+    public List<String> hostKeys(String api) {
+        final GitHub client = client(api);
+        final List<String> keys = reading(client::meta, Kind.FAILED).sshKeys();
+        if (keys == null) {
+            return List.of();
+        }
+        for (final String key : keys) {
+            if (!HOST_KEY.matcher(key).matches()) {
+                throw new DirectoryFailure(
+                        Kind.FAILED, "GitHub answered an SSH host key of another form");
+            }
+        }
+        return List.copyOf(keys);
     }
 
     /**

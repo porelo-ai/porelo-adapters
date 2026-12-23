@@ -112,7 +112,8 @@ class GitHubContractTest extends AdapterContract {
                                 "reach",
                                 "reachable",
                                 "installation",
-                                "revision"),
+                                "revision",
+                                "host-keys"),
                         AdapterDescription.Service.of(
                                 ForgeContracts.ADMIN,
                                 List.of("token"),
@@ -140,7 +141,12 @@ class GitHubContractTest extends AdapterContract {
                                 "settings/keys",
                                 List.of(
                                         new ForgeFacts.KnownHost(
-                                                "githubusercontent.com", "GitHub"))));
+                                                "githubusercontent.com", "GitHub")),
+                                "<login>.keys",
+                                "<owner>/<repository>/settings/keys",
+                                "refs/pull/<number>/head",
+                                "x-access-token",
+                                "GitHub"));
     }
 
     @Override
@@ -167,23 +173,53 @@ class GitHubContractTest extends AdapterContract {
                                     "workflows", "Workflows: Read and write"));
             case "issues-schema" ->
                     ServiceValues.of(
-                            Map.of(
-                                    "board",
-                                    BOARD,
-                                    "capabilities",
-                                    List.of(
-                                            "issueTypes",
-                                            "severalAssignees",
-                                            "closeReasons",
-                                            "parents",
-                                            "childOrder",
-                                            "blockers",
-                                            "rank",
-                                            "unlisted",
-                                            "labelList",
-                                            "labelEdit"),
-                                    "limits",
-                                    Map.of("title", 256, "body", 65_536, "comment", 65_536)));
+                                    Map.of(
+                                            "board",
+                                            BOARD,
+                                            "capabilities",
+                                            List.of(
+                                                    "issueTypes",
+                                                    "severalAssignees",
+                                                    "closeReasons",
+                                                    "parents",
+                                                    "childOrder",
+                                                    "blockers",
+                                                    "rank",
+                                                    "unlisted",
+                                                    "labelList",
+                                                    "labelEdit"),
+                                            "limits",
+                                            Map.of(
+                                                    "title", 256,
+                                                    "body", 65_536,
+                                                    "comment", 65_536,
+                                                    "children", 100,
+                                                    "blockers", 50,
+                                                    "labels", 100,
+                                                    "labelName", 50),
+                                            "defaultLabels",
+                                            List.of(
+                                                    "accessibility",
+                                                    "bug",
+                                                    "documentation",
+                                                    "duplicate",
+                                                    "enhancement",
+                                                    "good first issue",
+                                                    "help wanted",
+                                                    "invalid",
+                                                    "question",
+                                                    "wontfix"),
+                                            "priority",
+                                            Map.of(
+                                                    "field",
+                                                    "Priority",
+                                                    "options",
+                                                    Map.of(
+                                                            "highest", "Urgent",
+                                                            "high", "High",
+                                                            "medium", "Medium",
+                                                            "low", "Low"))))
+                            .outcome("priority");
             case "reply-unknown-thread" -> PULLS.outcome("sent");
             case String issues when issues.startsWith("issues-") ->
                     ServiceValues.of(Map.of("board", BOARD));

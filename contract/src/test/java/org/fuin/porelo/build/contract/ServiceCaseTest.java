@@ -183,12 +183,17 @@ class ServiceCaseTest {
     void aValueMayBeAListOrAnObjectWhereItsPlaceholderStandsAlone() throws Exception {
         final Map<String, Object> values =
                 Map.of(
-                        "board", "boards/1",
-                        "capabilities", List.of("rank"),
-                        "limits", Map.of("title", 80));
+                        "board",
+                        "boards/1",
+                        "capabilities",
+                        List.of("rank"),
+                        "limits",
+                        Map.of("title", 80),
+                        "defaultLabels",
+                        List.of());
         final Object schema =
                 named("issues-schema")
-                        .with(ServiceValues.of(values))
+                        .with(ServiceValues.of(values).outcome("no-priority"))
                         .expected()
                         .fields()
                         .get("schema");
@@ -204,17 +209,20 @@ class ServiceCaseTest {
                                 named("issues-schema")
                                         .with(
                                                 ServiceValues.of(
-                                                        with(
-                                                                values,
-                                                                "capabilities",
-                                                                List.of("{{opaque}}")))))
+                                                                with(
+                                                                        values,
+                                                                        "capabilities",
+                                                                        List.of("{{opaque}}")))
+                                                        .outcome("no-priority")))
                 .as("a placeholder within a list")
                 .isInstanceOf(AssertionError.class)
                 .hasMessageContaining("placeholder");
         assertThatThrownBy(
                         () ->
                                 named("issues-schema")
-                                        .with(ServiceValues.of(with(values, "board", 1))))
+                                        .with(
+                                                ServiceValues.of(with(values, "board", 1))
+                                                        .outcome("no-priority")))
                 .as("a number as part of a text")
                 .isInstanceOf(AssertionError.class);
     }

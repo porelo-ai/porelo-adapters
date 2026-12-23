@@ -38,6 +38,11 @@ public interface DirectoryServing extends DirectoryReader {
     }
 
     @Override
+    default List<String> hostKeys(final String api) {
+        return DirectoryRefusals.answering(() -> forgeDirectory().hostKeys(api));
+    }
+
+    @Override
     default Role membership(
             final ForgeAccess access, final String organization, final @Nullable String login) {
         return DirectoryRefusals.answering(

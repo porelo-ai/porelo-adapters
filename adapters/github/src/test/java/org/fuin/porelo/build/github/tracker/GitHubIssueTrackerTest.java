@@ -237,6 +237,32 @@ class GitHubIssueTrackerTest {
         assertThat(schema.types()).as("the types the board uses").containsExactly("Task");
     }
 
+    /**
+     * Harm: a caller sets the priority the schema names, and the write goes to the project's field
+     * of that name, which cannot hold it.
+     */
+    @Test
+    void theOrganizationsPriorityIsNotNamedBesideAProjectFieldOfThatNameOfAnyKind() {
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.rest.issueFieldsHeld.add(IssueCases.priority());
+        final GitHubGraphQl.ProjectFields held = scene.projects.projects.get(ORG + "/1");
+        final List<GitHubGraphQl.ProjectField> fields = new ArrayList<>(held.fields());
+        fields.add(new GitHubGraphQl.ProjectField("F_own", "Priority", "LABELS", List.of(), 5));
+        scene.projects.projects.put(
+                ORG + "/1",
+                new GitHubGraphQl.ProjectFields(
+                        held.id(),
+                        held.title(),
+                        held.updatedAt(),
+                        fields,
+                        held.pageInfo(),
+                        held.cost()));
+        scene.onBoard(new Built(1));
+        scene.tracker.read(new View.WholeBoard());
+
+        assertThat(scene.tracker.read(new View.BoardSchema()).priority()).isNull();
+    }
+
     private static final String LIBRARY = TrackerScene.ORG + "/lib";
 
     /** An item waiting on an issue of a repository the board holds no item of. */

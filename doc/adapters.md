@@ -14,7 +14,7 @@ of GitHub, Forgejo, GitLab and Bitbucket Data Center:
 
 | Adapter | Directory functions | Administration functions |
 |---|---|---|
-| GitHub | `profile`, `keys`, `membership`, `reach`, `reachable`, `installation`, `revision` | `deploy-keys`, `repository-create` |
+| GitHub | `profile`, `keys`, `membership`, `reach`, `reachable`, `installation`, `revision`, `host-keys` | `deploy-keys`, `repository-create` |
 | Forgejo | `profile`, `keys`, `membership`, `reach`, `reachable`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
 | Adapter | Issues functions |
@@ -23,7 +23,7 @@ of GitHub, Forgejo, GitLab and Bitbucket Data Center:
 | Forgejo | none: it serves no issues service |
 
 Every service of both adapters takes a credential of kind `token`. A function an adapter leaves out, such as
-`approve` and `merge` on both, `repositories` on GitHub and `installation` on Forgejo, is answered `NotSupported`
+`approve` and `merge` on both, `repositories` on GitHub, and `installation` and `host-keys` on Forgejo, is answered `NotSupported`
 before its forge is asked anything. Forgejo also answers `NotSupported` for the function `keys:signing`, since it
 lists no signing keys; the describe names `keys`, and the answer is decided per call.
 
@@ -33,9 +33,11 @@ its last 1 MiB, of which the adapter keeps 64 KiB.
 
 ### What each adapter tells Porelo about its forge
 
-Each adapter declares five facts in its describe, so that Porelo shows and uses them without knowing the forge:
+Each adapter declares ten facts in its describe, so that Porelo shows and uses them without knowing the forge:
 where the forge keeps CI definitions, which web host an API host answers for, where a person revokes an authorized
-token, the path of its SSH key settings page, and further hosts with the label Porelo shows for them.
+token, the path of its SSH key settings page, further hosts with the label Porelo shows for them, the paths of an
+account's public keys and of a repository's deploy keys, the ref a pull request's head is fetched by, the user name git
+sends with a token, and the forge's name to show.
 
 | Fact | GitHub | Forgejo |
 |---|---|---|
@@ -44,6 +46,11 @@ token, the path of its SSH key settings page, and further hosts with the label P
 | Revocation hints | a phrase for client ids starting `Iv` (Authorized GitHub Apps), one for `Ov` (Authorized OAuth Apps), and one naming both for any other | one phrase for any client id: Applications, Authorized OAuth2 Applications |
 | Key settings page | `settings/keys` | `user/settings/keys` |
 | Known hosts | `githubusercontent.com` labeled `GitHub` | `codeberg.org` labeled `Codeberg` |
+| Account keys page | `<login>.keys` | `<login>.keys` |
+| Deploy keys page | `<owner>/<repository>/settings/keys` | `<owner>/<repository>/settings/keys` |
+| Pull request ref | `refs/pull/<number>/head` | `refs/pull/<number>/head` |
+| Git user name | `x-access-token` | `x-access-token` |
+| Name to show | GitHub | Forgejo |
 
 ## GitHub Actions
 
@@ -211,6 +218,8 @@ before a request.
   keys they sign in with are read from the person's key page on the instance's web host, which asks no API and spends
   no rate limit; the keys GitHub lists for commit signing are read from its API. Read without a token, at most 20
   pages of 100.
+- **`host-keys`**: the SSH host keys GitHub publishes in its meta answer, each as `<type> <base64>`, asked without a
+  token. An instance that publishes none is an empty list; a key of another form, like any failure, fails the call.
 - **`membership`**: an active administrator of the organization is `owner`, any other active member `member`. A
   login that is no member is `none` only when the token sees every member, as an administrator's or an installation's
   does. A 404, for an organization GitHub does not know or one the token may not see, is `NoSuchOrganization`; a
@@ -248,7 +257,7 @@ The administration service writes with the token, each write sent once; a write 
 
 ### Issues and project boards on GitHub
 
-The issues service (the contract `Issues 2.0`, of commands and views) reads and writes GitHub's issues and
+The issues service (the contract `Issues 2.1`, of commands and views) reads and writes GitHub's issues and
 the boards of its projects (Projects, the second version), with the token lent for each call. Its functions are
 `read`, `unlisted`, `comments`, `labels` and `execute`; `read` answers the views `Schema`, `WholeBoard`, `Reload`, `Issues`
 and `ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the
@@ -269,6 +278,11 @@ interface's plain issues, and a field's options in GitHub's own words.
   GitHub alike, so the issue has one version. When such an issue's item goes or comes back, its parent
   and the issues it blocks are told as changed, with their versions moved. A version of an earlier
   form names no part as unchanged.
+- **The schema** names the most GitHub takes: a title of 256 characters, a body and a comment of 65,536, 100 issues
+  below a parent, 50 blockers and 100 labels of an issue, and 50 characters of a label's name; and the ten labels
+  GitHub gives a new repository, whatever defaults an organization has set of its own. The priority is the single select `Priority`, the project's own or else the organization's
+  issue field, as a write to that name chooses it: its option `Urgent` stands for Highest, and `High`, `Medium` and
+  `Low` for themselves, each only where the field has it; none stands for Lowest. A value passes as its option's name.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
   them apart. It answers from the cache alone and asks GitHub nothing, after a restart from the cache's file too; on a cache that holds nothing it is the call that fills it, with a hard refresh.
@@ -586,7 +600,7 @@ call names the instance by its web address, as a review call does.
 - **`revision`**: the newest commit of a repository's default branch as a full commit id, or none for an empty
   repository.
 
-`installation` is not served: Forgejo has no installations.
+`installation` is not served: Forgejo has no installations. Neither is `host-keys`: Forgejo publishes none.
 
 #### Deploy keys and new repositories on Forgejo
 

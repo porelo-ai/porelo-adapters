@@ -629,7 +629,7 @@ public final class GitHubScenes {
                 opening(rest);
                 rest.openFrom.put(
                         "fixture-org:porelo/t",
-                        List.of(Models.of(PullRequestSimple.class, "number", 1, "state", "open")));
+                        List.of(Models.of(PullRequestSimple.class, "number", 4, "state", "open")));
             }
             default -> {
                 // The conversation as it is.

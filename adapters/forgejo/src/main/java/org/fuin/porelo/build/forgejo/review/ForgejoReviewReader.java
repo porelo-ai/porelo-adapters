@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -135,10 +136,10 @@ public final class ForgejoReviewReader implements ReviewReader {
      * @param branch The branch's name.
      * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
      *     own branch.
-     * @return The pull request's address, or {@code null} when none is open.
+     * @return The pull request's address and number, or {@code null} when none is open.
      */
     @Override
-    public @Nullable String pullRequestOf(
+    public @Nullable FoundPullRequest pullRequestOf(
             ForgeAccess access, String upstream, String branch, @Nullable String from) {
         final Forgejo instance = instance(access.api());
         final Address at = Address.upstream(instance.webRoot(), upstream);
@@ -164,7 +165,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                                     && fromHead(head, at, from)
                                     && pull.number() != null
                                     && pull.number() > 0) {
-                                return at.pull(pull.number());
+                                return new FoundPullRequest(at.pull(pull.number()), pull.number());
                             }
                         }
                         if (!pulls.more()) {
@@ -214,7 +215,8 @@ public final class ForgejoReviewReader implements ReviewReader {
                             base(client.repository(token, at.owner(), at.repo()).defaultBranch());
                     final Long open = openFrom(client, token, at, branch, from, base);
                     if (open != null) {
-                        return new org.fuin.porelo.build.api.PullRequest(at.pull(open), false);
+                        return new org.fuin.porelo.build.api.PullRequest(
+                                at.pull(open), open, false);
                     }
                     final String named =
                             title != null && !title.isBlank()
@@ -245,7 +247,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                         // It may stand; asking again finds it open.
                         throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
                     }
-                    return new org.fuin.porelo.build.api.PullRequest(at.pull(number), true);
+                    return new org.fuin.porelo.build.api.PullRequest(at.pull(number), number, true);
                 },
                 ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
     }
@@ -515,7 +517,8 @@ public final class ForgejoReviewReader implements ReviewReader {
                 mergedHead,
                 decided == null ? null : decided.toInstant().truncatedTo(ChronoUnit.SECONDS),
                 account(client.user(token)),
-                ForgejoPullRequests.opening(pull));
+                ForgejoPullRequests.opening(pull),
+                at.number());
     }
 
     /**

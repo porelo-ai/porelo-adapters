@@ -1,0 +1,11 @@
+{
+  "service": "directory",
+  "method": "HostKeys",
+  "withoutToken": true,
+  "parameters": {},
+  "expected": {
+    "answer": {
+      "keys": []
+    }
+  }
+}

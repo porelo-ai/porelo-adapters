@@ -93,6 +93,12 @@ class GitHubReaderTest {
         assertThat(answered.facts().keySettingsPage()).isEqualTo("settings/keys");
         assertThat(answered.facts().knownHosts())
                 .containsExactly(new ForgeFacts.KnownHost("githubusercontent.com", "GitHub"));
+        assertThat(answered.facts().accountKeysPage("ann")).contains("ann.keys");
+        assertThat(answered.facts().deployKeysPage("acme", "app"))
+                .contains("acme/app/settings/keys");
+        assertThat(answered.facts().pullRequestRef(7)).contains("refs/pull/7/head");
+        assertThat(answered.facts().gitUserName()).isEqualTo("x-access-token");
+        assertThat(answered.facts().displayName()).isEqualTo("GitHub");
         assertThat(answered.facts()).isEqualTo(reader().describe().facts());
     }
 

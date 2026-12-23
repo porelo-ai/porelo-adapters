@@ -46,6 +46,7 @@ import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.LabelEdit;
 import org.fuin.porelo.issues.api.model.LocalId;
 import org.fuin.porelo.issues.api.model.Part;
+import org.fuin.porelo.issues.api.model.Priority;
 import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.model.Version;
@@ -461,7 +462,13 @@ final class IssuesWire {
                 new org.fuin.porelo.contracts.adapter.issues.TextLimits(
                         schema.limits().title(),
                         schema.limits().body(),
-                        schema.limits().comment()));
+                        schema.limits().comment(),
+                        wide(schema.limits().children()),
+                        wide(schema.limits().blockers()),
+                        wide(schema.limits().labels()),
+                        wide(schema.limits().labelName())),
+                schema.defaultLabels(),
+                priority(schema.priority()));
     }
 
     /**
@@ -486,7 +493,48 @@ final class IssuesWire {
                                 new Schema.Limits(
                                         Math.toIntExact(in.limits().title()),
                                         Math.toIntExact(in.limits().body()),
-                                        Math.toIntExact(in.limits().comment()))));
+                                        Math.toIntExact(in.limits().comment()),
+                                        narrow(in.limits().children()),
+                                        narrow(in.limits().blockers()),
+                                        narrow(in.limits().labels()),
+                                        narrow(in.limits().labelName())),
+                                in.defaultLabels(),
+                                priority(in.priority())));
+    }
+
+    private static @Nullable Long wide(final @Nullable Integer limit) {
+        return limit == null ? null : Long.valueOf(limit);
+    }
+
+    private static @Nullable Integer narrow(final @Nullable Long limit) {
+        return limit == null ? null : Integer.valueOf(Math.toIntExact(limit));
+    }
+
+    private static org.fuin.porelo.contracts.adapter.issues.@Nullable PriorityField priority(
+            final @Nullable Priority priority) {
+        return priority == null
+                ? null
+                : new org.fuin.porelo.contracts.adapter.issues.PriorityField(
+                        priority.field().value(),
+                        new org.fuin.porelo.contracts.adapter.issues.PriorityOptions(
+                                priority.highest(),
+                                priority.high(),
+                                priority.medium(),
+                                priority.low(),
+                                priority.lowest()));
+    }
+
+    private static @Nullable Priority priority(
+            final org.fuin.porelo.contracts.adapter.issues.@Nullable PriorityField in) {
+        return in == null
+                ? null
+                : new Priority(
+                        new FieldName(in.field()),
+                        in.options().highest(),
+                        in.options().high(),
+                        in.options().medium(),
+                        in.options().low(),
+                        in.options().lowest());
     }
 
     private static org.fuin.porelo.contracts.adapter.issues.Field field(final Field field) {

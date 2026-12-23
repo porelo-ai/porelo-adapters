@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.PullRequestOpening;
 import org.fuin.porelo.build.forgejo.FakeForgejo;
 import org.fuin.porelo.build.review.PullListing;
@@ -441,7 +442,7 @@ class ForgejoPullOriginTest {
                         pull(7, "other", "forker", "trunk")));
 
         assertThat(reader(forge).pullRequestOf(ACCESS, UPSTREAM, "feature/x", "forker"))
-                .isEqualTo(WEB + "core/probe/pulls/6");
+                .isEqualTo(new FoundPullRequest(WEB + "core/probe/pulls/6", 6L));
         assertThat(reader(forge).pullRequestOf(ACCESS, UPSTREAM, "feature/x", "nobody")).isNull();
         assertThat(reader(forge).pullRequestOf(ACCESS, UPSTREAM, "feature/x", null))
                 .as("no pull request of the repository's own branch of that name")

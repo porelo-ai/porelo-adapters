@@ -1,0 +1,12 @@
+{
+  "service": "directory",
+  "method": "HostKeys",
+  "withoutToken": true,
+  "parameters": {},
+  "expected": {
+    "error": "RateLimited",
+    "fields": {
+      "retryAfter": 30
+    }
+  }
+}

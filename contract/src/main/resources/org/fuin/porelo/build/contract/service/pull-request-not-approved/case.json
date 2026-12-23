@@ -20,7 +20,8 @@
       "authorId": "1",
       "branch": "feature/x",
       "baseBranch": "main",
-      "openedAt": "2026-12-05T18:50:00Z"
+      "openedAt": "2026-12-05T18:50:00Z",
+      "number": 11
     }
   }
 }

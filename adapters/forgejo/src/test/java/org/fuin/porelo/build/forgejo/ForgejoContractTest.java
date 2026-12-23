@@ -128,7 +128,12 @@ class ForgejoContractTest extends AdapterContract {
                                         Map.of(),
                                         "in the instance's settings under Applications \u2192 Authorized OAuth2 Applications"),
                                 "user/settings/keys",
-                                List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"))));
+                                List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg")),
+                                "<login>.keys",
+                                "<owner>/<repository>/settings/keys",
+                                "refs/pull/<number>/head",
+                                "x-access-token",
+                                "Forgejo"));
     }
 
     @Override

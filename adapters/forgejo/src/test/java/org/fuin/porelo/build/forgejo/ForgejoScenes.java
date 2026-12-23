@@ -218,7 +218,7 @@ final class ForgejoScenes {
             case "pull-request-open" ->
                     forge.only(REPOSITORY)
                             .repository(repository(REPOSITORY, "main"))
-                            .pulls(List.of(pullRequest(1, "porelo/t", REPOSITORY, "main")));
+                            .pulls(List.of(pullRequest(4, "porelo/t", REPOSITORY, "main")));
             case "pull-request-refused" ->
                     opening(forge)
                             .pulls(List.of())

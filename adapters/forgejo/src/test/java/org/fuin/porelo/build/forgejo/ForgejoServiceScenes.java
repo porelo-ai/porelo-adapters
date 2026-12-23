@@ -78,7 +78,7 @@ final class ForgejoServiceScenes {
                             .pull(11, originPull())
                             .reviews(List.of())
                             .user(user(3, "fixture-reviewer"));
-            case "pull-request-of-from" ->
+            case "pull-request-of-from", "pull-request-of-none" ->
                     forge.only(REPOSITORY)
                             .repository(repository(REPOSITORY, "main"))
                             .pulls(List.of(fromFork(3, "forker")));

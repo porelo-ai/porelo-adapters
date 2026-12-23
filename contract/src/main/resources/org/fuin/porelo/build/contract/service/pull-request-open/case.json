@@ -6,8 +6,9 @@
   },
   "expected": {
     "answer": {
-      "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/1",
-      "opened": false
+      "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/4",
+      "opened": false,
+      "number": 4
     }
   }
 }

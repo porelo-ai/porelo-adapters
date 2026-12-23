@@ -11,7 +11,8 @@
   "expected": {
     "answer": {
       "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/1",
-      "opened": true
+      "opened": true,
+      "number": 1
     }
   }
 }

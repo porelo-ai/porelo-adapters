@@ -23,6 +23,7 @@ import java.util.Objects;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.PullRequestOpening;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
@@ -125,8 +126,8 @@ class ForgejoReviewReaderTest {
                                 null,
                                 null,
                                 new ReviewFacts.Account("1", "core"),
-                                new PullRequestOpening(
-                                        null, null, "porelo/t", null, "main", null)));
+                                new PullRequestOpening(null, null, "porelo/t", null, "main", null),
+                                1L));
         assertThat(forge.asked())
                 .as("the pull request, its reviews and the reading account")
                 .containsExactly("pull 1", "reviews 1 page 1", "user");
@@ -191,7 +192,7 @@ class ForgejoReviewReaderTest {
         forge.pulls(List.of(FakeForgejo.pullRequest(5, "feature", "core/probe", "main")));
         assertThat(reader(forge).pullRequestOf(ACCESS, upstream, "feature", null))
                 .as("the open pull request from the branch, at its address on the instance")
-                .isEqualTo(WEB + "core/probe/pulls/5");
+                .isEqualTo(new FoundPullRequest(WEB + "core/probe/pulls/5", 5L));
         assertThat(forge.asked()).containsExactly("pulls open page 1");
     }
 

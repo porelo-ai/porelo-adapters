@@ -101,8 +101,8 @@ write a review comment.
 
 ## How it works
 
-- **Porelo starts the adapter, reads its describe over `Adapter 2.0` and speaks
-  `Build 4.0`, `Review 3.0`, `Directory 2.0`, `Admin 2.0` and `Issues 2.0` with it**, contracts of `porelo-contracts`,
+- **Porelo starts the adapter, reads its describe over `Adapter 2.1` and speaks
+  `Build 4.0`, `Review 3.1`, `Directory 2.1`, `Admin 2.0` and `Issues 2.1` with it**, contracts of `porelo-contracts`,
   each as far as its describe names it, over HTTP on an owner-only Unix socket, through
   `porelo-build-api`.
 - **It answers the head commit of a branch and what the build of a commit did**: the verdict across its workflow

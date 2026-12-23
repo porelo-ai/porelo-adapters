@@ -114,6 +114,22 @@ class GitHubDirectoryTest {
         assertThat(forge.calls("signingKeys")).isEmpty();
     }
 
+    /** Harm: a list cut short reads as a host that changed or dropped a key. */
+    @Test
+    void aHostKeyOfAnotherFormFailsTheWholeAnswer() {
+        for (final String odd :
+                List.of(
+                        "ssh-ed25519",
+                        "ssh-ed25519 AAAA\nevil ssh-rsa BBBB",
+                        "* ssh-rsa AAAA",
+                        "")) {
+            forge.hostKeys = List.of("ssh-ed25519 AAAA", odd);
+            assertThatThrownBy(() -> directory.hostKeys(WEB))
+                    .as("the key '%s'", odd)
+                    .isInstanceOf(DirectoryFailure.class);
+        }
+    }
+
     @Test
     void signingKeysComeFromTheSigningList() {
         forge.signing.put(

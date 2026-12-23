@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -66,7 +67,8 @@ public final class GitHubReviewReader implements ReviewReader {
                 facts.mergedHead(),
                 facts.decidedAt(),
                 account == null ? null : new ReviewFacts.Account(account.id(), account.login()),
-                facts.opening());
+                facts.opening(),
+                facts.number());
     }
 
     @Override
@@ -89,10 +91,10 @@ public final class GitHubReviewReader implements ReviewReader {
      * @param branch The branch's name.
      * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
      *     own branch.
-     * @return The pull request's URL, or {@code null} when none is open.
+     * @return The pull request's URL and number, or {@code null} when none is open.
      */
     @Override
-    public @Nullable String pullRequestOf(
+    public @Nullable FoundPullRequest pullRequestOf(
             ForgeAccess access, String upstream, String branch, @Nullable String from) {
         return answering(
                 () -> review.pullRequestOf(api(access), access.token(), upstream, branch, from));
@@ -129,7 +131,8 @@ public final class GitHubReviewReader implements ReviewReader {
                                         title,
                                         from,
                                         body));
-        return new org.fuin.porelo.build.api.PullRequest(opened.url(), opened.opened());
+        return new org.fuin.porelo.build.api.PullRequest(
+                opened.url(), opened.number(), opened.opened());
     }
 
     @Override

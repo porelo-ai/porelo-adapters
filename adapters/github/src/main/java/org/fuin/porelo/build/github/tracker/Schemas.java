@@ -13,6 +13,7 @@ import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.issues.api.model.Capability;
 import org.fuin.porelo.issues.api.model.Field;
 import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.Priority;
 import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.jspecify.annotations.Nullable;
@@ -31,10 +32,29 @@ final class Schemas {
     static final Set<Capability> CAPABILITIES = EnumSet.allOf(Capability.class);
 
     /**
-     * GitHub's longest texts: a title of 256 characters, a body and a comment of 65,536, as its API
-     * refuses anything longer.
+     * The most GitHub takes. Its API refuses a title of more than 256 characters, a body or a
+     * comment of more than 65,536, more than 100 labels on an issue and a label's name of more than
+     * 50 characters; its documentation names 100 issues below a parent and 50 blockers of one
+     * issue.
      */
-    static final Schema.Limits LIMITS = new Schema.Limits(256, 65_536, 65_536);
+    static final Schema.Limits LIMITS = new Schema.Limits(256, 65_536, 65_536, 100, 50, 100, 50);
+
+    /** The labels GitHub gives a new repository. */
+    static final List<String> DEFAULT_LABELS =
+            List.of(
+                    "accessibility",
+                    "bug",
+                    "documentation",
+                    "duplicate",
+                    "enhancement",
+                    "good first issue",
+                    "help wanted",
+                    "invalid",
+                    "question",
+                    "wontfix");
+
+    /** The single select that holds an issue's priority. */
+    static final FieldName PRIORITY = new FieldName("Priority");
 
     private Schemas() {}
 
@@ -102,9 +122,13 @@ final class Schemas {
      * @param fields The board's fields.
      * @param issues The board's issues, whose repositories are its scopes and whose types are the
      *     types it uses.
+     * @param own The organization's issue field definitions.
      * @return The schema.
      */
-    static Schema schema(final List<BoardField> fields, final List<TrackerIssue> issues) {
+    static Schema schema(
+            final List<BoardField> fields,
+            final List<TrackerIssue> issues,
+            final List<Cached.Field> own) {
         final List<String> columns = new ArrayList<>();
         final List<Field> others = new ArrayList<>();
         for (final BoardField field : fields) {
@@ -124,7 +148,46 @@ final class Schemas {
             }
         }
         return new Schema(
-                columns, others, List.copyOf(types), scopes(issues), CAPABILITIES, LIMITS);
+                columns,
+                others,
+                List.copyOf(types),
+                scopes(issues),
+                CAPABILITIES,
+                LIMITS,
+                DEFAULT_LABELS,
+                priority(fields, own));
+    }
+
+    /**
+     * The field that holds the priority: the project's own of that name, else the organization's,
+     * as a write to the name chooses it. A field of the name that is no single select holds none.
+     */
+    private static @Nullable Priority priority(
+            final List<BoardField> fields, final List<Cached.Field> own) {
+        for (final BoardField field : fields) {
+            if (field.name().equals(PRIORITY.value())) {
+                return field.kind() == BoardField.Kind.SELECT ? priority(field.options()) : null;
+            }
+        }
+        final Cached.@Nullable Field organizations = IssueFieldValues.named(own, PRIORITY.value());
+        return organizations != null && "SINGLE_SELECT".equals(organizations.dataType())
+                ? priority(organizations.optionNames())
+                : null;
+    }
+
+    /** GitHub's own options of the field, each only where the field has it; it has no lowest. */
+    private static Priority priority(final List<String> options) {
+        return new Priority(
+                PRIORITY,
+                held(options, "Urgent"),
+                held(options, "High"),
+                held(options, "Medium"),
+                held(options, "Low"),
+                null);
+    }
+
+    private static @Nullable String held(final List<String> options, final String option) {
+        return options.contains(option) ? option : null;
     }
 
     /**

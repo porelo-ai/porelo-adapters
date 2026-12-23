@@ -481,6 +481,32 @@ class GitHubReviewTest {
         assertThat(github.calls("createPull")).hasSize(1);
     }
 
+    /** Harm: the caller is given the number of another pull request than the address names. */
+    @Test
+    void theOneOpenedMeanwhileIsAnsweredWithItsOwnNumber() {
+        opening();
+        github.failingOnce.put("createPull", failure(FailureKind.REFUSED, null));
+        github.beforeAnswer =
+                call -> {
+                    if (call.method().equals("createPull")) {
+                        github.openFrom.put(
+                                "fixture-org:porelo/t",
+                                List.of(
+                                        Models.of(
+                                                PullRequestSimple.class,
+                                                "number",
+                                                12,
+                                                "state",
+                                                "open")));
+                    }
+                };
+
+        assertThat(reader().open(ACCESS, UPSTREAM, "porelo/t", "Title", null, null))
+                .isEqualTo(
+                        new org.fuin.porelo.build.api.PullRequest(
+                                UPSTREAM + "/pull/12", 12L, false));
+    }
+
     @Test
     void aCreateRefusedForTheCredentialIsRefusedAsSuch() {
         opening();

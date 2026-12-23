@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.PullRequestOpening;
 import org.fuin.porelo.build.github.FakeGitHub;
 import org.fuin.porelo.build.github.Models;
@@ -330,7 +331,7 @@ class GitHubPullOriginTest {
                 List.of(Models.of(PullRequestSimple.class, "number", 9, "state", "open")));
 
         assertThat(reader().pullRequestOf(ACCESS, UPSTREAM, "feature/x", "forker"))
-                .isEqualTo(WEB + "fixture-org/fixture-repo/pull/9");
+                .isEqualTo(new FoundPullRequest(WEB + "fixture-org/fixture-repo/pull/9", 9L));
         assertThat(reader().pullRequestOf(ACCESS, UPSTREAM, "feature/x", "another")).isNull();
         assertThat(reader().pullRequestOf(ACCESS, UPSTREAM, "feature/x", null))
                 .as("the repository's own branch of that name is none")

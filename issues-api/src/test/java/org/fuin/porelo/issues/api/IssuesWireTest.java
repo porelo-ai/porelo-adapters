@@ -221,7 +221,10 @@ class IssuesWireTest {
                                 IssuesWire.schema(
                                         org.fuin.porelo.contracts.adapter.issues.Schema.read(each)
                                                 .orThrow()),
-                        List.of(IssuesExamples.SCHEMA),
+                        List.of(
+                                IssuesExamples.SCHEMA,
+                                IssuesExamples.BARE_SCHEMA,
+                                IssuesExamples.EMPTY_SCHEMA),
                         false));
         codecs.add(
                 new Codec(
@@ -348,7 +351,9 @@ class IssuesWireTest {
                         IssuesExamples.SCHEMA.types(),
                         IssuesExamples.SCHEMA.scopes(),
                         Set.of(),
-                        IssuesExamples.SCHEMA.limits());
+                        IssuesExamples.SCHEMA.limits(),
+                        IssuesExamples.SCHEMA.defaultLabels(),
+                        IssuesExamples.SCHEMA.priority());
 
         final Map<String, Object> written = struct(IssuesWire.schema(none));
 

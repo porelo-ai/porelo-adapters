@@ -42,6 +42,8 @@ No case names a forge, and no file of the suite changes for a new one. The adapt
 | `{{board}}` | the path of a board's address | all of the issues service |
 | `{{capabilities}}` | what the tracker offers of what one may lack, a list | `issues-schema` |
 | `{{limits}}` | the most the tracker takes, an object | `issues-schema` |
+| `{{defaultLabels}}` | the labels the forge gives a new repository, a list | `issues-schema` |
+| `{{priority}}` | the field of the priority and its options, an object | `issues-schema`, outcome `priority` |
 
 Where the contract allows more than one outcome, the case lists them by name and `serviceValues(name)` picks one with
 `outcome(...)`:
@@ -56,6 +58,7 @@ Where the contract allows more than one outcome, the case lists them by name and
 | `comments-span` | `lines`: a thread over several lines keeps them; `last-line`: the forge holds the last alone |
 | `comments-outside-profile` | `left-out`: a comment on a whole file is left out and the page is complete; `held`: the page is partial |
 | `reply-unknown-thread` | `sent`: the forge refuses the reply; `looked-up`: the adapter finds no such thread and sends none |
+| `issues-schema` | `priority`: the board has a field for the priority; `no-priority`: it has none |
 | `post-lines` | `written`; `one-line`: `NotInProfile` naming the region, nothing written |
 
 The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, and for a value
@@ -70,7 +73,7 @@ back, and a message that carries no secret.
   property `porelo.contract.case` and the case's token in the environment variable `PORELO_CONTRACT_TOKEN`, never on
   a command line.
 - **The process path is the real one**: `InstalledBuildReader` and `InstalledReviewReader` start it, speak
-  `Build 4.0` and `Review 3.0` over HTTP on an owner-only Unix socket and hand the token over as Porelo does; a case
+  `Build 4.0` and `Review 3.1` over HTTP on an owner-only Unix socket and hand the token over as Porelo does; a case
   of the review, directory, administration or issues service is sent as a plain `POST /<Contract>/<Method>` over the
   same socket, and its answer is held to its status, its headers and its body.
 - **The target** of a build case is `https://forge.example/<repository>.git` at the API `https://forge.example/api/`,
@@ -117,7 +120,7 @@ values its fake leads to, and the suite holds the answer to them.
 
 - **The describe** is held to what the adapter's test declares by the build API's own describe contract,
   `AdapterDescribeContract.check(executable, declared, scratch)` in `porelo-build-api`'s test jar, which each
-  adapter's test calls: the `describe` mode and `Adapter 2.0` must both give the declared describe,
+  adapter's test calls: the `describe` mode and `Adapter 2.1` must both give the declared describe,
   and every optional function it leaves out must be answered `NotSupported` before any request.
 - **`comment` and `thread-open` are checked each alone**: a `Post` carries `opens`, so a reply to an adapter that
   serves only new threads is answered `NotSupported` for `comment` before it reaches the adapter.
@@ -185,6 +188,7 @@ the fork cases the same branch of the fork `forker`:
 | `pull-request-opened-renamed-fork` | opened from `forker` with no title: the subject read in the account's fork found among the upstream's forks under its new name |
 | `pull-request-unforked` | `forker` holds a repository of the upstream's name but no fork of it: `Unreachable`, nothing read in it and no write |
 | `pull-request-of-from` | the open pull request of `porelo/t` from the fork `forker`, found by owner and branch together |
+| `pull-request-of-none` | an owner with no open pull request from the branch while another has one: neither an address nor a number |
 | `pull-request-origin` | a pull request's facts with an approving review, who opened it, its branch, the owner of the head repository, its base branch and when |
 | `pull-request-not-approved` | the same with no approving review, `approved` false |
 
@@ -246,6 +250,8 @@ The cases for the directory service:
 | `repositories-second-page` | the page a cursor names, the last repository of 51, with no cursor after it |
 | `revision`, `revision-missing`, `revision-rate-limited` | the newest commit as a full commit id; a repository the forge does not show, `NoSuchRepository`; a rate limit, `RateLimited` |
 | `revision-empty` | an empty repository, answered with no commit |
+| `host-keys`, `host-keys-none` | the SSH host keys the forge publishes, asked without a token; a forge that publishes none, an empty list |
+| `host-keys-rate-limited`, `host-keys-unreachable` | a failure, `RateLimited` with its delay or `Unreachable`, never an empty list |
 
 The cases for the administration service:
 
@@ -269,7 +275,7 @@ own through `XDG_CACHE_HOME`:
 
 | Case | What it checks |
 |---|---|
-| `issues-schema` | the board's columns, fields, scopes, abilities and limits |
+| `issues-schema` | the board's columns, fields, scopes, abilities, limits, default labels and priority |
 | `issues-whole-board`, `issues-reload` | the whole board with a token for the next question |
 | `issues-reload-refused` | nothing read yet and a refused credential, `CredentialRefused` |
 | `issues-named`, `issues-named-missing` | an issue named; one the tracker does not know, among the missing |

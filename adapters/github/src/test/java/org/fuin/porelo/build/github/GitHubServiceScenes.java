@@ -94,7 +94,7 @@ final class GitHubServiceScenes {
                         List.of(FakeGitHub.forkRow("someone-else/fixture-repo")));
                 rest.repositories.put("forker/fixture-repo", "main");
             }
-            case "pull-request-of-from" -> {
+            case "pull-request-of-from", "pull-request-of-none" -> {
                 GitHubScenes.opening(rest);
                 rest.openFrom.put(
                         "forker:porelo/t",
@@ -348,6 +348,18 @@ final class GitHubServiceScenes {
             case "revision-missing" -> {
                 // GitHub shows no commits of the repository.
             }
+            case "host-keys" ->
+                    rest.hostKeys =
+                            List.of(
+                                    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+                                    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
+                                    "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7");
+            case "host-keys-none" -> rest.hostKeys = null;
+            case "host-keys-rate-limited" ->
+                    rest.failing.put("meta", delayed(FailureKind.RATE_LIMITED));
+            case "host-keys-unreachable" ->
+                    rest.failing.put(
+                            "meta", GitHubException.of(FailureKind.UNAVAILABLE, "gone", null));
             case "revision-rate-limited" ->
                     rest.failing.put("commits", delayed(FailureKind.RATE_LIMITED));
             default -> {

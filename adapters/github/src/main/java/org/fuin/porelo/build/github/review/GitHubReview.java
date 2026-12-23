@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
@@ -33,9 +34,10 @@ public final class GitHubReview {
      * What opening answered.
      *
      * @param url The pull request's https URL on the web host.
+     * @param number Its number.
      * @param opened Whether this call opened it, false for one already open.
      */
-    public record Opened(String url, boolean opened) {}
+    public record Opened(String url, long number, boolean opened) {}
 
     private final Function<String, GitHub> rest;
 
@@ -144,9 +146,9 @@ public final class GitHubReview {
      * @param branch The branch's name.
      * @param from The owner of the fork the branch lies in, or {@code null} for the repository's
      *     own branch.
-     * @return The pull request's URL, or {@code null} when none is open.
+     * @return The pull request's URL and number, or {@code null} when none is open.
      */
-    public @Nullable String pullRequestOf(
+    public @Nullable FoundPullRequest pullRequestOf(
             String instance, String token, String upstream, String branch, @Nullable String from) {
         final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address repository = upstream(call.web(), upstream);
@@ -156,16 +158,16 @@ public final class GitHubReview {
         } catch (IllegalArgumentException ex) {
             throw new InvalidArgument("branch: " + ex.getMessage());
         }
-        return reading(
-                () ->
-                        new PullRequestFacts(call.rest())
-                                .openOf(
-                                        token,
-                                        repository,
-                                        branch,
-                                        from,
-                                        PullRequestFacts.webHost(call.web())),
-                ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+        final PullRequestFacts.Address open =
+                reading(
+                        () ->
+                                new PullRequestFacts(call.rest())
+                                        .openOf(token, repository, branch, from),
+                        ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
+        return open == null
+                ? null
+                : new FoundPullRequest(
+                        url(PullRequestFacts.webHost(call.web()), open), open.number());
     }
 
     /**
@@ -215,12 +217,12 @@ public final class GitHubReview {
         if (into.isEmpty()) {
             throw new IllegalStateException("GitHub names no default branch for the repository");
         }
-        final String open =
+        final PullRequestFacts.Address open =
                 reading(
-                        () -> facts.openOf(token, repository, branch, from, host),
+                        () -> facts.openOf(token, repository, branch, from),
                         ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
         if (open != null) {
-            return new Opened(open, false);
+            return new Opened(url(host, open), open.number(), false);
         }
         final String named =
                 title != null && !title.isBlank()
@@ -245,12 +247,12 @@ public final class GitHubReview {
         } catch (GitHubException ex) {
             if (ex.kind() == FailureKind.REFUSED) {
                 // GitHub refuses a second pull request from a branch: one may be open already.
-                final String found =
+                final PullRequestFacts.Address found =
                         reading(
-                                () -> facts.openOf(token, repository, branch, from, host),
+                                () -> facts.openOf(token, repository, branch, from),
                                 ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
                 if (found != null) {
-                    return new Opened(found, false);
+                    return new Opened(url(host, found), found.number(), false);
                 }
             }
             throw unopened(ex);
@@ -263,7 +265,11 @@ public final class GitHubReview {
                     "GitHub answered the create with no number",
                     null);
         }
-        return new Opened(PullRequestFacts.webUrl(host, repository, number), true);
+        return new Opened(PullRequestFacts.webUrl(host, repository, number), number, true);
+    }
+
+    private static String url(final String host, final PullRequestFacts.Address at) {
+        return PullRequestFacts.webUrl(host, at, at.number());
     }
 
     private static void checkFrom(@Nullable String from) {

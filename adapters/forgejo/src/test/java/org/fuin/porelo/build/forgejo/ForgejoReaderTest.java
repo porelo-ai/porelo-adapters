@@ -74,6 +74,12 @@ class ForgejoReaderTest {
         assertThat(answered.facts().keySettingsPage()).isEqualTo("user/settings/keys");
         assertThat(answered.facts().knownHosts())
                 .containsExactly(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"));
+        assertThat(answered.facts().accountKeysPage("ann")).contains("ann.keys");
+        assertThat(answered.facts().deployKeysPage("acme", "app"))
+                .contains("acme/app/settings/keys");
+        assertThat(answered.facts().pullRequestRef(7)).contains("refs/pull/7/head");
+        assertThat(answered.facts().gitUserName()).isEqualTo("x-access-token");
+        assertThat(answered.facts().displayName()).isEqualTo("Forgejo");
         assertThat(answered.facts()).isEqualTo(reader.describe().facts());
     }
 

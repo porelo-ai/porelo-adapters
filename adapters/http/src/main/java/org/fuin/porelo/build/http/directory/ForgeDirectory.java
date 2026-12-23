@@ -7,6 +7,7 @@ import org.fuin.porelo.build.api.PersonProfile;
 import org.fuin.porelo.build.api.ReachablePage;
 import org.fuin.porelo.build.api.RepositoryPage;
 import org.fuin.porelo.build.api.TokenReach;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -35,6 +36,17 @@ public interface ForgeDirectory {
      * @return Each as {@code ssh-ed25519 <base64>}.
      */
     List<String> keys(String api, @Nullable String token, String login, KeyKind kind);
+
+    /**
+     * Lists the SSH host keys the forge publishes for the host its repositories are reached at.
+     *
+     * @param api The instance's web address.
+     * @return Each as {@code <type> <base64>}; empty when the forge publishes none.
+     * @throws FunctionNotSupported When the adapter does not serve the function, as this default.
+     */
+    default List<String> hostKeys(String api) {
+        throw new FunctionNotSupported("host-keys");
+    }
 
     /**
      * Tells how a person stands in an organization.

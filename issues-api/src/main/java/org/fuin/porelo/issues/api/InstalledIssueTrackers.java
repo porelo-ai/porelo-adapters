@@ -128,6 +128,16 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
         return adapter.implementation();
     }
 
+    /**
+     * Answers the name of the adapter's product to show to a person, as its describe gives it.
+     *
+     * @return The name, or {@code null} where the adapter gives none; {@link #implementation()} is
+     *     then what can be shown.
+     */
+    public @Nullable String displayName() {
+        return adapter.description().facts().displayName();
+    }
+
     @Override
     public IssueTracker open(final Access access, final BoardRef board) {
         return new Board(access, board);

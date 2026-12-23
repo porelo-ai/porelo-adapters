@@ -3,6 +3,7 @@ package org.fuin.porelo.build.github.tracker;
 import java.net.URI;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.build.contract.FakedCase;
 import org.fuin.porelo.build.github.FakeClients;
@@ -17,6 +18,8 @@ import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.GitHubThreads;
 import org.fuin.porelo.forge.github.model.AuthorAssociation;
 import org.fuin.porelo.forge.github.model.IssueComment;
+import org.fuin.porelo.forge.github.model.IssueField;
+import org.fuin.porelo.forge.github.model.IssueFieldOptionsInner;
 import org.fuin.porelo.forge.github.model.Label;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.view.View;
@@ -93,6 +96,9 @@ public final class IssueCases {
                         AuthorAssociation.NONE,
                         "createdAt",
                         OffsetDateTime.parse("2026-12-01T10:00:00Z")));
+        if (name.equals("issues-schema")) {
+            clients.rest.issueFieldsHeld.add(priority());
+        }
         if (!name.equals("issues-unlisted-not-loaded") && !name.equals("issues-reload-refused")) {
             scene.tracker.read(new View.WholeBoard());
         }
@@ -108,6 +114,28 @@ public final class IssueCases {
             }
         }
         return inTurn(clients);
+    }
+
+    /** The issue field GitHub gives an organization for the priority. */
+    static IssueField priority() {
+        final List<IssueFieldOptionsInner> options = new ArrayList<>();
+        for (final String each : List.of("Urgent", "High", "Medium", "Low")) {
+            options.add(
+                    Models.of(
+                            IssueFieldOptionsInner.class, "id", options.size() + 1L, "name", each));
+        }
+        return Models.of(
+                IssueField.class,
+                "id",
+                31L,
+                "nodeId",
+                "IFSS_31",
+                "name",
+                "Priority",
+                "dataType",
+                IssueField.DataTypeEnum.SINGLE_SELECT,
+                "options",
+                options);
     }
 
     /** The board's one item, with the title given. */

@@ -34,6 +34,7 @@ import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.LabelEdit;
 import org.fuin.porelo.issues.api.model.LocalId;
 import org.fuin.porelo.issues.api.model.Part;
+import org.fuin.porelo.issues.api.model.Priority;
 import org.fuin.porelo.issues.api.model.Schema;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.model.Version;
@@ -94,7 +95,34 @@ final class IssuesExamples {
                     List.of("Bug", "Feature"),
                     List.of(SCOPE, new ScopeRef("acme/lib")),
                     EnumSet.allOf(Capability.class),
-                    new Schema.Limits(256, 65536, 65536));
+                    new Schema.Limits(256, 65536, 65536, 100, 50, 99, 49),
+                    List.of("bug", "good first issue"),
+                    new Priority(
+                            new FieldName("Priority"), "Urgent", "High", "Medium", "Low", "Later"));
+
+    /** A schema as small as the contract allows: every optional member absent. */
+    static final Schema BARE_SCHEMA =
+            new Schema(
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    Set.of(),
+                    new Schema.Limits(1, 1, 1, null, null, null, null),
+                    null,
+                    null);
+
+    /** One whose optional members are there and say none. */
+    static final Schema EMPTY_SCHEMA =
+            new Schema(
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    Set.of(),
+                    new Schema.Limits(1, 1, 1, 0, null, null, null),
+                    List.of(),
+                    new Priority(new FieldName("Priority"), null, null, null, null, null));
 
     static final Comment COMMENT =
             new Comment(

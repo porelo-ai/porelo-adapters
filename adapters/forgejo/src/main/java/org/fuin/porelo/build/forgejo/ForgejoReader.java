@@ -14,6 +14,7 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.PullRequest;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
@@ -80,7 +81,8 @@ public final class ForgejoReader
                                     "read-log"),
                             // Forgejo has no installations: "installation" is left out. It lists no
                             // signing keys, which "keys" answers per call as
-                            // NotSupported("keys:signing").
+                            // NotSupported("keys:signing"). It publishes no host keys: "host-keys"
+                            // is left out.
                             AdapterDescription.Service.of(
                                     ForgeContracts.DIRECTORY,
                                     List.of("token"),
@@ -108,7 +110,12 @@ public final class ForgejoReader
                                             Map.of(),
                                             "in the instance's settings under Applications \u2192 Authorized OAuth2 Applications"),
                                     "user/settings/keys",
-                                    List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg"))));
+                                    List.of(new ForgeFacts.KnownHost("codeberg.org", "Codeberg")),
+                                    "<login>.keys",
+                                    "<owner>/<repository>/settings/keys",
+                                    "refs/pull/<number>/head",
+                                    "x-access-token",
+                                    "Forgejo"));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code
@@ -260,7 +267,7 @@ public final class ForgejoReader
 
     /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
     @Override
-    public @Nullable String pullRequestOf(
+    public @Nullable FoundPullRequest pullRequestOf(
             final ForgeAccess access,
             final String upstream,
             final String branch,

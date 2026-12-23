@@ -2,6 +2,7 @@ package org.fuin.porelo.issues.api.model;
 
 import java.util.List;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a board is made of, read once when a board is opened: everything a caller must know to write
@@ -12,7 +13,11 @@ import java.util.Set;
  * @param types the issue types new issues may have; empty without {@link Capability#ISSUE_TYPES}
  * @param scopes where the board's issues are kept and new ones may be made
  * @param capabilities what the tracker offers of what a tracker may lack
- * @param limits the longest texts the tracker takes
+ * @param limits the most the tracker takes
+ * @param defaultLabels the names of the labels the forge gives a new repository, empty where it
+ *     gives none; {@code null} where the adapter does not say
+ * @param priority the field that holds the priority; {@code null} where the board has none, and the
+ *     tracker then keeps no priority
  */
 public record Schema(
         List<String> columns,
@@ -20,16 +25,30 @@ public record Schema(
         List<String> types,
         List<ScopeRef> scopes,
         Set<Capability> capabilities,
-        Limits limits) {
+        Limits limits,
+        @Nullable List<String> defaultLabels,
+        @Nullable Priority priority) {
 
     /**
-     * The longest texts a tracker takes, in characters.
+     * The most a tracker takes: characters of each text, and how many of the rest. Where one is
+     * {@code null} the adapter names no limit, and the tracker's own refusal counts.
      *
      * @param title an issue's title
      * @param body an issue's text
      * @param comment a comment
+     * @param children the issues below one parent
+     * @param blockers the blockers of one issue
+     * @param labels the labels of one issue
+     * @param labelName the characters of a label's name
      */
-    public record Limits(int title, int body, int comment) {}
+    public record Limits(
+            int title,
+            int body,
+            int comment,
+            @Nullable Integer children,
+            @Nullable Integer blockers,
+            @Nullable Integer labels,
+            @Nullable Integer labelName) {}
 
     /** Copies the lists. */
     public Schema {
@@ -38,6 +57,7 @@ public record Schema(
         types = List.copyOf(types);
         scopes = List.copyOf(scopes);
         capabilities = Set.copyOf(capabilities);
+        defaultLabels = defaultLabels == null ? null : List.copyOf(defaultLabels);
     }
 
     /**

@@ -11,6 +11,7 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -87,7 +88,8 @@ public final class GitHubReader
                                     "reach",
                                     "reachable",
                                     "installation",
-                                    "revision"),
+                                    "revision",
+                                    "host-keys"),
                             AdapterDescription.Service.of(
                                     ForgeContracts.ADMIN,
                                     List.of("token"),
@@ -117,7 +119,12 @@ public final class GitHubReader
                                     "settings/keys",
                                     List.of(
                                             new ForgeFacts.KnownHost(
-                                                    "githubusercontent.com", "GitHub"))));
+                                                    "githubusercontent.com", "GitHub")),
+                                    "<login>.keys",
+                                    "<owner>/<repository>/settings/keys",
+                                    "refs/pull/<number>/head",
+                                    "x-access-token",
+                                    "GitHub"));
 
     /**
      * How long one call of Porelo's, all of its requests together, may take, before {@code
@@ -289,7 +296,7 @@ public final class GitHubReader
 
     /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
     @Override
-    public @Nullable String pullRequestOf(
+    public @Nullable FoundPullRequest pullRequestOf(
             final ForgeAccess access,
             final String upstream,
             final String branch,

@@ -18,6 +18,7 @@ import org.fuin.porelo.forge.github.JobLog;
 import org.fuin.porelo.forge.github.Listing;
 import org.fuin.porelo.forge.github.Page;
 import org.fuin.porelo.forge.github.ProjectItemSummary;
+import org.fuin.porelo.forge.github.model.ApiOverview;
 import org.fuin.porelo.forge.github.model.AppsListReposAccessibleToInstallation200ResponseRepositoriesInner;
 import org.fuin.porelo.forge.github.model.Commit;
 import org.fuin.porelo.forge.github.model.CommitComparison;
@@ -887,6 +888,16 @@ public final class FakeGitHub implements GitHub {
     public java.util.Optional<List<String>> scopes(final String token) {
         asked("scopes", token, "", "");
         return scopesNamed;
+    }
+
+    /** The SSH host keys of the meta answer; null for an instance that publishes none. */
+    public @Nullable List<String> hostKeys = List.of();
+
+    @Override
+    public ApiOverview meta() {
+        askedPublic("meta");
+        return Models.of(
+                ApiOverview.class, "verifiablePasswordAuthentication", false, "sshKeys", hostKeys);
     }
 
     @Override

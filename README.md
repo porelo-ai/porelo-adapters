@@ -16,7 +16,7 @@ Install the adapter for the forge from Porelo's package repositories, `sudo apt 
 `porelo-adapter-forgejo` (`dnf` on Fedora); the [documentation](doc/index.md) says how a project names it.
 
 The [adapters](adapters/README.md) group holds the GitHub and Forgejo executables, which speak the contracts
-`Build 4.0`, `Review 3.0`, `Directory 2.0` and `Admin 2.0` of `porelo-contracts` with Porelo over HTTP, build against `porelo-build-api`, `porelo-wire`, `porelo-wire-adapter` and `porelo-contracts`' libraries and receive the forge token in each call; the
+`Build 4.0`, `Review 3.1`, `Directory 2.1` and `Admin 2.0` of `porelo-contracts` with Porelo over HTTP, build against `porelo-build-api`, `porelo-wire`, `porelo-wire-adapter` and `porelo-contracts`' libraries and receive the forge token in each call; the
 [contract suite](contract/README.md) tests them, the [issues API](issues-api/README.md) holds the issues contract an
 issue tracker adapter serves, the [agent wire](agent-wire/README.md) reads a model provider's reported usage for
 Porelo's agent adapters, [providers](providers/README.md) packages the model providers' definitions, and the

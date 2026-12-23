@@ -1,0 +1,10 @@
+{
+  "service": "directory",
+  "method": "HostKeys",
+  "withoutToken": true,
+  "parameters": {},
+  "expected": {
+    "error": "Unreachable",
+    "fields": {}
+  }
+}

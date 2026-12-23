@@ -15,6 +15,7 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
 import org.fuin.porelo.build.api.Target;
@@ -130,7 +131,7 @@ class DescribeDeclarationTest {
         }
 
         @Override
-        public @Nullable String pullRequestOf(
+        public @Nullable FoundPullRequest pullRequestOf(
                 final ForgeAccess access,
                 final String upstream,
                 final String branch,

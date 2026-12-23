@@ -1713,7 +1713,17 @@ final class Cache {
                 shown.add(tracked(issue, items.get(id)));
             }
         }
-        return Schemas.schema(board, shown);
+        // A write to a name reaches the project's field of it, of whatever kind, before the
+        // organization's.
+        final List<Cached.Field> own =
+                issueFields.stream()
+                        .filter(
+                                each ->
+                                        fields.stream()
+                                                .noneMatch(
+                                                        field -> field.name().equals(each.name())))
+                        .toList();
+        return Schemas.schema(board, shown, own);
     }
 
     private static BoardField.@Nullable Kind kind(final String dataType) {

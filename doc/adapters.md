@@ -93,13 +93,56 @@ project file's `builds.credential` gives.
   own. With none given, it answers Porelo's own App at github.com, whose public client id it ships, and none at an
   Enterprise Server, whose App its administrator registers.
 - **What the token reaches**: no scopes are asked, since an App's user token reaches what both the App's
-  permissions and the person's own access allow, on the repositories where the App is installed. The App needs the
-  permissions of the table above, plus **Contents: Read and write** for Porelo's push.
+  permissions and the person's own access allow, on the repositories where the App is installed.
+  [What an organization's own App needs](#what-an-organizations-own-app-needs) lists them.
 - **How long it holds**: as the App's user-to-server token expiration says. With it on, a token holds eight hours
   and comes with a refresh token, which Porelo uses at the token URL; with it off, a token holds until it is
   revoked.
 - **`account`** answers whose a token is, as the GitHub client reads the signed-in user: the account's numeric id
   and login. A token GitHub does not know is answered `CredentialRefused`.
+
+### What an organization's own App needs
+
+An App that serves every function needs all of these; one whose permission is left out loses the functions beside
+it. Without *Issue Fields* or *Projects*, the first read of a board fails, and with it every view that rests on the
+board and `execute`. The names are GitHub's, from its
+[permissions required for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps).
+
+| Permission of the App | Needed for |
+|---|---|
+| Repository, **Actions: Read** | a build: the runs, their jobs and the logs |
+| Repository, **Administration: Read and write** | deploy keys, a new repository, a fork |
+| Repository, **Contents: Read and write** | reading a branch, a commit and a merge base; Porelo's push |
+| Repository, **Issues: Read and write** | issues, their comments, labels, sub-issues and blockers, and the organization's issue field values |
+| Repository, **Metadata: Read** | the repositories an account reaches, a repository's forks; GitHub gives it to every App |
+| Repository, **Pull requests: Read and write** | a review, opening and closing a pull request, the comment it is closed with |
+| Repository, **Workflows: Read and write** | Porelo's push of a change below `.github/workflows` |
+| Organization, **Issue Fields: Read** | the organization's issue fields, such as its priority |
+| Organization, **Members: Read** | `membership`, and `reach` for `members` |
+| Organization, **Projects: Read and write** | a project's board: its fields, items, values and order |
+
+GitHub names no App permission for the GraphQL interface the board is read and written through; *Projects* is the one
+it names for the same data over REST.
+
+**A right that is missing** is answered by each function in its own way:
+
+| Function | Answer when GitHub refuses for want of a permission |
+|---|---|
+| a build | `CredentialRefused`, naming *Actions: Read* and *Contents: Read* |
+| every review function but `account` | `CredentialRefused` |
+| `account` | `NoAccount`: GitHub took the token but shows no account for it, as for an installation's |
+| `membership` | `Failed`, "the token cannot see the organization's members"; for an installation's token that reaches a repository of the organization `none`, since the adapter takes it to see every member, so its App needs *Members: Read* for a true answer |
+| `reach` | no failure: the need reads `missing`, with the permission's name |
+| every other function of the directory | `CredentialRefused` |
+| `deploy-keys`, `repository-create` | `CredentialRefused` |
+| a view of the issues service | `CredentialRefused`; `ChangedSince` answers and names a repository whose issues GitHub refuses among the failed scopes, with `credentialRefused` |
+| `execute` | when the quick check is refused, every batch `notWritten` with `credentialRefused`; when a write is refused, its command fails, with `credentialRefused` for a REST request and with `refused` and GitHub's words for a GraphQL change |
+
+- **A refusal for single sign-on** is answered like a missing permission, with three exceptions: `account` answers
+  `CredentialRefused`, `reach` answers `unknown`, and the directory's other functions but `membership` answer `Failed`,
+  "GitHub wants the token authorized for SSO".
+- **What GitHub hides instead of refusing** is a 404 and answered as not found, such as `NoSuchRepository`, and by
+  `reach` as `unknown`. An organization whose issue fields GitHub answers with a 404 is read as one that has none.
 
 ### Opening the task's pull request on GitHub
 
@@ -660,4 +703,14 @@ The administration service writes with the token as it does at GitHub, each writ
 | **write:repository** | writing a comment on a line, opening and closing a pull request |
 | **write:issue** | closing a pull request with a comment, which Forgejo keeps as an issue's |
 
-A token missing a scope is answered `CredentialRefused`, any other refusal `Failed` with Forgejo's own words.
+**A scope that is missing** is answered by each function in its own way:
+
+| Function | Answer when Forgejo refuses for want of a scope |
+|---|---|
+| a build, every review function but `account` | `CredentialRefused` |
+| `account` | `NoAccount` |
+| `membership` | `Failed`, "the token cannot see the organization's members"; `CredentialRefused` when no login is given and `read:user` is missing |
+| `reach` | no failure: the need reads `missing`, with the scope's name; without `read:user` every need reads `unknown` |
+| every other function of the directory, `deploy-keys`, `repository-create` | `CredentialRefused` |
+
+Any other refusal is a failure in the adapter's own words, never in Forgejo's, which could carry the token.

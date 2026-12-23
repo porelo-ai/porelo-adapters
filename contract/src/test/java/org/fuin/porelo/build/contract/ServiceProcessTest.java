@@ -104,4 +104,27 @@ class ServiceProcessTest {
                     .isEqualTo(FakedCase.WRITE_LINE + "marker\n");
         }
     }
+
+    /** Harm: a token written to a cache outlives the call it was lent for. */
+    @Test
+    void theTokenInAFileOrItsNameIsRefusedAndNotPrinted(@TempDir final Path scratch)
+            throws Exception {
+        final Path cache = Files.createDirectories(scratch.resolve("cache/boards"));
+        Files.writeString(cache.resolve("board"), "{\"title\":\"a board\"}");
+        ServiceProcess.filesFree(scratch, TOKEN);
+
+        final Path content =
+                Files.writeString(cache.resolve("other"), "{\"by\":\"" + TOKEN + "\"}");
+        assertLeft(scratch);
+        Files.delete(content);
+        Files.writeString(cache.resolve("board-" + TOKEN), "{}");
+        assertLeft(scratch);
+    }
+
+    private static void assertLeft(final Path scratch) {
+        assertThatThrownBy(() -> ServiceProcess.filesFree(scratch, TOKEN))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("the lent token never")
+                .hasMessageNotContaining(TOKEN);
+    }
 }

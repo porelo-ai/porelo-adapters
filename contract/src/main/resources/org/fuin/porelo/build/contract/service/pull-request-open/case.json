@@ -4,6 +4,7 @@
     "upstream": "{{web}}/fixture-org/fixture-repo",
     "branch": "porelo/t"
   },
+  "writes": [],
   "expected": {
     "answer": {
       "url": "{{web}}/fixture-org/fixture-repo/{{pulls}}/4",

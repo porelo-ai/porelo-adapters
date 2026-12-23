@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import org.fuin.porelo.contracts.base.Json;
 import org.fuin.porelo.contracts.http.CallFailedException;
 import org.fuin.porelo.contracts.http.HttpClient;
@@ -215,9 +217,37 @@ final class ServiceProcess {
                     output.get(machineMillis(), TimeUnit.MILLISECONDS), token);
             said = errors.get(machineMillis(), TimeUnit.MILLISECONDS);
             ServiceExpectation.secretFree(said, token);
+            filesFree(scratch, token);
         }
         // Returned after the finally, never in it: a return there would swallow a failed check.
         return said;
+    }
+
+    /**
+     * Holds what the adapter left on disk, its cache among it, free of the token.
+     *
+     * @param scratch The folder it was given for all of its files.
+     * @param token The token.
+     * @throws IOException When a file cannot be read, which proves nothing.
+     */
+    static void filesFree(final Path scratch, final String token) throws IOException {
+        try (Stream<Path> paths = Files.walk(scratch)) {
+            for (final Path path : paths.toList()) {
+                // Neither the name nor the content is printed: either may be the token's.
+                assertThat(scratch.relativize(path).toString().contains(token))
+                        .as("the lent token never names a file")
+                        .isFalse();
+                if (Files.isRegularFile(path)) {
+                    assertThat(
+                                    new String(
+                                                    Files.readAllBytes(path),
+                                                    StandardCharsets.ISO_8859_1)
+                                            .contains(token))
+                            .as("the lent token never lies in a file")
+                            .isFalse();
+                }
+            }
+        }
     }
 
     /**

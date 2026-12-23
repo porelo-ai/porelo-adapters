@@ -59,7 +59,7 @@
     }
   },
   "writes": [
-    "openThread"
+    "openThread doc/a b.md new 10: Use the constant."
   ],
   "expected": {
     "error": "WriteOutcomeUnknown",

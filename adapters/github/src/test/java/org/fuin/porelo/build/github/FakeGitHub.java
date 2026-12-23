@@ -286,10 +286,6 @@ public final class FakeGitHub implements GitHub {
         }
         if (WRITES.contains(method)) {
             FakedCase.wrote(method);
-        } else if (method.equals("createReviewComment")) {
-            FakedCase.wrote("openThread");
-        } else if (method.equals("replyReviewComment")) {
-            FakedCase.wrote("reply");
         }
         guard.check(token, owner, repo);
         final @Nullable Consumer<Call> hook = beforeAnswer;
@@ -471,9 +467,9 @@ public final class FakeGitHub implements GitHub {
             final String owner,
             final String repo,
             final PullsCreateRequest body) {
+        FakedCase.wrote("createPull " + body.head());
         asked("createPull", token, owner, repo, body.title(), body.head(), body.base());
         // A contract case holds the head the create names: the fork's owner and the branch.
-        FakedCase.wrote("createPull " + body.head());
         createdRequest = body;
         final int number = nextPull++;
         openFrom.put(
@@ -657,6 +653,14 @@ public final class FakeGitHub implements GitHub {
             final String repo,
             final long number,
             final PullsCreateReviewCommentRequest body) {
+        FakedCase.wrote(
+                "openThread "
+                        + body.path()
+                        + ("RIGHT".equals(String.valueOf(body.side())) ? " new " : " old ")
+                        + (body.startLine() == null ? "" : body.startLine() + "-")
+                        + body.line()
+                        + ": "
+                        + body.body());
         asked(
                 "createReviewComment",
                 token,
@@ -679,6 +683,7 @@ public final class FakeGitHub implements GitHub {
             final long number,
             final long comment,
             final PullsCreateReplyForReviewCommentRequest body) {
+        FakedCase.wrote("reply " + comment + ": " + body.body());
         asked("replyReviewComment", token, owner, repo, number, comment, body.body());
         return Models.of(PullRequestReviewComment.class, "id", nextComment, "inReplyToId", comment);
     }

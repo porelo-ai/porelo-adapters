@@ -122,13 +122,13 @@ final class Schemas {
      * @param fields The board's fields.
      * @param issues The board's issues, whose repositories are its scopes and whose types are the
      *     types it uses.
-     * @param own The organization's issue field definitions.
+     * @param organizationFields The organization's issue fields a write by name reaches.
      * @return The schema.
      */
     static Schema schema(
             final List<BoardField> fields,
             final List<TrackerIssue> issues,
-            final List<Cached.Field> own) {
+            final List<Cached.Field> organizationFields) {
         final List<String> columns = new ArrayList<>();
         final List<Field> others = new ArrayList<>();
         for (final BoardField field : fields) {
@@ -155,7 +155,7 @@ final class Schemas {
                 CAPABILITIES,
                 LIMITS,
                 DEFAULT_LABELS,
-                priority(fields, own));
+                priority(fields, organizationFields));
     }
 
     /**
@@ -163,13 +163,14 @@ final class Schemas {
      * as a write to the name chooses it. A field of the name that is no single select holds none.
      */
     private static @Nullable Priority priority(
-            final List<BoardField> fields, final List<Cached.Field> own) {
+            final List<BoardField> fields, final List<Cached.Field> organizationFields) {
         for (final BoardField field : fields) {
             if (field.name().equals(PRIORITY.value())) {
                 return field.kind() == BoardField.Kind.SELECT ? priority(field.options()) : null;
             }
         }
-        final Cached.@Nullable Field organizations = IssueFieldValues.named(own, PRIORITY.value());
+        final Cached.@Nullable Field organizations =
+                IssueFieldValues.named(organizationFields, PRIORITY.value());
         return organizations != null && "SINGLE_SELECT".equals(organizations.dataType())
                 ? priority(organizations.optionNames())
                 : null;

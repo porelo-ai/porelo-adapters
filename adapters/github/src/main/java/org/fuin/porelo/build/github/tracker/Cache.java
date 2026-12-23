@@ -1417,12 +1417,21 @@ final class Cache {
 
     private IssueModel.Board madeBoard() {
         final List<Cached.Field> all = new ArrayList<>(fields);
-        for (final Cached.Field own : issueFields) {
-            if (all.stream().noneMatch(field -> field.name().equals(own.name()))) {
-                all.add(own);
-            }
-        }
+        all.addAll(organizationFields());
         return board(all);
+    }
+
+    /**
+     * The organization's issue fields that a write to their name reaches: the project's field of a
+     * name, of whatever kind, comes before the organization's.
+     */
+    private List<Cached.Field> organizationFields() {
+        return issueFields.stream()
+                .filter(
+                        each ->
+                                fields.stream()
+                                        .noneMatch(field -> field.name().equals(each.name())))
+                .toList();
     }
 
     /** {@return the project's {@code updatedAt} as last seen} */
@@ -1713,17 +1722,7 @@ final class Cache {
                 shown.add(tracked(issue, items.get(id)));
             }
         }
-        // A write to a name reaches the project's field of it, of whatever kind, before the
-        // organization's.
-        final List<Cached.Field> own =
-                issueFields.stream()
-                        .filter(
-                                each ->
-                                        fields.stream()
-                                                .noneMatch(
-                                                        field -> field.name().equals(each.name())))
-                        .toList();
-        return Schemas.schema(board, shown, own);
+        return Schemas.schema(board, shown, organizationFields());
     }
 
     private static BoardField.@Nullable Kind kind(final String dataType) {

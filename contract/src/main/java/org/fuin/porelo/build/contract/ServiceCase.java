@@ -55,7 +55,8 @@ record ServiceCase(
     private static final Set<String> UNSENT = Set.of("NotSupported", "NotInProfile");
 
     /** The methods whose cases must list the writes. */
-    private static final Set<String> WRITING = Set.of("Post", "Resolve", "Execute");
+    private static final Set<String> WRITING =
+            Set.of("OpenPullRequest", "Post", "Resolve", "Execute");
 
     /** The build service's functions, which the build cases exercise. */
     private static final Set<String> BUILD_FUNCTIONS = Set.of("read-status", "read-log");
@@ -67,6 +68,9 @@ record ServiceCase(
     static final String ONLY = "";
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{([a-z][A-Za-z]*)}}");
+
+    /** What a value may be that is sent: each stands within an address. */
+    private static final Pattern PATH = Pattern.compile("[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*");
 
     /** The placeholders the suite fills or judges itself, which no adapter's test may give. */
     private static final Set<String> RESERVED =
@@ -223,6 +227,7 @@ record ServiceCase(
         }
         final Set<String> asked = new TreeSet<>();
         placeholders(parameters, asked);
+        final Set<String> sent = Set.copyOf(asked);
         placeholders(holds.fields(), asked);
         if (!asked.equals(given.values().keySet())) {
             throw new AssertionError(
@@ -241,6 +246,13 @@ record ServiceCase(
                                         name + ": the value " + key + " is a placeholder itself");
                             }
                         });
+        for (final String each : sent) {
+            // An address no adapter could take would be refused whatever the case is about.
+            if (given.values().get(each) instanceof String value
+                    && !PATH.matcher(value).matches()) {
+                throw new AssertionError(name + ": the value " + each + " is no path");
+            }
+        }
         return new ServiceCase(
                 name,
                 contract,

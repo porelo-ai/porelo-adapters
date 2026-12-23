@@ -5,6 +5,7 @@
     "branch": "porelo/t",
     "from": "forker"
   },
+  "writes": [],
   "expected": {
     "error": "Unreachable",
     "fields": {}

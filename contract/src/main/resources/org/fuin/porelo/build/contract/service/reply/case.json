@@ -60,7 +60,7 @@
     }
   },
   "writes": [
-    "reply"
+    "reply 101: Done."
   ],
   "expected": {
     "answer": {

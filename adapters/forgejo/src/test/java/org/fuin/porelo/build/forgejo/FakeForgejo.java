@@ -28,6 +28,7 @@ import org.fuin.porelo.forge.forgejo.model.CreateForkOption;
 import org.fuin.porelo.forge.forgejo.model.CreateIssueCommentOption;
 import org.fuin.porelo.forge.forgejo.model.CreateKeyOption;
 import org.fuin.porelo.forge.forgejo.model.CreatePullRequestOption;
+import org.fuin.porelo.forge.forgejo.model.CreatePullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.CreatePullReviewOptions;
 import org.fuin.porelo.forge.forgejo.model.CreateRepoOption;
 import org.fuin.porelo.forge.forgejo.model.DeployKey;
@@ -645,6 +646,16 @@ public final class FakeForgejo implements Forgejo {
             final String repo,
             final long index,
             final CreatePullReviewOptions body) {
+        for (final CreatePullReviewComment each : body.comments()) {
+            final Long line = each.newPosition();
+            final boolean added = line != null && line > 0;
+            FakedCase.wrote(
+                    "openThread "
+                            + each.path()
+                            + (added ? " new " + line : " old " + each.oldPosition())
+                            + ": "
+                            + each.body());
+        }
         ask("createReview", token, owner, repo, index + " on " + body.commitId());
         return answer(token, script.createdReviews.poll(), PullReview.class);
     }
@@ -794,8 +805,6 @@ public final class FakeForgejo implements Forgejo {
         script.calls.add(new Call(what, token, owner, repo, detail, deadline));
         if (WRITES.contains(what)) {
             FakedCase.wrote(what);
-        } else if (what.equals("createReview")) {
-            FakedCase.wrote("openThread");
         }
         if (script.pinFirst && script.token == null) {
             script.token = token;

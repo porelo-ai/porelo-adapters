@@ -575,22 +575,6 @@ public final class GitHubScenes {
                     rest.failing.put(
                             "createReviewComment",
                             failure(FailureKind.WRITE_OUTCOME_UNKNOWN, null));
-            case "reply" ->
-                    rest.beforeAnswer =
-                            call -> {
-                                if (call.method().equals("replyReviewComment")
-                                        && !call.arguments().contains(101L)) {
-                                    throw failure(FailureKind.NOT_FOUND, null);
-                                }
-                            };
-            case "post-lines" ->
-                    rest.beforeAnswer =
-                            call -> {
-                                if (call.method().equals("createReviewComment")
-                                        && !call.arguments().containsAll(List.of(10, 12))) {
-                                    throw failure(FailureKind.REFUSED, null);
-                                }
-                            };
             case "reply-unknown-thread" ->
                     rest.failing.put("replyReviewComment", failure(FailureKind.NOT_FOUND, null));
             case "reply-lost-answer" ->

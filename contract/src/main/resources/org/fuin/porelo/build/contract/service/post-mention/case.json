@@ -59,7 +59,7 @@
     }
   },
   "writes": [
-    "openThread"
+    "openThread doc/a b.md new 10: Ask `@octocat`."
   ],
   "expected": {
     "answer": {

@@ -104,7 +104,9 @@ public final class IssueCases {
         }
         if (name.endsWith("-refused")) {
             final GitHubException refused =
-                    GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "Bad credentials", null);
+                    // The client's words may carry what was sent; the answer never does.
+                    GitHubException.of(
+                            FailureKind.CREDENTIAL_REFUSED, "Bad credentials: " + token, null);
             for (final String method : List.of("labels", "issueComments", "issues")) {
                 clients.rest.failing.put(method, refused);
             }

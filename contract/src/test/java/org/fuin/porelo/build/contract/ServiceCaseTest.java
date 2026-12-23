@@ -3,10 +3,14 @@ package org.fuin.porelo.build.contract;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.fuin.porelo.build.api.ForgeContracts;
 import org.fuin.porelo.contracts.base.Json;
@@ -62,6 +66,36 @@ class ServiceCaseTest {
                         each ->
                                 assertThat(each.toString().toLowerCase(Locale.ROOT))
                                         .doesNotContain("github", "forgejo"));
+    }
+
+    /** Harm: a case left out of the list is never asked, and nothing says so. */
+    @Test
+    void everyCaseFolderIsListed() throws Exception {
+        final Path folder =
+                Path.of(
+                                Objects.requireNonNull(
+                                                ServiceCase.class.getResource(
+                                                        "/org/fuin/porelo/build/contract/service/cases.json"))
+                                        .toURI())
+                        .resolveSibling("");
+        try (Stream<Path> folders = Files.list(folder).filter(Files::isDirectory)) {
+            assertThat(ServiceCase.all())
+                    .extracting(ServiceCase::name)
+                    .containsExactlyInAnyOrderElementsOf(
+                            folders.map(each -> each.getFileName().toString()).toList());
+        }
+    }
+
+    /** Harm: any refusal of a senseless address passes for the one the case is about. */
+    @Test
+    void aSentValueThatIsNoPathFailsTheCase() throws Exception {
+        final ServiceCase refused = named("sign-in-refused");
+        for (final String odd : List.of("", "api v3", "/api", "api/")) {
+            assertThatThrownBy(() -> refused.with(ServiceValues.of(Map.of("api", odd))))
+                    .as("the value '%s'", odd)
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessageContaining("no path");
+        }
     }
 
     /**
@@ -232,7 +266,8 @@ class ServiceCaseTest {
     void anOutcomeReachedBeforeAnyWriteAllowsNone() throws Exception {
         final ServiceCase unknown = named("reply-unknown-thread");
         final ServiceValues pulls = ServiceValues.of(Map.of("pulls", "pull"));
-        assertThat(unknown.with(pulls.outcome("sent")).writes()).containsExactly("reply");
+        assertThat(unknown.with(pulls.outcome("sent")).writes())
+                .containsExactly("reply 101: Done.");
         assertThat(unknown.with(pulls.outcome("looked-up")).writes()).isEmpty();
     }
 

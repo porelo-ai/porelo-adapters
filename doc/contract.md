@@ -61,8 +61,8 @@ Where the contract allows more than one outcome, the case lists them by name and
 | `issues-schema` | `priority`: the board has a field for the priority; `no-priority`: it has none |
 | `post-lines` | `written`; `one-line`: `NotInProfile` naming the region, nothing written |
 
-The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, and for a value
-that is a placeholder itself. `{{web}}`, `{{token}}`, `{{uuid}}`, `{{changes}}`, `{{opaque}}` and `{{message}}` are the
+The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, for a value
+that is a placeholder itself, and for one sent as part of an address that is no path. `{{web}}`, `{{token}}`, `{{uuid}}`, `{{changes}}`, `{{opaque}}` and `{{message}}` are the
 suite's own: the instance's address, the token, an identity, a change token of 1 to 64 letters, digits, `-` and
 `_`, a version or token a caller only sends
 back, and a message that carries no secret.
@@ -133,14 +133,18 @@ The cases of these four services lie in the contract module's resource folder
 
 Each published case names its method, the service it belongs to (`review` unless it says `directory`, `admin` or
 `issues`), its parameters and the expected answer or error; `{{web}}` in them stands for the instance's address. A case
-that says `withoutToken` is asked without a token, as the directory's `profile` and `keys` may be. A case runs for an
+that says `withoutToken` is asked without a token, as the directory's `profile` and `keys` may be and `host-keys` is. A case runs for an
 adapter whose declared describe names the case's function of the case's service. A case that sends a write names it in
 `writes`, in order, and the suite holds the adapter to exactly those: the faked client reports each write it receives
 with `FakedCase.wrote`, so `close-pull-request` is held to one `closePull`, a close that finds the pull request closed
 already to none, and an open from a fork to one `createPull <owner>:<branch>`. The names are the suite's, whatever the
-client calls the method: `openThread`, `reply`, `resolveThread` and `changeIssue` among them. Every case of `Post`,
-`Resolve` and `Execute` lists its writes; another case without `writes` leaves them unchecked. A case names a method of
-its own service, and only `Profile` and `Keys` may say `withoutToken`. No answer or error may carry the token.
+client calls the method: `resolveThread` and `changeIssue` among them. A comment is reported with where it goes and what
+it says, as `openThread <path> new <line>: <text>` (`old` for a line of the old side, `<first>-<last>` for several
+lines) and `reply <thread>: <text>`. Every case of `OpenPullRequest`, `Post`, `Resolve` and `Execute` lists its writes;
+another case without `writes` leaves them unchecked. A case names a method of its own service, and only `Profile`,
+`Keys` and `HostKeys` may say `withoutToken`. No answer or error may carry the token, nor may anything the adapter prints
+or leaves in its configuration and cache folders; in `token-error` and the refusals of the issues service the client's
+own words carry it.
 
 | Service | Method | Function |
 |---|---|---|

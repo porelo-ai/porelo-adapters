@@ -125,6 +125,28 @@ class CacheTest {
     }
 
     @Test
+    void anArchivedItemOfAnOlderFileIsNoItemAndToldAsAChange() {
+        // Harm: an archived issue is answered as on the board for as long as the file lasts.
+        final Clock clock = new Clock();
+        final Cache before = filled(clock);
+        final Cached.Item live = item("A", "Todo");
+        before.putItem(new Cached.Item(live.id(), "A", true, live.updatedAt(), live.values()));
+        final ChangeToken token = before.board().token();
+        clock.millis.addAndGet(10);
+
+        final Cache after = new Cache(before.state(), clock);
+
+        assertThat(after.changedSince(token).changed())
+                .as("the open issue, told as no item")
+                .singleElement()
+                .satisfies(
+                        issue -> {
+                            assertThat(issue.ref().value()).isEqualTo("acme/app#1");
+                            assertThat(issue.onBoard()).isFalse();
+                        });
+    }
+
+    @Test
     void aChangeAfterAnAnswerIsAnsweredByTheNextChangedSince() {
         final Clock clock = new Clock();
         final Cache cache = filled(clock);

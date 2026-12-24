@@ -3,8 +3,10 @@ package org.fuin.porelo.build.github.issues;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.issues.api.ForgeIssuesRefused;
@@ -291,7 +293,8 @@ public final class BoardIssueReads {
     /**
      * Answers an issue whose item on the board is archived as one with no item, without the item's
      * values, as the cache answers it: GitHub's items list leaves an archived item out, and a read
-     * by number names it, so without this one issue would have two versions.
+     * by number names it, so without this one issue would have two versions. That it is archived
+     * stays told, since no version covers it.
      */
     private static GitHubGraphQl.@Nullable IssueOnBoard unarchived(
             final GitHubGraphQl.@Nullable IssueOnBoard on) {
@@ -304,7 +307,34 @@ public final class BoardIssueReads {
     /** {@return an issue as read, without its item on the board and the item's values} */
     private static GitHubGraphQl.IssueOnBoard withoutItem(final GitHubGraphQl.IssueOnBoard on) {
         return new GitHubGraphQl.IssueOnBoard(
-                on.issue(), null, List.of(), new GitHubGraphQl.PageInfo(false, null), 0, false);
+                on.issue(),
+                null,
+                List.of(),
+                new GitHubGraphQl.PageInfo(false, null),
+                0,
+                on.archived());
+    }
+
+    /**
+     * Tells which issues GitHub holds an archived item of in a project, a hundred a request.
+     *
+     * @param call The call.
+     * @param projectId The project's node id.
+     * @param issueIds The issues' node ids, distinct.
+     * @return The node ids of those whose item is archived.
+     * @throws ForgeIssuesRefused The error a failure of GitHub's names.
+     */
+    public Set<String> archived(
+            final IssueCall call, final String projectId, final List<String> issueIds) {
+        final Set<String> archived = new HashSet<>();
+        IssueLists.byId(call, pace, issueIds, projectId, MISSING)
+                .forEach(
+                        (id, on) -> {
+                            if (on != null && on.itemId() != null && on.archived()) {
+                                archived.add(id);
+                            }
+                        });
+        return archived;
     }
 
     private static Map<String, String> links(final GitHubGraphQl.BoardIssue issue) {
@@ -345,7 +375,8 @@ public final class BoardIssueReads {
                 continue;
             }
             final IssueLists.Read one =
-                    IssueLists.Read.of(on, on.itemId() == null ? null : on.archived());
+                    IssueLists.Read.of(
+                            on, on.itemId() == null && !on.archived() ? null : on.archived());
             reads.add(one);
             if (one.incomplete() && !incomplete.contains(on.issue().id())) {
                 incomplete.add(on.issue().id());

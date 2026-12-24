@@ -261,4 +261,104 @@ class SameVersionTest {
                 .singleElement()
                 .isInstanceOf(BatchResult.Written.class);
     }
+
+    /** Shows a closed issue of a board repository, its item archived or removed. */
+    private static TrackerScene withClosed(final Path copies, final boolean archived) {
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        final Built done = new Built(3);
+        done.state = "CLOSED";
+        scene.offBoard(done);
+        final GitHubGraphQl.IssueOnBoard shown = place(done, archived);
+        scene.projects.byNumber.put(done.repository + "#" + done.number, shown);
+        scene.projects.onBoard.put(TrackerScene.PROJECT_ID + " " + done.id, shown);
+        return scene;
+    }
+
+    private static GitHubGraphQl.IssueOnBoard place(final Built done, final boolean archived) {
+        return archived
+                ? new GitHubGraphQl.IssueOnBoard(
+                        done.issue(),
+                        "ITEM_I_3",
+                        List.of(TrackerScene.option("F_status", "Done")),
+                        TrackerScene.END,
+                        1,
+                        true)
+                : new GitHubGraphQl.IssueOnBoard(
+                        done.issue(), null, List.of(), TrackerScene.END, 0, false);
+    }
+
+    @Test
+    void aNamedIssueTheCacheHoldsIsAnsweredArchivedOnlyWhenGitHubHoldsAnArchivedItemOfIt() {
+        // Harm: the planner takes a done and archived story for one that was taken off the board.
+        final TrackerScene kept = withClosed(copies.resolve("archived"), true);
+        final TrackerScene removed = withClosed(copies.resolve("removed"), false);
+        kept.tracker.read(new View.WholeBoard());
+        removed.tracker.read(new View.WholeBoard());
+
+        final Issue archived =
+                kept.tracker.read(new View.Issues(ref(3))).issue(ref(3)).orElseThrow();
+        final Issue gone =
+                removed.tracker.read(new View.Issues(ref(3))).issue(ref(3)).orElseThrow();
+
+        assertThat(kept.projects.calls)
+                .as("the cache holds the issue, so none is read by number")
+                .noneMatch(call -> call.toString().contains("issueBoardByNumber"));
+        assertThat(archived.archived()).as("the archived one").isTrue();
+        assertThat(archived.onBoard()).as("the archived one on the board").isFalse();
+        assertThat(gone.archived()).as("the removed one").isFalse();
+        assertThat(gone.onBoard()).as("the removed one on the board").isFalse();
+        assertThat(archived.version()).as("one version in both").isEqualTo(gone.version());
+    }
+
+    @Test
+    void aNamedIssueTheCacheDoesNotHoldIsAnsweredArchivedOnlyWhenGitHubHoldsAnArchivedItem() {
+        // Harm: the same mistake for a closed issue of a repository the board no longer shows.
+        final IssueRef foreign = new IssueRef("porelo-ai/other#3");
+        final List<Issue> answered = new java.util.ArrayList<>();
+        for (final boolean archived : List.of(true, false)) {
+            final TrackerScene scene = new TrackerScene(copies.resolve("foreign-" + archived));
+            scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+            final Built done = new Built(3);
+            done.repository = "porelo-ai/other";
+            done.state = "CLOSED";
+            scene.projects.byNumber.put("porelo-ai/other#3", place(done, archived));
+            scene.tracker.read(new View.WholeBoard());
+            answered.add(scene.tracker.read(new View.Issues(foreign)).issue(foreign).orElseThrow());
+        }
+
+        assertThat(answered)
+                .extracting(Issue::archived)
+                .as("archived")
+                .containsExactly(true, false);
+        assertThat(answered).extracting(Issue::onBoard).as("on board").containsOnly(false);
+        assertThat(answered.get(0).version())
+                .as("one version in both")
+                .isEqualTo(answered.get(1).version());
+    }
+
+    @Test
+    void aFailedLookForArchivedItemsFailsTheReadInsteadOfAnsweringNotArchived() {
+        // Harm: a guess of not archived is taken for GitHub's word.
+        final TrackerScene scene = withClosed(copies, true);
+        scene.tracker.read(new View.WholeBoard());
+        scene.projects.mostIssuesPerRead = 0;
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> scene.tracker.read(new View.Issues(ref(3))))
+                .as("the read while GitHub refuses the look")
+                .isInstanceOf(org.fuin.porelo.issues.api.TrackerException.class);
+    }
+
+    @Test
+    void namingOnlyLiveItemsAsksGitHubNothing() {
+        // Harm: every look at the board's own issues costs a request of the shared rate limit.
+        final TrackerScene scene = withClosed(copies, true);
+        scene.tracker.read(new View.WholeBoard());
+        final int before = scene.requests();
+
+        scene.tracker.read(new View.Issues(ref(1)));
+
+        assertThat(scene.requests()).as("requests after the read").isEqualTo(before);
+    }
 }

@@ -716,6 +716,11 @@ final class SoftRefresh {
             if (itemId == null) {
                 continue;
             }
+            if (one.archived()) {
+                // Archived since its time was read: no item any more, as GitHub's list has it.
+                cache.dropItem(one.issue().id());
+                continue;
+            }
             final Instant time = Objects.requireNonNull(times.get(one.issue().id()));
             final List<GitHubGraphQl.ItemValue> values =
                     HardRefresh.values(call, pace, itemId, one.values(), one.valuesPage(), null);
@@ -726,7 +731,7 @@ final class SoftRefresh {
                     new Cached.Item(
                             itemId,
                             one.issue().id(),
-                            one.archived(),
+                            false,
                             CacheParts.time(time),
                             CacheParts.values(values)));
         }

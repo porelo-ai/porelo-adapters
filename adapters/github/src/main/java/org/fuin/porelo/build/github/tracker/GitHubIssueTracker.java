@@ -41,6 +41,7 @@ import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
 import org.fuin.porelo.issues.api.model.CommentRef;
+import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
@@ -456,10 +457,11 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Instant until,
             final View.Issues view,
             final Progress progress) {
+        final Cache cache = loaded(key(access));
         final org.fuin.porelo.issues.api.view.@Nullable IssueSet cached =
-                loaded(key(access)).named(view.refs(), view.with());
+                cache.named(view.refs(), view.with());
         if (cached != null) {
-            return cached;
+            return toldArchived(access, until, cache, view.refs(), cached);
         }
         // An issue the cache does not hold, or one an unclear write left, is read from GitHub.
         final IssueCall call = started(access, until);
@@ -467,6 +469,40 @@ public final class GitHubIssueTracker implements IssueTracker {
                 ProjectFieldsRead.read(call, References.project(board.value()), pace);
         return RelatedReads.read(
                 named, call, look, view, progress, loaded(key(access))::linksAsHeld);
+    }
+
+    /**
+     * Tells of each named issue answered off the board whether GitHub holds an archived item of it:
+     * only GitHub knows, since its list of items leaves an archived and a removed one out alike.
+     */
+    private org.fuin.porelo.issues.api.view.IssueSet toldArchived(
+            final ForgeAccess access,
+            final Instant until,
+            final Cache cache,
+            final List<IssueRef> refs,
+            final org.fuin.porelo.issues.api.view.IssueSet cached) {
+        final Map<String, IssueRef> without =
+                cache.byId(refs.stream().filter(ref -> offBoard(cached, ref)).toList());
+        if (without.isEmpty()) {
+            return cached;
+        }
+        final java.util.Set<String> archived =
+                named.archived(
+                        started(access, until), cache.projectId(), List.copyOf(without.keySet()));
+        final Map<IssueRef, org.fuin.porelo.issues.api.model.Issue> issues =
+                new java.util.LinkedHashMap<>(cached.issues());
+        without.forEach(
+                (id, ref) ->
+                        issues.computeIfPresent(
+                                ref,
+                                (same, issue) ->
+                                        IssueModel.archived(issue, archived.contains(id))));
+        return new org.fuin.porelo.issues.api.view.IssueSet(issues, cached.missing());
+    }
+
+    private static boolean offBoard(
+            final org.fuin.porelo.issues.api.view.IssueSet answered, final IssueRef ref) {
+        return answered.issue(ref).filter(issue -> !issue.onBoard()).isPresent();
     }
 
     private List<Comment> comments(

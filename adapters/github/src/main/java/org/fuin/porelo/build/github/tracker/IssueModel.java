@@ -118,7 +118,22 @@ final class IssueModel {
         return withVersion(unversioned, Fingerprints.of(unversioned));
     }
 
+    /**
+     * Answers an issue as archived or not on the board; its version stays, since none covers that.
+     *
+     * @param issue The issue.
+     * @param archived Whether GitHub holds an archived item of it.
+     * @return It.
+     */
+    static Issue archived(final Issue issue, final boolean archived) {
+        return with(issue, issue.version(), archived);
+    }
+
     private static Issue withVersion(final Issue i, final Version version) {
+        return with(i, version, i.archived());
+    }
+
+    private static Issue with(final Issue i, final Version version, final boolean archived) {
         return new Issue(
                 i.ref(),
                 i.number(),
@@ -140,7 +155,7 @@ final class IssueModel {
                 i.children(),
                 i.blockedBy(),
                 i.onBoard(),
-                i.archived(),
+                archived,
                 i.column(),
                 i.movesTo(),
                 i.fields(),

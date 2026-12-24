@@ -160,6 +160,10 @@ final class Cache {
         lastStamped = state.lastStamped();
         lastHandedOut = state.lastHandedOut();
         cacheId = state.cacheId();
+        // An archived item is none; a file written before may hold one.
+        state.items().stream()
+                .filter(Cached.Item::archived)
+                .forEach(archived -> dropItem(archived.issue()));
     }
 
     /** {@return what the cache holds, as its file keeps it} */
@@ -1683,6 +1687,18 @@ final class Cache {
             }
         }
         return new IssueSet(answer, List.of());
+    }
+
+    /** {@return the node ids of the issues named, those the cache does not hold left out} */
+    synchronized Map<String, IssueRef> byId(final List<IssueRef> refs) {
+        final Map<String, IssueRef> named = new LinkedHashMap<>();
+        for (final IssueRef ref : refs) {
+            final @Nullable String id = index().idByReference.get(ref.value());
+            if (id != null) {
+                named.put(id, ref);
+            }
+        }
+        return named;
     }
 
     /** {@return the issues around one a rule needs, as the cache holds them} */

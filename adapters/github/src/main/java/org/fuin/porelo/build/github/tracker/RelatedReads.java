@@ -167,10 +167,12 @@ final class RelatedReads {
                 if (one == null) {
                     absent.add(left.get(at));
                 } else {
-                    // An issue's item on the board is told by its archived flag, null off it.
+                    // A live item is told by the flag being false: null is no item, true an
+                    // archived one, which counts as none.
                     read.put(
                             left.get(at),
-                            IssueModel.of(links.apply(one), one.archived() != null, board));
+                            IssueModel.of(
+                                    links.apply(one), Boolean.FALSE.equals(one.archived()), board));
                 }
             }
             left.subList(0, answered.size()).clear();

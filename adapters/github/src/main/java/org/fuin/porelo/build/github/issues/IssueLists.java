@@ -62,8 +62,8 @@ final class IssueLists {
          * Takes an issue read by id.
          *
          * @param on The issue with its place on the board.
-         * @param archived Whether its item is archived, where another read said; null without an
-         *     item.
+         * @param archived Whether its item is archived, where another read said, also of an item
+         *     left out of the answer; null without an item.
          * @return It.
          */
         static Read of(final GitHubGraphQl.IssueOnBoard on, final @Nullable Boolean archived) {
@@ -217,7 +217,9 @@ final class IssueLists {
                             parent == null
                                     ? null
                                     : IssueAnswers.reference(parent.repository(), parent.number()),
-                            read.itemId() == null ? null : read.archived()));
+                            read.itemId() == null && !Boolean.TRUE.equals(read.archived())
+                                    ? null
+                                    : read.archived()));
         }
         return wholes;
     }

@@ -161,6 +161,9 @@ class BoardEventsTest {
     /** The issues, by node id, whose items GitHub's reads of the project do not show yet. */
     private final Set<String> unseen = ConcurrentHashMap.newKeySet();
 
+    /** The issues, by node id, whose items a read by id shows archived. */
+    private final Set<String> archivedById = ConcurrentHashMap.newKeySet();
+
     /** The issues, by node id, whose items GitHub counts but no list shows yet. */
     private final Set<String> unlisted = ConcurrentHashMap.newKeySet();
 
@@ -1589,6 +1592,24 @@ class BoardEventsTest {
                 .containsExactly(new IssueRef(child));
     }
 
+    @Test
+    void anItemArchivedBetweenTwoRequestsOfARefreshIsNoItem() {
+        // Harm: an open issue whose item is archived just then is shown neither on the board nor
+        // beside it, and a closed one is answered as on the board.
+        final BoardContent whole = whole();
+        final String repository = repositoryOf(openOnBoard(whole, 0).ref());
+        final String placed = Edits.newIssue(board, repository, "Archived at once", false);
+        addToBoard(placed);
+        archivedById.add(nodeOf(new IssueRef(placed)));
+        settle();
+
+        poll(whole.token());
+
+        assertThat(cached(new IssueRef(placed)).map(Issue::onBoard))
+                .as("the open issue, answered as no item")
+                .contains(false);
+    }
+
     /** The repository of the board that holds the fewest of its issues. */
     private String thirdRepository() {
         final Map<String, Long> counts =
@@ -2233,6 +2254,17 @@ class BoardEventsTest {
     private GitHubGraphQl.IssueBoard behind(final GitHubGraphQl.IssueBoard read) {
         final List<GitHubGraphQl.@Nullable IssueOnBoard> issues = new ArrayList<>();
         for (final GitHubGraphQl.@Nullable IssueOnBoard one : read.issues()) {
+            if (one != null && archivedById.contains(one.issue().id())) {
+                issues.add(
+                        new GitHubGraphQl.IssueOnBoard(
+                                one.issue(),
+                                one.itemId(),
+                                one.values(),
+                                one.valuesPage(),
+                                one.valueCount(),
+                                true));
+                continue;
+            }
             issues.add(
                     one == null || !unseen(one.issue().id())
                             ? one

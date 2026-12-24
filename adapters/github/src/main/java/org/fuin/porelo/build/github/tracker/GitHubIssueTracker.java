@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.github.issues.BoardIssueReads;
@@ -18,6 +19,8 @@ import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
+import org.fuin.porelo.build.github.review.GitHubInstance;
+import org.fuin.porelo.build.github.review.GitHubReview;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubClient;
@@ -41,12 +44,14 @@ import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
 import org.fuin.porelo.issues.api.model.CommentRef;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -60,6 +65,8 @@ public final class GitHubIssueTracker implements IssueTracker {
 
     /** How long one call may take before Porelo's limits scale it, as the adapter's own calls. */
     private static final Duration CALL = Duration.ofSeconds(300);
+
+    private static final String GITHUB = "https://github.com/";
 
     private final CommentReads texts;
 
@@ -176,7 +183,7 @@ public final class GitHubIssueTracker implements IssueTracker {
      * @return The instance's web address.
      */
     static String where(final @Nullable URI api) {
-        return api == null ? "https://github.com/" : api.toString();
+        return api == null ? GITHUB : api.toString();
     }
 
     @Override
@@ -205,6 +212,54 @@ public final class GitHubIssueTracker implements IssueTracker {
                     };
         } catch (final RuntimeException e) {
             throw Failures.of(e, about, access.token());
+        }
+    }
+
+    @Override
+    public URI attach(
+            final IssueRef issue, final Path file, final String name, final String contentType) {
+        return transfer(
+                issue,
+                (access, call) ->
+                        new Attachments(call, pace).attach(issue, file, name, contentType));
+    }
+
+    @Override
+    public FetchedAttachment fetch(final IssueRef issue, final URI address, final Path into) {
+        return transfer(
+                issue,
+                (access, call) ->
+                        new Attachments(call, pace)
+                                .fetch(
+                                        issue,
+                                        address,
+                                        into,
+                                        link -> caches.cache(key(access)).links(issue, link)));
+    }
+
+    /** Runs a transfer beside the board's refreshes and writes, never in their turn. */
+    private <T> T transfer(
+            final IssueRef issue, final BiFunction<ForgeAccess, IssueCall, T> transfer) {
+        final Instant until = calls.clock().instant().plus(calls.length());
+        final ForgeAccess access = lent.get();
+        try {
+            if (!takesAttachments(access)) {
+                throw new FunctionNotSupported(ATTACHMENTS);
+            }
+            return transfer.apply(access, started(access, until));
+        } catch (final FunctionNotSupported e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            throw Failures.of(e, issue.value(), access.token());
+        }
+    }
+
+    /** Whether the instance is github.com, the only one whose attachments were measured. */
+    private static boolean takesAttachments(final ForgeAccess access) {
+        try {
+            return GITHUB.equals(GitHubInstance.webRoot(access.api()));
+        } catch (final GitHubReview.InvalidArgument e) {
+            throw new IllegalArgumentException("api is no GitHub instance's address", e);
         }
     }
 
@@ -420,7 +475,7 @@ public final class GitHubIssueTracker implements IssueTracker {
     }
 
     private org.fuin.porelo.issues.api.model.Schema schema(final ForgeAccess access) {
-        return loaded(key(access)).schema();
+        return loaded(key(access)).schema(takesAttachments(access));
     }
 
     private Changes changedSince(

@@ -125,7 +125,7 @@ final class Outcomes {
                                         Objects.requireNonNullElse(github.delay(), UNNAMED_WAIT),
                                         words(github)));
                 // A write whose answer failed may stand: it is never sent again unseen.
-                case WRITE_OUTCOME_UNKNOWN, UNAVAILABLE, MALFORMED ->
+                case WRITE_OUTCOME_UNKNOWN, UNAVAILABLE, MALFORMED, ATTACHMENT_NOT_SHOWN ->
                         github.delivery() == Delivery.NOT_SENT
                                 ? Result.NOT_SENT
                                 : Result.unknown(github.kind() + ": " + words(github));

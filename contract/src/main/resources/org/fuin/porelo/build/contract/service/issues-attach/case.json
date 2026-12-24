@@ -1,0 +1,31 @@
+{
+  "service": "issues",
+  "method": "Attach",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "issue": "fixture-org/fixture-repo#1",
+    "path": "/{{file}}",
+    "name": "plan.png",
+    "contentType": "image/png"
+  },
+  "writes": [
+    "uploadAttachment"
+  ],
+  "expected": {
+    "outcomes": {
+      "attached": {
+        "answer": {
+          "url": "{{web}}/{{attachment}}",
+          "continues": false
+        }
+      },
+      "unsupported": {
+        "error": "NotSupported",
+        "fields": {
+          "function": "attachments",
+          "message": "{{message}}"
+        }
+      }
+    }
+  }
+}

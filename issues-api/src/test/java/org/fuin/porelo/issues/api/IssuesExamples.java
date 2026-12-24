@@ -83,6 +83,16 @@ final class IssuesExamples {
                     Map.of(),
                     Map.of());
 
+    /** Every member of what a board takes as attachments. */
+    static final Schema.Attachment ATTACHMENTS =
+            new Schema.Attachment(
+                    java.util.Map.of("image/png", 10L, "video/mp4", 5_000_000_000L),
+                    10,
+                    5_000_000_001L,
+                    List.of("image/png"),
+                    List.of("https://tracker.example/files/"),
+                    "The file stays.");
+
     static final Schema SCHEMA =
             new Schema(
                     List.of("Todo", "Doing", "Done"),
@@ -95,7 +105,7 @@ final class IssuesExamples {
                     List.of("Bug", "Feature"),
                     List.of(SCOPE, new ScopeRef("acme/lib")),
                     EnumSet.allOf(Capability.class),
-                    new Schema.Limits(256, 65536, 65536, 100, 50, 99, 49),
+                    new Schema.Limits(256, 65536, 65536, 100, 50, 99, 49, ATTACHMENTS),
                     List.of("bug", "good first issue"),
                     new Priority(
                             new FieldName("Priority"), "Urgent", "High", "Medium", "Low", "Later"));
@@ -108,7 +118,7 @@ final class IssuesExamples {
                     List.of(),
                     List.of(),
                     Set.of(),
-                    new Schema.Limits(1, 1, 1, null, null, null, null),
+                    new Schema.Limits(1, 1, 1, null, null, null, null, null),
                     null,
                     null);
 
@@ -120,7 +130,7 @@ final class IssuesExamples {
                     List.of(),
                     List.of(),
                     Set.of(),
-                    new Schema.Limits(1, 1, 1, 0, null, null, null),
+                    new Schema.Limits(1, 1, 1, 0, null, null, null, null),
                     List.of(),
                     new Priority(new FieldName("Priority"), null, null, null, null, null));
 

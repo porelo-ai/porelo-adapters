@@ -53,7 +53,7 @@ final class GitHubBuildCalls {
                             BuildRefused.Reason.RATE_LIMITED,
                             "GitHub's rate limit for this credential is used up",
                             seconds(failure.delay()));
-            case MALFORMED ->
+            case MALFORMED, ATTACHMENT_NOT_SHOWN ->
                     new BuildRefused(
                             BuildRefused.Reason.UNREACHABLE,
                             "GitHub answered " + repository + " with something that is no answer");

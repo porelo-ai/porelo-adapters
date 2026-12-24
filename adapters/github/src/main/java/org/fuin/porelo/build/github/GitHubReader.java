@@ -105,7 +105,8 @@ public final class GitHubReader
                                     "unlisted",
                                     "comments",
                                     "labels",
-                                    "execute"))
+                                    "execute",
+                                    "attachments"))
                     .withFacts(
                             new ForgeFacts(
                                     List.of(".github/workflows/", ".github/actions/"),

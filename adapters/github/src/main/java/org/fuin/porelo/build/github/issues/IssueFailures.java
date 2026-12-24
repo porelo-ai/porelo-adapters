@@ -51,7 +51,8 @@ public final class IssueFailures {
                                     write
                                             ? ForgeIssuesRefused.Reason.WRITE_OUTCOME_UNKNOWN
                                             : ForgeIssuesRefused.Reason.UNREACHABLE);
-                    case MALFORMED -> new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
+                    case MALFORMED, ATTACHMENT_NOT_SHOWN ->
+                            new ForgeIssuesRefused(ForgeIssuesRefused.Reason.UNREACHABLE);
                     case REFUSED -> refused(failure, missing);
                 };
         refused.initCause(failure);

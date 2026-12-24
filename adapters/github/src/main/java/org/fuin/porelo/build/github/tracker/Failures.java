@@ -124,7 +124,7 @@ final class Failures {
     }
 
     /** Drops the token from a text, should GitHub or a client ever echo it. */
-    private static String clean(final String text, final String token) {
+    static String clean(final String text, final String token) {
         return token.isEmpty() ? text : text.replace(token, "[token]");
     }
 }

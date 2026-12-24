@@ -54,7 +54,7 @@ class SchemasTest {
 
     private static @Nullable Priority priority(
             final List<BoardField> fields, final List<Cached.Field> own) {
-        return Schemas.schema(fields, List.of(), own).priority();
+        return Schemas.schema(fields, List.of(), own, true).priority();
     }
 
     private static BoardField select(final List<String> options) {

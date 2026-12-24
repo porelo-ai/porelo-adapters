@@ -38,6 +38,7 @@ import org.fuin.porelo.issues.api.command.CommandResult;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.ScopeRef;
@@ -162,7 +163,8 @@ class InstalledIssueTrackersTest {
                             List.of("token"),
                             "read",
                             "labels",
-                            "execute"));
+                            "execute",
+                            "attachments"));
         }
 
         @Override
@@ -223,6 +225,35 @@ class InstalledIssueTrackersTest {
                 Thread.currentThread().interrupt();
             }
 
+            @Override
+            public URI attach(
+                    final IssueRef issue, final Path file, final String name, final String type) {
+                log("attach");
+                awaitRelease();
+                return URI.create("https://tracker.example/files/a.png");
+            }
+
+            @Override
+            public FetchedAttachment fetch(
+                    final IssueRef issue, final URI address, final Path into) {
+                log("fetch");
+                awaitRelease();
+                return new FetchedAttachment("a.zip", "application/zip", 7);
+            }
+
+            private static void awaitRelease() {
+                final Path release = Path.of(System.getenv(RELEASE));
+                final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (!Files.exists(release) && System.nanoTime() < end) {
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+
             private static void pause(final Duration time) {
                 try {
                     Thread.sleep(time);
@@ -237,16 +268,7 @@ class InstalledIssueTrackersTest {
                 if (batches.getFirst().id().value().equals("break")) {
                     return new Breaking(batches);
                 }
-                final Path release = Path.of(System.getenv(RELEASE));
-                final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-                while (!Files.exists(release) && System.nanoTime() < end) {
-                    try {
-                        Thread.sleep(20);
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
+                awaitRelease();
                 final List<BatchResult> results = new ArrayList<>();
                 for (final Batch batch : batches) {
                     final List<CommandResult> done = new ArrayList<>();
@@ -413,6 +435,90 @@ class InstalledIssueTrackersTest {
             assertThat(log().stream().filter("start"::equals).count())
                     .as("the adapter was started once and never ended between the two")
                     .isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aReadIsAnsweredWhileATransferOfTheSameBoardIsStillRunning() throws Exception {
+        // Harm: a large file stops the board's polls and saves for minutes.
+        try (InstalledIssueTrackers trackers = trackers()) {
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            final CompletableFuture<FetchedAttachment> fetch =
+                    CompletableFuture.supplyAsync(
+                            () ->
+                                    board.fetch(
+                                            new IssueRef("acme/app#7"),
+                                            URI.create("https://tracker.example/files/a.zip"),
+                                            directory.resolve("a.zip")));
+            awaitLogged("fetch");
+
+            final List<Label> labels =
+                    CompletableFuture.supplyAsync(
+                                    () -> board.read(new View.Labels(new ScopeRef("acme/app"))))
+                            .get(10, TimeUnit.SECONDS);
+
+            assertThat(labels).as("the read beside the transfer").hasSize(1);
+            assertThat(fetch).as("the transfer").isNotDone();
+            Files.writeString(directory.resolve("release"), "go");
+            assertThat(fetch.get(30, TimeUnit.SECONDS).size()).as("its answer").isEqualTo(7);
+        }
+    }
+
+    @Test
+    void closeWaitsForAnAttachWhoseRequestIsOut() throws Exception {
+        // Harm: a stop cuts an upload that is already sent, and nobody learns its address.
+        final InstalledIssueTrackers trackers = trackers();
+        final IssueTracker board = trackers.open(ACCESS, BOARD);
+        final CompletableFuture<URI> attach =
+                CompletableFuture.supplyAsync(
+                        () ->
+                                board.attach(
+                                        new IssueRef("acme/app#7"),
+                                        directory.resolve("a.png"),
+                                        "a.png",
+                                        "image/png"));
+        awaitLogged("attach");
+
+        final CompletableFuture<Void> closing = CompletableFuture.runAsync(trackers::close);
+        Thread.sleep(500);
+        assertThat(closing).as("close while the upload is out").isNotDone();
+        Files.writeString(directory.resolve("release"), "go");
+
+        assertThat(attach.get(30, TimeUnit.SECONDS))
+                .as("the address of the upload")
+                .isEqualTo(URI.create("https://tracker.example/files/a.png"));
+        closing.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void anAttachThatNeverReachedTheAdapterIsNotSaidToBeUnknown() throws IOException {
+        // Harm: a person looks for an upload that never happened, or does not try again.
+        try (InstalledIssueTrackers trackers = trackers(HASTY)) {
+            Files.writeString(
+                    directory
+                            .resolve("adapters")
+                            .resolve("tracker")
+                            .resolve(AdapterDirectory.EXECUTABLE),
+                    "#!/bin/sh\nexit 3\n");
+
+            final IssueTracker board = trackers.open(ACCESS, BOARD);
+            assertThatThrownBy(() -> board.read(new View.Labels(new ScopeRef("end/now"))))
+                    .as("the call whose adapter ended under it, which starts no more")
+                    .isInstanceOf(RuntimeException.class);
+
+            assertThatThrownBy(
+                            () ->
+                                    board.attach(
+                                            new IssueRef("acme/app#7"),
+                                            directory.resolve("a.png"),
+                                            "a.png",
+                                            "image/png"))
+                    .isInstanceOfSatisfying(
+                            TrackerException.class,
+                            ex -> {
+                                assertThat(ex.failure()).isInstanceOf(Failure.Unreachable.class);
+                                assertThat(ex.failure().message()).contains("nothing was sent");
+                            });
         }
     }
 

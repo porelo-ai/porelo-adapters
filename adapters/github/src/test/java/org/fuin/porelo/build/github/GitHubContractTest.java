@@ -127,7 +127,8 @@ class GitHubContractTest extends AdapterContract {
                                 "unlisted",
                                 "comments",
                                 "labels",
-                                "execute"))
+                                "execute",
+                                "attachments"))
                 .withFacts(
                         new ForgeFacts(
                                 List.of(".github/workflows/", ".github/actions/"),
@@ -230,6 +231,20 @@ class GitHubContractTest extends AdapterContract {
                                     "comment",
                                     FakedCase.WEB
                                             + "fixture-org/fixture-repo/issues/1#issuecomment-7"));
+            // The fakes stand for an instance of its own, and only github.com takes attachments.
+            case "issues-attach" ->
+                    ServiceValues.of(Map.of("board", BOARD, "file", "nowhere/plan.png"))
+                            .outcome("unsupported");
+            case "issues-fetch" ->
+                    ServiceValues.of(
+                                    Map.of(
+                                            "board",
+                                            BOARD,
+                                            "attachment",
+                                            "user-attachments/files/17/plan.png",
+                                            "file",
+                                            "nowhere/plan.png"))
+                            .outcome("unsupported");
             case String issues when issues.startsWith("issues-") ->
                     ServiceValues.of(Map.of("board", BOARD));
             default -> PULL_ADDRESSES.contains(name) ? PULLS : ServiceValues.NONE;

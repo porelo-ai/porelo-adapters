@@ -170,7 +170,8 @@ class GitHubWiringTest {
                                 assertThat(service.version())
                                         .as("its version")
                                         .isEqualTo(IssuesContract.CONTRACT.major()));
-        for (final String function : List.of("read", "unlisted", "comments", "labels", "execute")) {
+        for (final String function :
+                List.of("read", "unlisted", "comments", "labels", "execute", "attachments")) {
             assertThat(shipped.describe().serves("issues", function))
                     .as("the describe names the issues function %s", function)
                     .isTrue();

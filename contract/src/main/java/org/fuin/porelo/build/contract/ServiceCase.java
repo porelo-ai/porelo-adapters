@@ -56,7 +56,7 @@ record ServiceCase(
 
     /** The methods whose cases must list the writes. */
     private static final Set<String> WRITING =
-            Set.of("OpenPullRequest", "Post", "Resolve", "Execute");
+            Set.of("OpenPullRequest", "Post", "Resolve", "Execute", "Attach");
 
     /** The build service's functions, which the build cases exercise. */
     private static final Set<String> BUILD_FUNCTIONS = Set.of("read-status", "read-log");

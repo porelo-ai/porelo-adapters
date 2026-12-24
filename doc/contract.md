@@ -41,6 +41,8 @@ No case names a forge, and no file of the suite changes for a new one. The adapt
 | `{{members}}`, `{{administration}}`, `{{contents}}`, `{{workflows}}` | the forge's own name of each permission | `reach`, `reach-missing` |
 | `{{board}}` | the path of a board's address | all of the issues service |
 | `{{comment}}` | the comment's address for a person | `issues-comments` |
+| `{{file}}` | the path of a file without its leading `/`: the one to attach, holding `content`, or the one to fetch into | `issues-attach`, `issues-fetch` |
+| `{{attachment}}` | the path of an attachment's address | `issues-fetch`; `issues-attach`, outcome `attached` |
 | `{{capabilities}}` | what the tracker offers of what one may lack, a list | `issues-schema` |
 | `{{limits}}` | the most the tracker takes, an object | `issues-schema` |
 | `{{defaultLabels}}` | the labels the forge gives a new repository, a list | `issues-schema` |
@@ -60,6 +62,8 @@ Where the contract allows more than one outcome, the case lists them by name and
 | `comments-outside-profile` | `left-out`: a comment on a whole file is left out and the page is complete; `held`: the page is partial |
 | `reply-unknown-thread` | `sent`: the forge refuses the reply; `looked-up`: the adapter finds no such thread and sends none |
 | `issues-schema` | `priority`: the board has a field for the priority; `no-priority`: it has none |
+| `issues-attach` | `attached`; `unsupported`: `NotSupported` naming `attachments`, nothing sent, for an instance that takes none |
+| `issues-fetch` | `fetched`; `unsupported`: as above |
 | `post-lines` | `written`; `one-line`: `NotInProfile` naming the region, nothing written |
 
 The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, for a value
@@ -141,7 +145,7 @@ with `FakedCase.wrote`, so `close-pull-request` is held to one `closePull`, a cl
 already to none, and an open from a fork to one `createPull <owner>:<branch>`. The names are the suite's, whatever the
 client calls the method: `resolveThread` and `changeIssue` among them. A comment is reported with where it goes and what
 it says, as `openThread <path> new <line>: <text>` (`old` for a line of the old side, `<first>-<last>` for several
-lines) and `reply <thread>: <text>`. Every case of `OpenPullRequest`, `Post`, `Resolve` and `Execute` lists its writes;
+lines) and `reply <thread>: <text>`. Every case of `OpenPullRequest`, `Post`, `Resolve`, `Execute` and `Attach` lists its writes;
 another case without `writes` leaves them unchecked. A case names a method of its own service, and only `Profile`,
 `Keys` and `HostKeys` may say `withoutToken`. No answer or error may carry the token, nor may anything the adapter prints
 or leaves in its configuration and cache folders; in `token-error` and the refusals of the issues service the client's
@@ -160,6 +164,7 @@ own words carry it.
 | admin | `CreateRepository` | `repository-create` |
 | issues | `Schema`, `WholeBoard`, `Reload`, `Issues`, `ChangedSince` | `read` |
 | issues | `Unlisted`, `Comments`, `Labels`, `Execute` | `unlisted`, `comments`, `labels`, `execute` |
+| issues | `Attach`, `Fetch` | `attachments` |
 
 The cases for a pull request's threads. The scene holds two threads: comments 101 and 102 on line 12 of the new side of
 `src/main/java/Gate.java`, open, and 201, 202 and 203 on line 4 of the old side of `doc/a b.md`, resolved:
@@ -291,6 +296,8 @@ own through `XDG_CACHE_HOME`:
 | `issues-execute` | a title set with one write, answered `written` |
 | `issues-execute-conflict` | a version the caller never saw, answered `conflict` with no write |
 | `issues-execute-refused` | a refused credential, the batch answered `notWritten` with `credentialRefused` as its reason and no write |
+| `issues-attach` | the PNG file `plan.png` attached to issue 1 with one upload |
+| `issues-fetch` | the attachment `plan.png` of 7 bytes that the text of issue 1 links, fetched into a new file |
 
 A function an adapter's describe leaves out has no case: the build API's describe contract checks that it is
 answered `NotSupported` before any request, as it does for the functions of every service.

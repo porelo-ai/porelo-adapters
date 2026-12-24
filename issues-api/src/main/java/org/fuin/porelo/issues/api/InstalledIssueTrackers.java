@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.fuin.porelo.build.api.AdapterText;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.InstalledService;
@@ -24,6 +25,8 @@ import org.fuin.porelo.contracts.http.HttpClient;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
+import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDirectory;
@@ -248,8 +251,13 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
     }
 
     private InstalledIssueTracker reached(final Access access, final BoardRef board) {
+        return reached(adapter.line(access, board), access, board);
+    }
+
+    private InstalledIssueTracker reached(
+            final InstalledIssueTracker.Line line, final Access access, final BoardRef board) {
         return new InstalledIssueTracker(
-                adapter.line(access, board),
+                line,
                 access,
                 board,
                 // A call that answers once is cut off where a read is: a slow tracker is no fault.
@@ -323,6 +331,38 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
             }
         }
 
+        @Override
+        public URI attach(
+                final IssueRef issue, final Path file, final String name, final String type) {
+            if (!writeStarts()) {
+                throw new TrackerException(
+                        new Failure.Unreachable(
+                                "The issue tracker adapter is closed; nothing was sent"));
+            }
+            try {
+                return apart(tracker -> tracker.attach(issue, file, name, type));
+            } finally {
+                writeEnded();
+            }
+        }
+
+        @Override
+        public FetchedAttachment fetch(final IssueRef issue, final URI address, final Path into) {
+            if (isClosed()) {
+                throw new TrackerException(
+                        new Failure.Unreachable("The issue tracker adapter is closed"));
+            }
+            return apart(tracker -> tracker.fetch(issue, address, into));
+        }
+
+        /** Runs a transfer on a line of its own, so the board's polls and writes go on. */
+        private <T> T apart(final Function<IssueTracker, T> transfer) {
+            try (InstalledService.Line line = adapter.fresh();
+                    InstalledIssueTracker tracker = reached(adapter.over(line), access, board)) {
+                return transfer.apply(tracker);
+            }
+        }
+
         /**
          * Waits for the board's turn, so that a call whose caller gave up is never sent late.
          *
@@ -387,7 +427,16 @@ public final class InstalledIssueTrackers implements IssueTrackers, AutoCloseabl
 
         /** The line of a board, the same for every tracker of it; its calls go in turn. */
         InstalledIssueTracker.Line line(final Access access, final BoardRef board) {
-            final Line line = lines.computeIfAbsent(new At(access.api(), board), opened -> line());
+            return over(lines.computeIfAbsent(new At(access.api(), board), opened -> line()));
+        }
+
+        /** A line of its own for one transfer, which its caller closes. */
+        Line fresh() {
+            return line();
+        }
+
+        /** How a tracker asks over a line of the adapter. */
+        InstalledIssueTracker.Line over(final Line line) {
             return new InstalledIssueTracker.Line() {
                 @Override
                 public <A> A call(

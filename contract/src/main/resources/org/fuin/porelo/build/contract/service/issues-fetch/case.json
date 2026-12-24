@@ -1,0 +1,29 @@
+{
+  "service": "issues",
+  "method": "Fetch",
+  "parameters": {
+    "board": "{{web}}/{{board}}",
+    "issue": "fixture-org/fixture-repo#1",
+    "url": "{{web}}/{{attachment}}",
+    "into": "/{{file}}"
+  },
+  "expected": {
+    "outcomes": {
+      "fetched": {
+        "answer": {
+          "name": "plan.png",
+          "contentType": "image/png",
+          "size": 7,
+          "continues": false
+        }
+      },
+      "unsupported": {
+        "error": "NotSupported",
+        "fields": {
+          "function": "attachments",
+          "message": "{{message}}"
+        }
+      }
+    }
+  }
+}

@@ -13,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -33,6 +35,7 @@ import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
@@ -90,6 +93,60 @@ class IssuesStreamTest {
                         .as("the batch written in 1.5 s with 0.7 s for each answer")
                         .containsExactly(result);
             }
+        }
+    }
+
+    @Test
+    void aFetchWhoseCallerIsGoneIsStopped() throws Exception {
+        // Harm: a file nobody waits for goes on filling the disk.
+        final CountDownLatch asked = new CountDownLatch(1);
+        final CountDownLatch stopped = new CountDownLatch(1);
+        final IssueTracker endless =
+                new IssueTracker() {
+                    @Override
+                    public <R> R read(final View<R> view, final Progress progress) {
+                        throw new AssertionError("A read nobody expected: " + view);
+                    }
+
+                    @Override
+                    public List<BatchResult> execute(
+                            final List<Batch> batches, final Duration within) {
+                        throw new AssertionError("A write nobody expected");
+                    }
+
+                    @Override
+                    public FetchedAttachment fetch(
+                            final IssueRef issue, final URI address, final Path into) {
+                        asked.countDown();
+                        try {
+                            Thread.sleep(Duration.ofSeconds(30));
+                        } catch (InterruptedException ex) {
+                            stopped.countDown();
+                        }
+                        throw new IllegalStateException("stopped");
+                    }
+                };
+        try (BuildServer server =
+                        IssuesOverSocket.served(
+                                directory.resolve("s.sock"),
+                                new IssuesService((a, b) -> endless, ms(100)),
+                                "read",
+                                "attachments");
+                HttpClient client = IssuesOverSocket.client(server.socketPath())) {
+            final InstalledIssueTracker tracker =
+                    new InstalledIssueTracker(client, ACCESS, BOARD, ms(5000));
+            final Thread caller =
+                    Thread.ofVirtual()
+                            .start(
+                                    () ->
+                                            tracker.fetch(
+                                                    new IssueRef("acme/app#7"),
+                                                    URI.create("https://tracker.example/a"),
+                                                    Path.of("/x/new")));
+            assertThat(asked.await(10, TimeUnit.SECONDS)).as("the fetch began").isTrue();
+            client.close();
+            assertThat(stopped.await(10, TimeUnit.SECONDS)).as("the fetch was stopped").isTrue();
+            caller.join();
         }
     }
 

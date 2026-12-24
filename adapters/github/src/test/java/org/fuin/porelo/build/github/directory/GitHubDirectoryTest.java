@@ -681,7 +681,7 @@ class GitHubDirectoryTest {
                     case CREDENTIAL_REFUSED -> Kind.CREDENTIAL_REFUSED;
                     case NOT_FOUND -> Kind.NO_SUCH_REPOSITORY;
                     case UNAVAILABLE, WRITE_OUTCOME_UNKNOWN -> Kind.UNREACHABLE;
-                    case MALFORMED, REFUSED -> Kind.FAILED;
+                    case ATTACHMENT_NOT_SHOWN, MALFORMED, REFUSED -> Kind.FAILED;
                 };
         assertThat(failure.kind()).isEqualTo(expected);
         assertThat(failure.getMessage()).doesNotContain(TOKEN).doesNotContain("said");

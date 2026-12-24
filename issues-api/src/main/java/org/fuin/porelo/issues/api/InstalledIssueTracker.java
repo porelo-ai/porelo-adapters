@@ -1,10 +1,14 @@
 package org.fuin.porelo.issues.api;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -12,12 +16,16 @@ import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.contracts.adapter.issues.Asked;
+import org.fuin.porelo.contracts.adapter.issues.AttachAnswer;
+import org.fuin.porelo.contracts.adapter.issues.AttachRequest;
 import org.fuin.porelo.contracts.adapter.issues.ChangedSinceAnswer;
 import org.fuin.porelo.contracts.adapter.issues.ChangedSinceRequest;
 import org.fuin.porelo.contracts.adapter.issues.CommentsAnswer;
 import org.fuin.porelo.contracts.adapter.issues.CommentsRequest;
 import org.fuin.porelo.contracts.adapter.issues.ExecuteAnswer;
 import org.fuin.porelo.contracts.adapter.issues.ExecuteRequest;
+import org.fuin.porelo.contracts.adapter.issues.FetchAnswer;
+import org.fuin.porelo.contracts.adapter.issues.FetchRequest;
 import org.fuin.porelo.contracts.adapter.issues.IssuesAnswer;
 import org.fuin.porelo.contracts.adapter.issues.IssuesClient;
 import org.fuin.porelo.contracts.adapter.issues.IssuesRequest;
@@ -44,6 +52,7 @@ import org.fuin.porelo.issues.api.command.CommandResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
@@ -400,6 +409,117 @@ public final class InstalledIssueTracker implements IssueTracker, AutoCloseable 
             unanswered(ex, arrived, batches);
             return known(arrived, batches);
         }
+    }
+
+    /**
+     * Uploads a file. A call that broke off is answered as {@link Failure.Unreachable} saying that
+     * nothing was sent, or that the outcome is unknown once something may have been.
+     */
+    @Override
+    public synchronized URI attach(
+            final IssueRef issue, final Path file, final String name, final String contentType) {
+        final AttachRequest request =
+                new AttachRequest(
+                        IssuesWire.access(access),
+                        board.value(),
+                        issue.value(),
+                        file.toString(),
+                        name,
+                        contentType);
+        final AtomicBoolean asked = new AtomicBoolean();
+        try {
+            return asking(
+                    () -> {
+                        final AttachAnswer answer =
+                                transferred(
+                                        true,
+                                        (client, more) -> {
+                                            asked.set(true);
+                                            return client.stream(
+                                                    Operation.ATTACH,
+                                                    request,
+                                                    AttachAnswer::read,
+                                                    stream(mostRead),
+                                                    more);
+                                        },
+                                        AttachAnswer::continues);
+                        final @Nullable String url = answer.url();
+                        if (url == null) {
+                            throw new BuildReaderException("The adapter answered no address");
+                        }
+                        try {
+                            return new URI(url);
+                        } catch (URISyntaxException ex) {
+                            throw new BuildReaderException("The adapter answered no address");
+                        }
+                    });
+        } catch (BuildReaderException ex) {
+            throw new TrackerException(
+                    new Failure.Unreachable(
+                            (asked.get()
+                                            ? "Whether the file was attached is unknown: "
+                                            : "The adapter was not reached, so nothing was sent: ")
+                                    + ex.getMessage()));
+        }
+    }
+
+    @Override
+    public synchronized FetchedAttachment fetch(
+            final IssueRef issue, final URI address, final Path into) {
+        final FetchRequest request =
+                new FetchRequest(
+                        IssuesWire.access(access),
+                        board.value(),
+                        issue.value(),
+                        address.toString(),
+                        into.toString());
+        return asking(
+                () -> {
+                    final FetchAnswer answer =
+                            transferred(
+                                    false,
+                                    (client, more) ->
+                                            client.stream(
+                                                    Operation.FETCH,
+                                                    request,
+                                                    FetchAnswer::read,
+                                                    stream(mostRead),
+                                                    more),
+                                    FetchAnswer::continues);
+                    final @Nullable String contentType = answer.contentType();
+                    final @Nullable Long size = answer.size();
+                    if (contentType == null || size == null) {
+                        throw new BuildReaderException(
+                                "The adapter answered no type or size of what it fetched");
+                    }
+                    return new FetchedAttachment(answer.name(), contentType, size);
+                });
+    }
+
+    /** Asks for one transfer, whose answers before the last say only that it goes on. */
+    private <A extends WireRecord> A transferred(
+            final boolean write, final Streaming<A> streaming, final Predicate<A> continues) {
+        final List<A> last = new ArrayList<>();
+        try {
+            line.stream(
+                    access.token(),
+                    write,
+                    streaming,
+                    event -> {
+                        if (inPlace(event, continues.test(event.value()))) {
+                            last.add(event.value());
+                        }
+                    });
+        } catch (ContractException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            abandon();
+            throw ex;
+        }
+        if (last.isEmpty()) {
+            throw new BuildReaderException("The adapter ended its replies before the last one");
+        }
+        return last.getFirst();
     }
 
     /** Refuses an answer whose {@code continues} contradicts its place, and tells if it ended. */

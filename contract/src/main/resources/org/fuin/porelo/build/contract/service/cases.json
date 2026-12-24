@@ -122,5 +122,7 @@
   "issues-labels-refused",
   "issues-execute",
   "issues-execute-conflict",
-  "issues-execute-refused"
+  "issues-execute-refused",
+  "issues-attach",
+  "issues-fetch"
 ]

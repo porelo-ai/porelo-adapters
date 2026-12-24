@@ -1,6 +1,7 @@
 package org.fuin.porelo.issues.api.model;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -40,6 +41,7 @@ public record Schema(
      * @param blockers the blockers of one issue
      * @param labels the labels of one issue
      * @param labelName the characters of a label's name
+     * @param attachment what an issue's attachments may be; {@code null} where the board takes none
      */
     public record Limits(
             int title,
@@ -48,7 +50,35 @@ public record Schema(
             @Nullable Integer children,
             @Nullable Integer blockers,
             @Nullable Integer labels,
-            @Nullable Integer labelName) {}
+            @Nullable Integer labelName,
+            @Nullable Attachment attachment) {}
+
+    /**
+     * What may be attached to an issue and fetched of it.
+     *
+     * @param attach the media types taken, each with the most bytes of a file of it
+     * @param image the most bytes fetched of an image
+     * @param file the most bytes fetched of any other file
+     * @param images the media types counted as images
+     * @param addresses the beginnings of the https addresses the tracker serves attachments under
+     * @param removalNote what a person must know before a link to an attachment is removed; {@code
+     *     null} where there is nothing to say
+     */
+    public record Attachment(
+            Map<String, Long> attach,
+            long image,
+            long file,
+            List<String> images,
+            List<String> addresses,
+            @Nullable String removalNote) {
+
+        /** Copies the collections. */
+        public Attachment {
+            attach = Map.copyOf(attach);
+            images = List.copyOf(images);
+            addresses = List.copyOf(addresses);
+        }
+    }
 
     /** Copies the lists. */
     public Schema {

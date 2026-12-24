@@ -1689,6 +1689,13 @@ final class Cache {
         return new IssueSet(answer, List.of());
     }
 
+    /** {@return whether the body of an issue, as the cache holds it, links an address} */
+    synchronized boolean links(final IssueRef ref, final String address) {
+        final @Nullable String id = index().idByReference.get(ref.value());
+        final Cached.@Nullable Issue issue = id == null ? null : issues.get(id);
+        return issue != null && BodyLinks.text(issue.body(), address).isPresent();
+    }
+
     /** {@return the node ids of the issues named, those the cache does not hold left out} */
     synchronized Map<String, IssueRef> byId(final List<IssueRef> refs) {
         final Map<String, IssueRef> named = new LinkedHashMap<>();
@@ -1744,9 +1751,10 @@ final class Cache {
     /**
      * Answers the board's schema from the cache's fields and the issues the board shows.
      *
+     * @param attachments Whether the instance takes attachments.
      * @return The schema.
      */
-    synchronized Schema schema() {
+    synchronized Schema schema(final boolean attachments) {
         final List<BoardField> board = new ArrayList<>();
         for (final Cached.Field field : fields) {
             final BoardField.@Nullable Kind kind = kind(field.dataType());
@@ -1766,7 +1774,7 @@ final class Cache {
                 shown.add(tracked(issue, items.get(id)));
             }
         }
-        return Schemas.schema(board, shown, organizationFields());
+        return Schemas.schema(board, shown, organizationFields(), attachments);
     }
 
     private static BoardField.@Nullable Kind kind(final String dataType) {

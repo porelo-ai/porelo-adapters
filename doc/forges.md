@@ -79,7 +79,7 @@ function, and `not served` when the adapter answers it `NotSupported` before its
 | `deploy-keys` | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{key_id}` | served | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{id}` | served | D: `GET /projects/:id/deploy_keys`, `POST /projects/:id/deploy_keys`, `DELETE /projects/:id/deploy_keys/:key_id` ([deploy_keys](https://docs.gitlab.com/api/deploy_keys/)) | not yet read |
 | `repository-create` | P R: `POST /orgs/{org}/repos` | served | P R: `POST /orgs/{org}/repos` | served | D: `POST /projects` ([projects](https://docs.gitlab.com/api/projects/)) | not yet read |
 
-## Issues (`Issues 2.1`)
+## Issues (`Issues 2.2`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|
@@ -88,3 +88,4 @@ function, and `not served` when the adapter answers it `NotSupported` before its
 | `comments` | P R: `GET …/issues/{issue_number}/comments`, `POST …/issues/{issue_number}/comments` | served | P R: `GET …/issues/{index}/comments`, `POST …/issues/{index}/comments` | not served | D: `GET /projects/:id/issues/:iid/notes`, `POST /projects/:id/issues/:iid/notes` ([notes](https://docs.gitlab.com/api/notes/)) | not yet read |
 | `labels` | P R: `GET …/labels`, `POST …/labels`, `PATCH …/labels/{name}`, `DELETE …/labels/{name}` | served | P R: `GET …/labels`, `POST …/labels`, `PATCH …/labels/{id}`, `DELETE …/labels/{id}` | not served | D: `GET /projects/:id/labels`, `POST /projects/:id/labels`, `PUT /projects/:id/labels/:label_id`, `DELETE /projects/:id/labels/:label_id` ([labels](https://docs.gitlab.com/api/labels/)) | not yet read |
 | `execute` | P R: `POST …/issues`, `PATCH …/issues/{issue_number}`, `POST …/issues/{issue_number}/sub_issues`, `POST …/issues/{issue_number}/dependencies/blocked_by`; R: a board's field values by GraphQL | served | P: `POST …/issues`, `PATCH …/issues/{index}`, `POST …/issues/{index}/dependencies`; P: none in the description holds sub-issues | not served | D: `POST /projects/:id/issues`, `PUT /projects/:id/issues/:issue_iid`, `POST /projects/:id/issues/:iid/links` ([issues](https://docs.gitlab.com/api/issues/), [issue_links](https://docs.gitlab.com/api/issue_links/)) | not yet read |
+| `attachments` | P: none in the description; R: an upload to `uploads.github.com`, and the body of `GET …/issues/{issue_number}` read as HTML for the address a file is served at | served | not yet read | not served | not yet read | not yet read |

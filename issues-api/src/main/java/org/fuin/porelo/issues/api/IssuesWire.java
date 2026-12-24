@@ -2,6 +2,9 @@ package org.fuin.porelo.issues.api;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
@@ -466,7 +469,8 @@ final class IssuesWire {
                         wide(schema.limits().children()),
                         wide(schema.limits().blockers()),
                         wide(schema.limits().labels()),
-                        wide(schema.limits().labelName())),
+                        wide(schema.limits().labelName()),
+                        attachment(schema.limits().attachment())),
                 schema.defaultLabels(),
                 priority(schema.priority()));
     }
@@ -497,7 +501,8 @@ final class IssuesWire {
                                         narrow(in.limits().children()),
                                         narrow(in.limits().blockers()),
                                         narrow(in.limits().labels()),
-                                        narrow(in.limits().labelName())),
+                                        narrow(in.limits().labelName()),
+                                        attachment(in.limits().attachment())),
                                 in.defaultLabels(),
                                 priority(in.priority())));
     }
@@ -853,6 +858,72 @@ final class IssuesWire {
             case Failure.NotLoaded notLoaded -> new Failure.NotLoaded(message);
             case Failure.Internal internal -> new Failure.Internal(message);
         };
+    }
+
+    // ---------------------------------------------------------------- attachments
+
+    private static org.fuin.porelo.contracts.adapter.issues.@Nullable AttachmentLimits attachment(
+            final Schema.@Nullable Attachment limits) {
+        return limits == null
+                ? null
+                : new org.fuin.porelo.contracts.adapter.issues.AttachmentLimits(
+                        limits.attach(),
+                        limits.image(),
+                        limits.file(),
+                        limits.images(),
+                        limits.addresses(),
+                        limits.removalNote());
+    }
+
+    private static Schema.@Nullable Attachment attachment(
+            final org.fuin.porelo.contracts.adapter.issues.@Nullable AttachmentLimits in) {
+        return in == null
+                ? null
+                : new Schema.Attachment(
+                        in.attach(),
+                        in.image(),
+                        in.file(),
+                        in.images(),
+                        in.addresses(),
+                        in.removalNote());
+    }
+
+    /**
+     * Reads the path of a file handed over, absolute and written as it is: a text that only becomes
+     * a normal path when it is read is refused.
+     *
+     * @param text The path as sent.
+     * @return The path.
+     * @throws TrackerException {@link Failure.Invalid} for any other text.
+     */
+    static Path path(final String text) {
+        try {
+            final Path path = Path.of(text);
+            if (path.isAbsolute() && path.normalize().toString().equals(text)) {
+                return path;
+            }
+        } catch (InvalidPathException ex) {
+            // Answered as any other text that is no path.
+        }
+        throw new TrackerException(
+                new Failure.Invalid(null, "The path is not absolute and normal"));
+    }
+
+    /**
+     * Reads the address of an attachment.
+     *
+     * @param text The address as sent.
+     * @return The address.
+     * @throws TrackerException {@link Failure.NotFound} for a text that is no address, since no
+     *     issue links it.
+     */
+    static URI address(final String text) {
+        try {
+            return new URI(text);
+        } catch (URISyntaxException ex) {
+            throw new TrackerException(
+                    new Failure.NotFound("attachment", "The address of the attachment is none"));
+        }
     }
 
     // ---------------------------------------------------------------- commands

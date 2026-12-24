@@ -880,7 +880,7 @@ class CacheTest {
                 .as("each issue's scope, on the board's own server")
                 .extracting(each -> each.scope().value())
                 .containsOnly("https://ghe.example.org/acme/app");
-        assertThat(cache.schema().scopes())
+        assertThat(cache.schema(true).scopes())
                 .as("the board's scopes")
                 .extracting(ScopeRef::value)
                 .containsExactly("https://ghe.example.org/acme/app");

@@ -31,7 +31,7 @@ final class GitHubFailures {
             case NOT_FOUND -> new DirectoryFailure(missing, "GitHub names nothing of that name");
             case UNAVAILABLE, WRITE_OUTCOME_UNKNOWN ->
                     new DirectoryFailure(Kind.UNREACHABLE, "GitHub did not answer");
-            case MALFORMED ->
+            case MALFORMED, ATTACHMENT_NOT_SHOWN ->
                     new DirectoryFailure(Kind.FAILED, "GitHub answered with something unreadable");
             case REFUSED -> new DirectoryFailure(Kind.FAILED, "GitHub refused the request");
         };

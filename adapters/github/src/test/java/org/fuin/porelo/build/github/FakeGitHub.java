@@ -1,5 +1,9 @@
 package org.fuin.porelo.build.github;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,8 +14,11 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import org.fuin.porelo.build.contract.FakedCase;
+import org.fuin.porelo.forge.github.Attachment;
+import org.fuin.porelo.forge.github.AttachmentType;
 import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.CursorPage;
+import org.fuin.porelo.forge.github.DownloadedAttachment;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.JobLog;
@@ -249,6 +256,62 @@ public final class FakeGitHub implements GitHub {
      */
     public volatile @Nullable Runnable onConditionalIssues;
 
+    /** The files uploaded as attachments, in order. */
+    public final List<Upload> uploads = new ArrayList<>();
+
+    /** What an upload was given. */
+    public record Upload(long repository, String name, AttachmentType type, byte[] bytes) {}
+
+    /** The address the next upload answers. */
+    public URI uploaded = Models.SOMEWHERE;
+
+    /** What a download serves, and the type it names. */
+    public byte[] served = new byte[0];
+
+    /** The type a download names. */
+    public String servedType = "application/octet-stream";
+
+    /** Thrown once a download wrote what it serves; null for none. */
+    public @Nullable GitHubException breakingOff;
+
+    @Override
+    public Attachment uploadAttachment(
+            final String token,
+            final long repositoryId,
+            final String name,
+            final AttachmentType type,
+            final InputStream bytes,
+            final long length) {
+        try {
+            uploads.add(new Upload(repositoryId, name, type, bytes.readAllBytes()));
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        asked("uploadAttachment", token, "", "", repositoryId, name, type, length);
+        return new Attachment(uploaded, "");
+    }
+
+    @Override
+    public DownloadedAttachment downloadAttachment(
+            final String token,
+            final String owner,
+            final String repo,
+            final long issueNumber,
+            final URI link,
+            final OutputStream into) {
+        asked("downloadAttachment", token, owner, repo, issueNumber, link);
+        try {
+            into.write(served);
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        final GitHubException broken = breakingOff;
+        if (broken != null) {
+            throw broken;
+        }
+        return new DownloadedAttachment(servedType, served.length);
+    }
+
     /** The client calls that write; a contract case holds the adapter to the ones it names. */
     private static final java.util.Set<String> WRITES =
             java.util.Set.of(
@@ -267,7 +330,8 @@ public final class FakeGitHub implements GitHub {
                     "removeBlockedBy",
                     "createLabel",
                     "deleteLabel",
-                    "updateLabel");
+                    "updateLabel",
+                    "uploadAttachment");
 
     /**
      * Runs once a call is recorded, before it answers or fails, with the call; null for nothing.

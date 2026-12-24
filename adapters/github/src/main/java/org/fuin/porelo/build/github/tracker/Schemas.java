@@ -37,7 +37,9 @@ final class Schemas {
      * 50 characters; its documentation names 100 issues below a parent and 50 blockers of one
      * issue.
      */
-    static final Schema.Limits LIMITS = new Schema.Limits(256, 65_536, 65_536, 100, 50, 100, 50);
+    static Schema.Limits limits(final Schema.@Nullable Attachment attachment) {
+        return new Schema.Limits(256, 65_536, 65_536, 100, 50, 100, 50, attachment);
+    }
 
     /** The labels GitHub gives a new repository. */
     static final List<String> DEFAULT_LABELS =
@@ -123,12 +125,14 @@ final class Schemas {
      * @param issues The board's issues, whose repositories are its scopes and whose types are the
      *     types it uses.
      * @param organizationFields The organization's issue fields a write by name reaches.
+     * @param attachments Whether the instance takes attachments.
      * @return The schema.
      */
     static Schema schema(
             final List<BoardField> fields,
             final List<TrackerIssue> issues,
-            final List<Cached.Field> organizationFields) {
+            final List<Cached.Field> organizationFields,
+            final boolean attachments) {
         final List<String> columns = new ArrayList<>();
         final List<Field> others = new ArrayList<>();
         for (final BoardField field : fields) {
@@ -153,7 +157,7 @@ final class Schemas {
                 List.copyOf(types),
                 scopes(issues),
                 CAPABILITIES,
-                LIMITS,
+                limits(attachments ? Attachments.LIMITS : null),
                 DEFAULT_LABELS,
                 priority(fields, organizationFields));
     }

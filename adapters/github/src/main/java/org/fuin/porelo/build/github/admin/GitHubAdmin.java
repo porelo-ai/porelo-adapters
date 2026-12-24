@@ -251,11 +251,24 @@ public final class GitHubAdmin implements ForgeAdmin {
                     Boolean.TRUE.equals(key.readOnly()));
         }
 
+        private static Fault fault(FailureKind kind) {
+            return switch (kind) {
+                case CREDENTIAL_REFUSED -> Fault.CREDENTIAL_REFUSED;
+                case NOT_FOUND -> Fault.NOT_FOUND;
+                case RATE_LIMITED -> Fault.RATE_LIMITED;
+                case WRITE_OUTCOME_UNKNOWN -> Fault.WRITE_OUTCOME_UNKNOWN;
+                case REFUSED -> Fault.REFUSED;
+                // No call of this service asks for an attachment.
+                case MALFORMED, ATTACHMENT_NOT_SHOWN -> Fault.MALFORMED;
+                case UNAVAILABLE -> Fault.UNAVAILABLE;
+            };
+        }
+
         private static AdminFailure failure(
                 GitHubException failure, boolean write, AdminFailure.Kind missing) {
             return Faults.failure(
                     "GitHub",
-                    Fault.valueOf(failure.kind().name()),
+                    fault(failure.kind()),
                     failure.status(),
                     failure.delay(),
                     write,

@@ -2,7 +2,9 @@ package org.fuin.porelo.issues.api;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,18 +20,23 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.ExtraService;
 import org.fuin.porelo.contracts.adapter.issues.Asked;
+import org.fuin.porelo.contracts.adapter.issues.AttachAnswer;
+import org.fuin.porelo.contracts.adapter.issues.AttachRequest;
 import org.fuin.porelo.contracts.adapter.issues.ChangedSinceAnswer;
 import org.fuin.porelo.contracts.adapter.issues.ChangedSinceRequest;
 import org.fuin.porelo.contracts.adapter.issues.CommentsAnswer;
 import org.fuin.porelo.contracts.adapter.issues.CommentsRequest;
 import org.fuin.porelo.contracts.adapter.issues.ExecuteAnswer;
 import org.fuin.porelo.contracts.adapter.issues.ExecuteRequest;
+import org.fuin.porelo.contracts.adapter.issues.FetchAnswer;
+import org.fuin.porelo.contracts.adapter.issues.FetchRequest;
 import org.fuin.porelo.contracts.adapter.issues.IssuesAnswer;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
 import org.fuin.porelo.contracts.adapter.issues.IssuesRequest;
@@ -37,6 +44,7 @@ import org.fuin.porelo.contracts.adapter.issues.IssuesRoutes;
 import org.fuin.porelo.contracts.adapter.issues.IssuesServer;
 import org.fuin.porelo.contracts.adapter.issues.LabelsAnswer;
 import org.fuin.porelo.contracts.adapter.issues.LabelsRequest;
+import org.fuin.porelo.contracts.adapter.issues.NotSupported;
 import org.fuin.porelo.contracts.adapter.issues.Operation;
 import org.fuin.porelo.contracts.adapter.issues.ReloadAnswer;
 import org.fuin.porelo.contracts.adapter.issues.ReloadRequest;
@@ -62,6 +70,7 @@ import org.fuin.porelo.issues.api.command.CommandResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.ScopeRef;
@@ -72,6 +81,7 @@ import org.fuin.porelo.issues.api.view.Related;
 import org.fuin.porelo.issues.api.view.UnlistedContent;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
+import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -239,6 +249,8 @@ public final class IssuesService implements ExtraService {
             throw ex.getCause();
         } catch (TrackerException ex) {
             throw IssuesWire.error(IssuesWire.scrubbed(ex.failure(), access.token()));
+        } catch (FunctionNotSupported ex) {
+            throw new NotSupported(ex.function(), null, "The board takes no such call");
         } catch (RuntimeException ex) {
             final StackTraceElement[] at = ex.getStackTrace();
             final String own =
@@ -485,6 +497,71 @@ public final class IssuesService implements ExtraService {
                                 IssuesWire.each(
                                         tracker.get().read(new View.Labels(scope)),
                                         IssuesWire::label));
+                    });
+        }
+
+        // ------------------------------------------------------------ the attachments
+
+        @Override
+        public void attach(
+                final Call<AttachRequest> call, final Answers<? super AttachAnswer> answers)
+                throws IOException {
+            final AttachRequest request = call.request();
+            answering(
+                    Operation.ATTACH,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final IssueRef issue =
+                                shaped("issue", () -> IssuesWire.reference(request.issue()));
+                        final Path path = IssuesWire.path(request.path());
+                        final Pager<AttachAnswer> pager =
+                                new Pager<>(answers, read -> new AttachAnswer(null, true));
+                        final URI url =
+                                working(
+                                        pager,
+                                        () ->
+                                                tracker.get()
+                                                        .attach(
+                                                                issue,
+                                                                path,
+                                                                request.name(),
+                                                                request.contentType()));
+                        pager.last(read -> new AttachAnswer(url.toString(), false));
+                        return DONE;
+                    });
+        }
+
+        @Override
+        public void fetch(final Call<FetchRequest> call, final Answers<? super FetchAnswer> answers)
+                throws IOException {
+            final FetchRequest request = call.request();
+            answering(
+                    Operation.FETCH,
+                    request.access(),
+                    request.board(),
+                    (tracker, token) -> {
+                        final IssueRef issue =
+                                shaped("issue", () -> IssuesWire.reference(request.issue()));
+                        final URI address = IssuesWire.address(request.url());
+                        final Path into = IssuesWire.path(request.into());
+                        final Pager<FetchAnswer> pager =
+                                new Pager<>(
+                                        answers, read -> new FetchAnswer(null, null, null, true));
+                        // Nobody takes the file of a caller that is gone.
+                        final FetchedAttachment fetched =
+                                working(
+                                        pager,
+                                        () -> tracker.get().fetch(issue, address, into),
+                                        Thread::interrupt);
+                        pager.last(
+                                read ->
+                                        new FetchAnswer(
+                                                fetched.name(),
+                                                fetched.contentType(),
+                                                fetched.size(),
+                                                false));
+                        return DONE;
                     });
         }
 
@@ -735,6 +812,13 @@ public final class IssuesService implements ExtraService {
      * works, so the caller's wait for one reply holds for work of any length.
      */
     private <T> T working(final Pager<?> pager, final Supplier<T> work) {
+        // A write is never cut: its outcome would be unknown.
+        return working(pager, work, worker -> {});
+    }
+
+    /** As without {@code gone}, which is told the work's thread when the caller is gone. */
+    private <T> T working(
+            final Pager<?> pager, final Supplier<T> work, final Consumer<Thread> gone) {
         if (!pager.streaming()) {
             return work.get();
         }
@@ -754,7 +838,12 @@ public final class IssuesService implements ExtraService {
                 try {
                     return done.get(beat.toNanos(), TimeUnit.NANOSECONDS);
                 } catch (TimeoutException stillWorking) {
-                    beat(pager);
+                    try {
+                        beat(pager);
+                    } catch (UncheckedIOException ex) {
+                        gone.accept(worker);
+                        throw ex;
+                    }
                 }
             }
         } catch (ExecutionException ex) {

@@ -1,6 +1,6 @@
 package org.fuin.porelo.build.http.admin;
 
-/** What a forge client names a failed call by; the forge clients each have this same set. */
+/** What a forge client names a failed call by, as far as this service can meet it. */
 public enum Fault {
     /** The credential was refused. */
     CREDENTIAL_REFUSED,

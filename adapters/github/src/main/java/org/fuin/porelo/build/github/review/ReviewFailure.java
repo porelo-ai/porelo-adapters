@@ -156,7 +156,7 @@ public final class ReviewFailure extends RuntimeException {
                                     "GitHub answered the write with nothing readable",
                                     null)
                             : null;
-            case REFUSED -> null;
+            case REFUSED, ATTACHMENT_NOT_SHOWN -> null;
         };
     }
 

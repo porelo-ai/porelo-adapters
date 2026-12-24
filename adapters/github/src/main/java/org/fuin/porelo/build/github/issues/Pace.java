@@ -423,6 +423,20 @@ public class Pace {
     }
 
     /**
+     * Sends one read of a call that is never sent again, since its answer may be written in part.
+     *
+     * @param call The call, whose instance and token the pace is kept for.
+     * @param read The request.
+     * @param <T> What it answers.
+     * @return Its answer.
+     * @throws ForgeIssuesRefused RateLimited, as {@link #read(IssueCall, Supplier)}.
+     * @throws GitHubException Any other failure of GitHub's, as the client threw it.
+     */
+    public <T> T once(final IssueCall call, final Supplier<T> read) {
+        return readOnce(call, told(new Before(1, Duration.ZERO, Duration.ZERO, ""), read));
+    }
+
+    /**
      * Refuses a request unsent while a hold runs. It has no span of its own, so the current one
      * tells it.
      */

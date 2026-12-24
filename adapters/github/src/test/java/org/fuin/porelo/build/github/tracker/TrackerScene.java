@@ -189,6 +189,18 @@ final class TrackerScene {
                 Caches.inFolder(cacheFolder, logged::add));
     }
 
+    /**
+     * {@return a tracker on the same fakes and the same cache folder that waits by a pace given}
+     */
+    GitHubIssueTracker paced(final Pace by) {
+        return new GitHubIssueTracker(
+                calls,
+                by,
+                new Access(URI.create(web), token),
+                board,
+                Caches.inFolder(cacheFolder, logged::add));
+    }
+
     /** The fakes answer one request at a time, so reads made side by side are taken in turn. */
     static <T> T locked(final Class<T> type, final T target, final Object lock) {
         return type.cast(
@@ -294,6 +306,8 @@ final class TrackerScene {
 
         String state = "OPEN";
 
+        String body = "Body";
+
         List<String> labels = List.of();
 
         GitHubGraphQl.@Nullable IssueParent parent;
@@ -335,7 +349,7 @@ final class TrackerScene {
                     number,
                     number,
                     title,
-                    "Body",
+                    body,
                     state,
                     null,
                     updated,
@@ -487,7 +501,7 @@ final class TrackerScene {
                 "title",
                 built.title,
                 "body",
-                "Body",
+                built.body,
                 "comments",
                 0,
                 "id",

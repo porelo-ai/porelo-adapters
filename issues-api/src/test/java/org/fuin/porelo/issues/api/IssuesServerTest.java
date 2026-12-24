@@ -17,7 +17,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.fuin.porelo.build.api.BuildReaderException;
 import org.fuin.porelo.build.api.BuildServer;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
@@ -37,6 +39,7 @@ import org.fuin.porelo.issues.api.command.CommandResult;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.Comment;
+import org.fuin.porelo.issues.api.model.FetchedAttachment;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
@@ -48,6 +51,7 @@ import org.fuin.porelo.issues.api.view.Related;
 import org.fuin.porelo.issues.api.view.UnlistedContent;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -96,6 +100,27 @@ class IssuesServerTest {
             given.add(within);
             return writes.apply(batches);
         }
+
+        final List<List<Object>> transfers = new CopyOnWriteArrayList<>();
+
+        @Nullable Supplier<Object> transfer;
+
+        @Override
+        public URI attach(
+                final IssueRef issue, final Path file, final String name, final String type) {
+            transfers.add(List.of(issue, file, name, type));
+            return transfer == null
+                    ? IssueTracker.super.attach(issue, file, name, type)
+                    : (URI) transfer.get();
+        }
+
+        @Override
+        public FetchedAttachment fetch(final IssueRef issue, final URI address, final Path into) {
+            transfers.add(List.of(issue, address, into));
+            return transfer == null
+                    ? IssueTracker.super.fetch(issue, address, into)
+                    : (FetchedAttachment) transfer.get();
+        }
     }
 
     /** The service served as an adapter serves it, its tracker and the clients opened to it. */
@@ -126,7 +151,7 @@ class IssuesServerTest {
         }
 
         Rig() {
-            this("read", "unlisted", "comments", "labels", "execute");
+            this("read", "unlisted", "comments", "labels", "execute", "attachments");
         }
 
         InstalledIssueTracker tracker() {
@@ -188,7 +213,12 @@ class IssuesServerTest {
                                 })
                         .routes(
                                 IssuesOverSocket.description(
-                                        "read", "unlisted", "comments", "labels", "execute"));
+                                        "read",
+                                        "unlisted",
+                                        "comments",
+                                        "labels",
+                                        "execute",
+                                        "attachments"));
         assertThat(routes.contract()).as("the contract served").isEqualTo(IssuesContract.CONTRACT);
         assertThat(routes.routes())
                 .as("the calls served match the published ones")
@@ -968,7 +998,9 @@ class IssuesServerTest {
                             Operation.UNLISTED, "unlisted",
                             Operation.COMMENTS, "comments",
                             Operation.LABELS, "labels",
-                            Operation.EXECUTE, "execute");
+                            Operation.EXECUTE, "execute",
+                            Operation.ATTACH, "attachments",
+                            Operation.FETCH, "attachments");
             for (final Map.Entry<Operation, String> each : leftOut.entrySet()) {
                 final IssuesOverSocket.Sent sent =
                         IssuesOverSocket.asked(client, each.getKey(), Map.of());
@@ -982,6 +1014,95 @@ class IssuesServerTest {
                     .as("a function the adapter has, asked the same way")
                     .containsEntry("error", "InvalidParameter");
             assertThat(rig.opened).as("no tracker was opened for any of them").isEmpty();
+        }
+    }
+
+    private static final IssueRef ISSUE = new IssueRef("acme/app#7");
+
+    private static final URI ADDRESS = URI.create("https://tracker.example/files/a.zip");
+
+    @Test
+    void anAttachAndAFetchReachTheTrackerAsAskedAndTheirAnswersComeBack() throws IOException {
+        // Harm: a file is taken from or written to another place than the caller named.
+        try (Rig rig = new Rig()) {
+            rig.tracker.transfer = () -> ADDRESS;
+            assertThat(rig.tracker().attach(ISSUE, Path.of("/x/a b.png"), "ä.png", "image/png"))
+                    .as("the attachment's address")
+                    .isEqualTo(ADDRESS);
+            final FetchedAttachment fetched =
+                    new FetchedAttachment("ä.zip", "application/zip", 5_000_000_000L);
+            rig.tracker.transfer = () -> fetched;
+            assertThat(rig.tracker().fetch(ISSUE, ADDRESS, Path.of("/x/new")))
+                    .as("what was fetched")
+                    .isEqualTo(fetched);
+            assertThat(rig.tracker.transfers)
+                    .as("what the tracker was asked")
+                    .containsExactly(
+                            List.of(ISSUE, Path.of("/x/a b.png"), "ä.png", "image/png"),
+                            List.of(ISSUE, ADDRESS, Path.of("/x/new")));
+        }
+    }
+
+    @Test
+    void aBoardThatTakesNoAttachmentsAnswersBothCallsNotSupportedNamingTheFunction()
+            throws IOException {
+        // Harm: a caller takes a board without attachments for one that failed, and tries again.
+        try (Rig rig = new Rig()) {
+            final InstalledIssueTracker tracker = rig.tracker();
+            for (final ThrowingCallable each :
+                    List.<ThrowingCallable>of(
+                            () -> tracker.attach(ISSUE, Path.of("/x/a.png"), "a.png", "image/png"),
+                            () -> tracker.fetch(ISSUE, ADDRESS, Path.of("/x/new")))) {
+                assertThatThrownBy(each)
+                        .isInstanceOfSatisfying(
+                                FunctionNotSupported.class,
+                                ex ->
+                                        assertThat(ex.function())
+                                                .as("the function that is missing")
+                                                .isEqualTo("attachments"));
+            }
+        }
+    }
+
+    @Test
+    void aPathThatOnlyBecomesNormalWhenReadReachesNoTracker() throws IOException {
+        // Harm: a path is taken as another one than the caller checked.
+        try (Rig rig = new Rig()) {
+            for (final String path :
+                    List.of("/x//a.png", "/x/a.png/", "/x/../a.png", "a.png", "")) {
+                final Map<String, Object> asked = new java.util.HashMap<>(parameters());
+                asked.putAll(
+                        Map.of(
+                                "issue", "acme/app#7",
+                                "path", path,
+                                "name", "a.png",
+                                "contentType", "image/png"));
+                assertThat(IssuesOverSocket.asked(rig.client(), Operation.ATTACH, asked).document())
+                        .as("the answer to the path %s", path)
+                        .containsEntry("error", "Invalid");
+            }
+            assertThat(rig.tracker.transfers).as("what the tracker was asked").isEmpty();
+        }
+    }
+
+    @Test
+    void anAttachWhoseAnswerNeverComesIsUnreachableWithItsOutcomeUnknown() throws IOException {
+        // Harm: a caller is told that nothing was attached although it may have been.
+        try (Rig rig = new Rig()) {
+            final InstalledIssueTracker tracker = rig.tracker();
+            rig.tracker.transfer =
+                    () -> {
+                        rig.clients.forEach(HttpClient::close);
+                        return ADDRESS;
+                    };
+            assertThatThrownBy(
+                            () -> tracker.attach(ISSUE, Path.of("/x/a.png"), "a.png", "image/png"))
+                    .isInstanceOfSatisfying(
+                            TrackerException.class,
+                            ex -> {
+                                assertThat(ex.failure()).isInstanceOf(Failure.Unreachable.class);
+                                assertThat(ex.failure().message()).contains("unknown");
+                            });
         }
     }
 

@@ -332,10 +332,10 @@ The administration service writes with the token, each write sent once; a write 
 
 ### Issues and project boards on GitHub
 
-The issues service (the contract `Issues 2.1`, of commands and views) reads and writes GitHub's issues and
+The issues service (the contract `Issues 2.2`, of commands and views) reads and writes GitHub's issues and
 the boards of its projects (Projects, the second version), with the token lent for each call. Its functions are
-`read`, `unlisted`, `comments`, `labels` and `execute`; `read` answers the views `Schema`, `WholeBoard`, `Reload`, `Issues`
-and `ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the
+`read`, `unlisted`, `comments`, `labels`, `execute` and `attachments`; `read` answers the views `Schema`, `WholeBoard`,
+`Reload`, `Issues` and `ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the
 interface's plain issues, and a field's options in GitHub's own words.
 
 - **A reference** is `<owner>/<repository>#<number>`. **A board** is a project's address,
@@ -358,6 +358,22 @@ interface's plain issues, and a field's options in GitHub's own words.
   GitHub gives a new repository, whatever defaults an organization has set of its own. The priority is the single select `Priority`, the project's own or else the organization's
   issue field, as a write to that name chooses it: its option `Urgent` stands for Highest, and `High`, `Medium` and
   `Low` for themselves, each only where the field has it; none stands for Lowest. A value passes as its option's name.
+- **Attachments** are taken on github.com alone: only there does the schema name `limits.attachment`, and a board of
+  another instance answers both calls `NotSupported` before GitHub is asked. Files pass by their path, never in a
+  message: a path is absolute and normal, no link lies on the way, nothing below `/proc`, `/sys` or `/dev` is touched.
+  Neither call takes the board's turn, so polls and writes go on beside it.
+  - `Attach` uploads a PNG, JPEG, GIF, SVG or MP4 file of at most 10,000,000 bytes for the issue's repository and
+    answers its address; any other type is refused before GitHub is asked, naming the types taken. The issue is not
+    changed: the caller links the address in its text. An upload is never sent again by itself; when its answer is
+    lost, the call says that the outcome is unknown.
+  - `Fetch` downloads an attachment into a new file only its owner reads, which appears under its name once it is
+    whole. It takes only an address of GitHub's attachments that the issue's body, read from GitHub at that call,
+    links outside code and comments; code marked by indentation alone counts as text. An image holds at most
+    10,000,000 bytes, any other file 25,000,000. GitHub gives an uploaded file out only where its page shows it: an
+    image as an image link, a video's link alone in its paragraph. A file attached on GitHub's own page is fetched
+    from a public repository and refused in a private one, since GitHub serves it there only to a signed-in browser.
+    When the cache knows of the link and GitHub's read does not show it yet, `Fetch` looks again for at most 60
+    seconds. The folder must lie on a file system that knows hard links.
 - **The views.** `WholeBoard` answers the board's items in the project's order, then the open issues of its
   repositories that are no items, then the issues outside those repositories that an item waits on; `onBoard` tells
   them apart. It answers from the cache alone and asks GitHub nothing, after a restart from the cache's file too; on a cache that holds nothing it is the call that fills it, with a hard refresh.

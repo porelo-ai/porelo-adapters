@@ -196,7 +196,7 @@ class GitHubAdminTest {
                     case RATE_LIMITED -> AdminFailure.Kind.RATE_LIMITED;
                     case CREDENTIAL_REFUSED -> AdminFailure.Kind.CREDENTIAL_REFUSED;
                     case NOT_FOUND -> AdminFailure.Kind.NO_SUCH_REPOSITORY;
-                    case MALFORMED, REFUSED -> AdminFailure.Kind.FAILED;
+                    case MALFORMED, REFUSED, ATTACHMENT_NOT_SHOWN -> AdminFailure.Kind.FAILED;
                 };
         assertThatThrownBy(() -> admin.deployKeys(API, TOKEN, REPO))
                 .isInstanceOfSatisfying(

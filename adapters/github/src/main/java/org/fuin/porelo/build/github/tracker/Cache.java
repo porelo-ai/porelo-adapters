@@ -1455,6 +1455,34 @@ final class Cache {
     }
 
     /**
+     * Takes each repository that holds an issue with a live item and is not among those read, with
+     * no mark, so the next read lists all of it. GitHub's names know no letter case and a caller
+     * writes one as it likes, so it is taken by the name in the issue's address, GitHub's own.
+     */
+    synchronized void joinRepositories() {
+        final Set<String> known = new HashSet<>();
+        for (final String name : repositories.keySet()) {
+            known.add(name.toLowerCase(java.util.Locale.ROOT));
+        }
+        for (final Cached.Item item : items.values()) {
+            final Cached.@Nullable Issue issue = issues.get(item.issue());
+            if (issue != null
+                    && !item.archived()
+                    && known.add(issue.repository().toLowerCase(java.util.Locale.ROOT))) {
+                repository(new Cached.Repository(gitHubsName(issue), 0, null));
+            }
+        }
+    }
+
+    private static String gitHubsName(final Cached.Issue issue) {
+        final String before = issue.url().replaceFirst("/issues/\\d+$", "");
+        final int from = before.length() - issue.repository().length();
+        return from > 0 && before.substring(from).equalsIgnoreCase(issue.repository())
+                ? before.substring(from)
+                : issue.repository();
+    }
+
+    /**
      * Keeps what a quick check saw of the project.
      *
      * @param updatedAt The project's {@code updatedAt}.

@@ -96,6 +96,7 @@ final class SoftRefresh {
             final Pace pace,
             final References.Project project,
             final Cache cache) {
+        cache.joinRepositories();
         final Map<String, Cached.Repository> held = cache.repositories();
         final List<String> outside = cache.outsideIds();
         final GitHubGraphQl.Look look =
@@ -316,12 +317,19 @@ final class SoftRefresh {
         }
         final List<String> blockersMoved = new ArrayList<>();
         final List<String> childrenMoved = new ArrayList<>();
+        // A parent may come after its sub-issue in this list, and not be in the cache yet.
+        final Map<Integer, String> listed = new HashMap<>();
+        for (final Issue issue : changed) {
+            listed.put(issue.number(), issue.nodeId());
+        }
         for (final Issue issue : changed) {
             final Cached.Issue read = CacheParts.of(issue, held.repository(), cache.issueFields());
             final Cached.@Nullable Issue before = cache.issue(read.id());
             final @Nullable String parentRef = CacheParts.reference(issue.parentIssueUrl());
+            final @Nullable String inList =
+                    parentRef == null ? null : listedId(parentRef, held.repository(), listed);
             final @Nullable String parent =
-                    parentRef == null ? null : cache.idOf(parentRef, before);
+                    parentRef == null || inList != null ? inList : cache.idOf(parentRef, before);
             final List<String> blockedBy = before == null ? List.of() : before.blockedBy();
             final Cached.Issue now =
                     Cache.withChildren(
@@ -350,6 +358,15 @@ final class SoftRefresh {
             }
         }
         links(call, pace, cache, blockersMoved, childrenMoved);
+    }
+
+    /** {@return the node id of an issue a repository's list holds; null for any other} */
+    private static @Nullable String listedId(
+            final String reference, final String repository, final Map<Integer, String> listed) {
+        final int hash = reference.indexOf('#');
+        return reference.substring(0, hash).equalsIgnoreCase(repository)
+                ? listed.get(Integer.valueOf(reference.substring(hash + 1)))
+                : null;
     }
 
     /**
@@ -600,11 +617,6 @@ final class SoftRefresh {
             final IssueCall call, final Pace pace, final Cache cache, final Cached.Item item) {
         if (cache.issue(item.issue()) == null) {
             outsideOrNew(call, pace, cache, item.issue());
-            final Cached.@Nullable Issue read = cache.issue(item.issue());
-            if (read != null && !cache.repositories().containsKey(read.repository())) {
-                // A repository the project did not show yet: its lists are read from now on.
-                cache.repository(new Cached.Repository(read.repository(), 0, null));
-            }
         }
         cache.putItem(item);
     }

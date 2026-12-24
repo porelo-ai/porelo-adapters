@@ -447,6 +447,8 @@ it asks in as many requests as GitHub's limits on repositories and issues need. 
   newest time the cache saw.
 - **A repository whose count of open issues still differs** from the cache's has its open issues' ids read; an open
   issue the cache holds that is not among them leaves.
+- **A repository new to the board**, the first of whose issues became an item since the last whole read, is taken into
+  the quick check at the next soft refresh and its list of issues read whole, whoever put the issue there.
 - **A moved project time** reads only the times of the items GitHub's item filter finds changed since the day of the
   cache's project time, then by id, a hundred a request, the values of those newer than the cache's or not held; every
   other item of the day costs only its line among the times. Since the cache keeps no time from a write's answer, the

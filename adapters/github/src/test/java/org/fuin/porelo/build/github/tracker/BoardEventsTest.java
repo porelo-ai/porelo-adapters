@@ -64,6 +64,8 @@ import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.FieldValue;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueId;
 import org.fuin.porelo.issues.api.model.IssueRef;
@@ -1464,6 +1466,198 @@ class BoardEventsTest {
                 .isEqualTo(1);
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
+    }
+
+    @Test
+    void anIssueMadeInARepositoryNewToTheBoardIsAnsweredWithItsPriorityAndReadOnFromThen() {
+        // Harm: the first issue of a repository is shown without the priority its caller set, and
+        // a later change of it at GitHub is never told, until a person reloads the board.
+        final BoardContent whole = wholeWithout(thirdRepository());
+        final IssueRef made = madeWithPriority(whole, WEB + emptied);
+
+        final Changes first = poll(whole.token());
+        Edits.title(board, plain(made), "Titled at GitHub");
+        settle();
+        final Changes second = poll(first.token());
+
+        assertThat(told(first, made).fields())
+                .as("the fields of the issue made")
+                .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
+        assertThat(told(second, made).title())
+                .as("the title changed at GitHub")
+                .isEqualTo("Titled at GitHub");
+    }
+
+    @Test
+    void aCacheFileThatLacksARepositoryOfTheBoardMendsItselfAtItsFirstRefresh() {
+        // Harm: a cache written before stays wrong for good after the adapter was updated.
+        final BoardContent whole = wholeWithout(thirdRepository());
+        final IssueRef made = madeWithPriority(whole, WEB + emptied);
+        tracker = opened();
+
+        final Changes first = poll(whole.token());
+
+        assertThat(listsRead()).as("repository lists read").contains(emptied);
+        assertThat(told(first, made).fields())
+                .as("the fields of the issue made")
+                .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
+    }
+
+    @Test
+    void anIssueHeldAsOneOutsideThatIsPutOnTheBoardBringsItsRepository() {
+        // Harm: a parent in a foreign repository becomes an item, and the other open issues of its
+        // repository are never shown.
+        final String repository = thirdRepository();
+        final BoardContent without = wholeWithout(repository);
+        final String outside = Edits.newIssue(board, repository, "The parent outside", false);
+        final Issue child =
+                without.issues().stream()
+                        .filter(each -> each.onBoard() && each.open() && each.parent() == null)
+                        .findFirst()
+                        .orElseThrow();
+        Edits.link(board, outside, plain(child.ref()));
+        settle();
+        final BoardContent whole = wholeAnew();
+        final String other = Edits.newIssue(board, repository, "Another of it", false);
+        addToBoard(outside);
+        settle();
+
+        final ChangeToken joined = poll(whole.token()).token();
+        poll(joined);
+
+        assertThat(cached(new IssueRef(other)))
+                .as("another open issue of the repository, off the board")
+                .isPresent();
+    }
+
+    @Test
+    void aRepositoryWrittenInOtherLetterCaseIsNotReadTwice() {
+        // Harm: a caller's spelling makes every poll read one repository's whole list twice.
+        final BoardContent whole = whole();
+        final Issue like = openOnBoard(whole, 0);
+        final String repository = repositoryOf(like.ref());
+        final IssueRef made =
+                madeWithPriority(whole, WEB + repository.toUpperCase(java.util.Locale.ROOT));
+
+        poll(whole.token());
+
+        assertThat(made.value()).as("the issue as the caller named it").startsWith("FAKE-ORG/");
+        assertThat(caches.cache(new Caches.Key(WEB, ORG, 1, TOKEN)).repositories().keySet())
+                .as("the repositories the cache reads")
+                .filteredOn(repository::equalsIgnoreCase)
+                .hasSize(1);
+    }
+
+    @Test
+    void aNewRepositoryWrittenInOtherLetterCaseIsReadUnderGitHubsName() {
+        // Harm: every issue of the repository has one reference until a reload and another after,
+        // and none finds its parent, which GitHub names in its own spelling.
+        final BoardContent whole = wholeWithout(thirdRepository());
+        final IssueRef made =
+                madeWithPriority(whole, WEB + emptied.toUpperCase(java.util.Locale.ROOT));
+        final String number = made.value().substring(made.value().indexOf('#'));
+
+        final Changes changes = poll(whole.token());
+
+        assertThat(told(changes, new IssueRef(emptied + number)).fields())
+                .as("the fields of the issue under GitHub's name")
+                .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
+    }
+
+    @Test
+    void aSubIssueOfARepositoryNewToTheBoardKeepsItsParentWhicheverOfThemChangedLast() {
+        // Harm: a story of the new repository is shown without its sub-issues until a reload,
+        // since GitHub lists the issue changed last first.
+        final BoardContent whole = wholeWithout(thirdRepository());
+        final String story = Edits.newIssue(board, emptied, "The story", false);
+        final String child = Edits.newIssue(board, emptied, "Its sub-issue", false);
+        Edits.link(board, story, child);
+        settle();
+        Edits.title(board, child, "Its sub-issue, changed last");
+        settle();
+        // Only another issue is an item, so the list alone brings the story into the cache.
+        addToBoard(Edits.newIssue(board, emptied, "On the board", false));
+        settle();
+
+        poll(poll(whole.token()).token());
+
+        assertThat(cached(new IssueRef(child)).orElseThrow().parent())
+                .as("the sub-issue's parent")
+                .isEqualTo(new IssueRef(story));
+        assertThat(cached(new IssueRef(story)).orElseThrow().children())
+                .as("the story's sub-issues")
+                .containsExactly(new IssueRef(child));
+    }
+
+    /** The repository of the board that holds the fewest of its issues. */
+    private String thirdRepository() {
+        final Map<String, Long> counts =
+                whole().issues().stream()
+                        .collect(
+                                Collectors.groupingBy(
+                                        each -> repositoryOf(each.ref()), Collectors.counting()));
+        return counts.entrySet().stream().min(Map.Entry.comparingByValue()).orElseThrow().getKey();
+    }
+
+    /** The repository {@link #wholeWithout} emptied. */
+    private String emptied = "";
+
+    /** Deletes a repository's issues at GitHub and reads the board whole, so it is new to it. */
+    private BoardContent wholeWithout(final String repository) {
+        for (final Issue each : whole().issues()) {
+            if (repository.equals(repositoryOf(each.ref()))) {
+                Edits.delete(board, plain(each.ref()));
+            }
+        }
+        emptied = repository;
+        settle();
+        return wholeAnew();
+    }
+
+    /** Makes an issue with a priority on the board through one batch. */
+    private IssueRef madeWithPriority(final BoardContent whole, final String scope) {
+        final LocalId made = new LocalId("made");
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("create"),
+                                        List.of(
+                                                new Command.CreateIssue(
+                                                        new CommandId("c1"),
+                                                        made,
+                                                        new ScopeRef(scope),
+                                                        "Made here",
+                                                        "Body",
+                                                        null),
+                                                new Command.MoveTo(
+                                                        new CommandId("c2"),
+                                                        made,
+                                                        Objects.requireNonNull(
+                                                                openOnBoard(whole, 0).column())),
+                                                new Command.SetField(
+                                                        new CommandId("c3"),
+                                                        made,
+                                                        new FieldName("Priority"),
+                                                        new FieldValue.Option("High"))))),
+                        Duration.ofMinutes(5));
+        assertThat(commands(written))
+                .as("the create")
+                .allMatch(each -> each instanceof CommandResult.Done);
+        return Objects.requireNonNull(
+                ((BatchResult.Written) written.getFirst()).created().get(made));
+    }
+
+    private static Issue told(final Changes changes, final IssueRef ref) {
+        return changes.changed().stream()
+                .filter(each -> each.ref().equals(ref))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(ref + " not told in " + changes.changed()));
+    }
+
+    /** A reference as the board's edits take it: owner, name and number. */
+    private static String plain(final IssueRef ref) {
+        return repositoryOf(ref) + ref.value().substring(ref.value().indexOf('#'));
     }
 
     @Test

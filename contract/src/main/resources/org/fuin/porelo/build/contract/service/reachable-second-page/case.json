@@ -8,9 +8,9 @@
     "answer": {
       "repositories": [
         {
-          "fullName": "acme/repo-51",
-          "https": "https://git.example/acme/repo-51.git",
-          "ssh": "git@git.example:acme/repo-51.git",
+          "fullName": "acme/last",
+          "https": "https://git.example/acme/last.git",
+          "ssh": "git@git.example:acme/last.git",
           "defaultBranch": "main",
           "private": false
         }

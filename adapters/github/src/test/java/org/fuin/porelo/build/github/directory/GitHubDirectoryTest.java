@@ -502,32 +502,33 @@ class GitHubDirectoryTest {
     }
 
     @Test
-    void theReachableRepositoriesGoOnAtTheCursorUntilNoneIsLeft() {
-        for (int index = 0; index < 51; index++) {
+    void aHundredAndTwentySevenReachableRepositoriesTakeTwoRequests() {
+        for (int index = 0; index < 127; index++) {
             forge.reached.add(reached("acme/r" + index));
         }
 
         final var first = directory.reachable(WEB, TOKEN, null, null);
         final var last = directory.reachable(WEB, TOKEN, null, first.cursor());
 
-        assertThat(first.repositories()).hasSize(50);
+        assertThat(first.repositories()).hasSize(100);
         assertThat(first.cursor()).isEqualTo("2");
-        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
-        assertThat(last.cursor()).isNull();
+        assertThat(last.repositories()).hasSize(27);
+        assertThat(last.repositories().getLast().fullName()).isEqualTo("acme/r126");
+        assertThat(last.cursor()).as("nothing is left after the second request").isNull();
     }
 
     @Test
     void aSearchKeepsMatchingNamesAndAnEmptyPageStillNamesTheNext() {
-        for (int index = 0; index < 51; index++) {
+        for (int index = 0; index < 101; index++) {
             forge.reached.add(reached("acme/r" + index));
         }
 
-        final var first = directory.reachable(WEB, TOKEN, "ACME/R50", null);
-        final var last = directory.reachable(WEB, TOKEN, "ACME/R50", first.cursor());
+        final var first = directory.reachable(WEB, TOKEN, "ACME/R100", null);
+        final var last = directory.reachable(WEB, TOKEN, "ACME/R100", first.cursor());
 
         assertThat(first.repositories()).isEmpty();
         assertThat(first.cursor()).as("the caller must not stop here").isEqualTo("2");
-        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r50");
+        assertThat(last.repositories()).extracting("fullName").containsExactly("acme/r100");
     }
 
     @Test

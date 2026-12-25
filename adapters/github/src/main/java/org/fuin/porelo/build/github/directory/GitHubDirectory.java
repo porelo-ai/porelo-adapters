@@ -56,6 +56,9 @@ public final class GitHubDirectory implements ForgeDirectory {
 
     private static final int LAST_PAGE = 20;
 
+    /** Repositories are listed this many to a page, the most GitHub gives. */
+    private static final int REPOSITORIES = 100;
+
     private final Function<String, GitHub> rest;
 
     private final Duration callLength;
@@ -251,9 +254,7 @@ public final class GitHubDirectory implements ForgeDirectory {
         final int number = ReachedPages.number(cursor);
         final GitHub client = client(api);
         final Page<Repository> read =
-                reading(
-                        () -> client.userRepositories(token, number, ReachedPages.SIZE),
-                        Kind.FAILED);
+                reading(() -> client.userRepositories(token, number, REPOSITORIES), Kind.FAILED);
         return ReachedPages.answer(
                 number,
                 read.more(),

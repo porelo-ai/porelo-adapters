@@ -306,7 +306,7 @@ before a request.
   and `unknown` for the three that need a write, which no read shows; a 401 on the read of the token's own account is `CredentialRefused`, and any other failure is `unknown`. The
   permission is named as a fine-grained token's, such as `Administration: Read and write`. When the client
   shows the token's classic scopes, they decide the three that need a write; for any other token none is read.
-- **`reachable`**: the repositories the token's account owns, collaborates on or reaches through an organization, 50
+- **`reachable`**: the repositories the token's account owns, collaborates on or reaches through an organization, 100
   read at a time, each with its full name, https and ssh address, default branch, whether it is private and whether
   the token may push, which is absent when GitHub does not say. GitHub names a default branch for an empty repository
   too. A search keeps the full names that hold it, case ignored; it is applied to each page read, so a page may hold
@@ -689,7 +689,7 @@ call names the instance by its web address, as a review call does.
   for the three that need a write; a 401 on the read of the token's own account is `CredentialRefused`, and any
   other failure is `unknown`.
 - **`reachable`**: the repositories the token's account reaches, with the fields, the search and the cursor as on
-  GitHub, 50 read at a time. An empty repository carries no default branch, and a repository whose visibility Forgejo
+  GitHub, but 50 read at a time, Forgejo's default maximum. An empty repository carries no default branch, and a repository whose visibility Forgejo
   does not say fails the page.
 - **`repositories`**: an organization's repositories, 50 to a page, each with the address a mirror was made from
   only when the repository is a mirror and that address is an absolute http or https one, without

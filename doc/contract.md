@@ -253,7 +253,7 @@ The cases for the directory service:
 | `reach-missing` | a read refused for want of the permission, `missing` for that need alone |
 | `reach-refused` | a 401 on the account read, `CredentialRefused` |
 | `reachable`, `reachable-search` | the repositories the token reaches, a missing push right left out and an empty repository with a default branch or without one; only the full names that hold the search, case ignored |
-| `reachable-second-page` | the page a cursor names, the last repository of 51, with no cursor after it |
+| `reachable-second-page` | the page a cursor names: the one repository, `acme/last`, after a first page the scene fills at the size the adapter reads, with no cursor after it |
 | `reachable-refused` | a refused credential, `CredentialRefused` |
 | `installation`, `installation-none` | an installation token that sees a repository, `seesRepositories` true; one that sees none, false |
 | `repositories`, `repositories-missing` | an organization's repositories, with a mirror's origin only for a mirror; an unknown organization, `NoSuchOrganization` |

@@ -294,23 +294,24 @@ final class ForgejoServiceScenes {
                                             "_private",
                                             false)));
             case "reachable-second-page" ->
+                    // A full page of 50, and one more.
                     forge.answer(
                             "reachable",
                             java.util.stream.IntStream.rangeClosed(1, 51)
                                     .mapToObj(
-                                            each ->
+                                            each -> each == 51 ? "acme/last" : "acme/repo-" + each)
+                                    .map(
+                                            fullName ->
                                                     make(
                                                             Repository.class,
                                                             "fullName",
-                                                            "acme/repo-" + each,
+                                                            fullName,
                                                             "cloneUrl",
-                                                            "https://git.example/acme/repo-"
-                                                                    + each
+                                                            "https://git.example/"
+                                                                    + fullName
                                                                     + ".git",
                                                             "sshUrl",
-                                                            "git@git.example:acme/repo-"
-                                                                    + each
-                                                                    + ".git",
+                                                            "git@git.example:" + fullName + ".git",
                                                             "defaultBranch",
                                                             "main",
                                                             "_private",

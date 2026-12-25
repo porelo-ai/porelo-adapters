@@ -1,0 +1,2 @@
+title: The GitHub adapter reads the repositories an account reaches 100 to a page instead of 50, so a long list takes half the requests.
+type: changed

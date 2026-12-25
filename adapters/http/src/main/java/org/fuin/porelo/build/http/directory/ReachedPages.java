@@ -10,9 +10,6 @@ import org.jspecify.annotations.Nullable;
 /** The pages of the repositories a token reaches, whose cursor is a forge's page number. */
 public final class ReachedPages {
 
-    /** How many repositories are asked for at once, the most Forgejo gives by default. */
-    public static final int SIZE = 50;
-
     private static final Pattern CURSOR = Pattern.compile("[1-9][0-9]{0,5}");
 
     /** The last page a cursor names; no cursor beyond it is ever given. */

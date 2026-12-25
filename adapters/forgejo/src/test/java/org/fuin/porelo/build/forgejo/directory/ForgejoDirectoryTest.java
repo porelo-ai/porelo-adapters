@@ -565,6 +565,28 @@ class ForgejoDirectoryTest {
     }
 
     @Test
+    void anInstanceThatCapsItsPagesAtFiftyIsReadWhole() {
+        final List<Repository> all = new ArrayList<>();
+        for (int index = 0; index < 127; index++) {
+            all.add(reached("acme/r" + index));
+        }
+        forge.answer("reachable", all);
+
+        final List<String> names = new ArrayList<>();
+        String cursor = null;
+        do {
+            final var page = directory.reachable(WEB, TOKEN, null, cursor);
+            page.repositories().forEach(each -> names.add(each.fullName()));
+            cursor = page.cursor();
+        } while (cursor != null);
+
+        assertThat(names)
+                .as("every repository, none cut off by the instance's cap")
+                .containsExactlyElementsOf(all.stream().map(Repository::fullName).toList());
+        assertThat(forge.calls()).as("the requests of 50, 50 and 27").hasSize(3);
+    }
+
+    @Test
     void aSearchKeepsMatchingNamesAndAnEmptyPageStillNamesTheNext() {
         final List<Repository> all = new ArrayList<>();
         for (int index = 0; index < 51; index++) {

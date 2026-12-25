@@ -753,6 +753,9 @@ public final class FakeForgejo implements Forgejo {
                 false);
     }
 
+    /** The most rows Forgejo puts on a page by default, whatever limit is asked. */
+    private static final int MOST_ROWS = 50;
+
     @Override
     @SuppressWarnings("unchecked")
     public Page<Repository> userRepositories(final String token, final int page, final int limit) {
@@ -760,8 +763,15 @@ public final class FakeForgejo implements Forgejo {
         if (script.keyed.get("reachable") instanceof Page<?> fixed) {
             return (Page<Repository>) fixed;
         }
-        return page(
-                list(token, script.keyed.get("reachable"), Repository.class), page, limit, false);
+        // The hardest instance to read whole: it caps the page and sends no paging headers, so the
+        // client takes a page shorter than the limit asked for the last.
+        final Page<Repository> capped =
+                page(
+                        list(token, script.keyed.get("reachable"), Repository.class),
+                        page,
+                        Math.min(limit, MOST_ROWS),
+                        false);
+        return new Page<>(capped.items(), capped.items().size() >= limit, null);
     }
 
     @Override

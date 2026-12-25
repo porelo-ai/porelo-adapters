@@ -309,16 +309,18 @@ final class GitHubServiceScenes {
                                 false));
             }
             case "reachable-second-page" -> {
-                for (int each = 1; each <= 51; each++) {
+                // A full page of 100, and one more.
+                for (int each = 1; each <= 101; each++) {
+                    final String fullName = each == 101 ? "acme/last" : "acme/repo-" + each;
                     rest.reached.add(
                             Models.of(
                                     Repository.class,
                                     "fullName",
-                                    "acme/repo-" + each,
+                                    fullName,
                                     "cloneUrl",
-                                    "https://git.example/acme/repo-" + each + ".git",
+                                    "https://git.example/" + fullName + ".git",
                                     "sshUrl",
-                                    "git@git.example:acme/repo-" + each + ".git",
+                                    "git@git.example:" + fullName + ".git",
                                     "defaultBranch",
                                     "main"));
                 }

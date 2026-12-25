@@ -55,7 +55,10 @@ public final class ForgejoDirectory implements ForgeDirectory {
 
     private static final int LAST_PAGE = 40;
 
-    /** Repositories are listed this many to a page. */
+    /**
+     * Repositories are listed this many to a page, Forgejo's default maximum: a page it cuts below
+     * the size asked could be taken for the last.
+     */
     private static final int REPOSITORIES = 50;
 
     private static final Pattern CURSOR = Pattern.compile("[1-9][0-9]{0,5}");
@@ -315,9 +318,7 @@ public final class ForgejoDirectory implements ForgeDirectory {
         final int number = ReachedPages.number(cursor);
         final Forgejo client = client(api);
         final Page<org.fuin.porelo.forge.forgejo.model.Repository> read =
-                reading(
-                        () -> client.userRepositories(token, number, ReachedPages.SIZE),
-                        Kind.FAILED);
+                reading(() -> client.userRepositories(token, number, REPOSITORIES), Kind.FAILED);
         return ReachedPages.answer(
                 number,
                 read.more(),

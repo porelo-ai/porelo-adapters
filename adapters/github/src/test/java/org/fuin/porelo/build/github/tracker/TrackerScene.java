@@ -189,6 +189,12 @@ final class TrackerScene {
                 Caches.inFolder(cacheFolder, logged::add));
     }
 
+    /** {@return a tracker of a new process on the same fakes and the caches given} */
+    GitHubIssueTracker on(final Caches caches) {
+        return new GitHubIssueTracker(
+                calls, pace, new Access(URI.create(web), token), board, caches);
+    }
+
     /**
      * {@return a tracker on the same fakes and the same cache folder that waits by a pace given}
      */

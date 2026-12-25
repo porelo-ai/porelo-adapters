@@ -186,6 +186,31 @@ final class Cache {
                 cacheId);
     }
 
+    /**
+     * Empties the cache, as before its first hard refresh, once memory ran short in a change of it:
+     * what it holds then may be half of a board, which must not be answered or stored as the whole.
+     * The times handed out stay taken. Its file is left as it is.
+     */
+    synchronized void forget() {
+        hardRefreshAt = 0;
+        projectId = "";
+        projectUpdatedAt = Cached.State.empty().projectUpdatedAt();
+        itemCount = 0;
+        itemsComparedAt = 0;
+        fields = List.of();
+        issueFields = List.of();
+        repositories.clear();
+        issues.clear();
+        items.clear();
+        left.clear();
+        readAgain.clear();
+        built.clear();
+        written.clear();
+        placed.clear();
+        placing.clear();
+        dirty = false;
+    }
+
     /** {@return whether a hard refresh ever filled the cache} */
     synchronized boolean loaded() {
         return hardRefreshAt > 0;

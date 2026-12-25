@@ -259,6 +259,18 @@ public final class SideBySideChanges {
                 sent[at] = new Sent(null, null, e);
             }
             return;
+        } catch (final OutOfMemoryError e) {
+            // Told as the part's own failure: thrown on, it would end this thread without a word
+            // while the others go on sending.
+            stop.set(true);
+            for (final int at : part.places()) {
+                sent[at] =
+                        new Sent(
+                                null,
+                                null,
+                                new IllegalStateException("The adapter's memory ran short", e));
+            }
+            return;
         }
         if (answer.outcomes().size() != asked.size()) {
             // An answer of another count says nothing of any part: each may stand.

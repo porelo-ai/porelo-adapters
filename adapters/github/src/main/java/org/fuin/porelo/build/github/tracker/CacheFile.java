@@ -21,6 +21,7 @@ import java.util.function.UnaryOperator;
 import org.apache.fory.Fory;
 import org.apache.fory.ThreadSafeFory;
 import org.apache.fory.config.CompatibleMode;
+import org.apache.fory.memory.MemoryBuffer;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,7 +34,7 @@ import org.jspecify.annotations.Nullable;
  * another format, unreadable or not a regular file reads as none and is deleted, and why is told in
  * one line that names nothing of an issue.
  */
-final class CacheFile {
+class CacheFile {
 
     /** The format a file is written in; a file of another is deleted. */
     static final int VERSION = 3;
@@ -42,8 +43,8 @@ final class CacheFile {
     private static final int MAGIC = 0x50474331;
 
     /**
-     * The largest file read: a project of 3,500 issues takes some megabytes, and a file must not
-     * make the adapter run out of memory.
+     * The largest file read: a project of 3,500 issues takes some megabytes. One that the adapter's
+     * memory does not hold is read as none.
      */
     static final long MOST_BYTES = 128L * 1024 * 1024;
 
@@ -64,6 +65,9 @@ final class CacheFile {
 
     /** The folder an older adapter kept its repository lists in; null when it kept none. */
     private final @Nullable Path oldLists;
+
+    /** What the buffer of a write starts with; it grows as the cache needs. */
+    private static final int FIRST_BYTES = 1 << 16;
 
     /** The names an older adapter's board copy gave its files. */
     private static final List<String> OLD = List.of(".board", ".marks", ".listed");
@@ -181,9 +185,24 @@ final class CacheFile {
             return (Cached.State) FORY.deserialize(Arrays.copyOfRange(all.array(), 8, all.limit()));
         } catch (final NoSuchFileException e) {
             return null;
-        } catch (final IOException | RuntimeException | StackOverflowError e) {
+        } catch (final IOException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
+            if (memoryShort(e)) {
+                // It says nothing about the file, which stays for the next start.
+                dropped.accept("cache file not read, the adapter's memory ran short");
+                return null;
+            }
             return drop(file, "unreadable, " + e.getClass().getSimpleName(), dropped);
         }
+    }
+
+    /** {@return whether memory ran short, which Fory tells as the cause of a failure of its own} */
+    static boolean memoryShort(final Throwable thrown) {
+        for (Throwable each = thrown; each != null; each = each.getCause()) {
+            if (each instanceof OutOfMemoryError) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {@return whether a file is the user's own and no one else may read or write it} */
@@ -225,7 +244,11 @@ final class CacheFile {
             final Cached.State state)
             throws IOException {
         final Path file = file(web, owner, number, token);
-        final byte[] body = FORY.serialize(state);
+        // A buffer of this write's own: one of Fory's stays with it at the size it grew to when a
+        // write fails, so memory that ran short once would stay short.
+        final MemoryBuffer buffer = MemoryBuffer.newHeapBuffer(FIRST_BYTES);
+        FORY.serialize(buffer, state);
+        final byte[] body = buffer.getBytes(0, buffer.writerIndex());
         final ByteBuffer bytes = ByteBuffer.allocate(8 + body.length);
         bytes.putInt(MAGIC).putInt(VERSION).put(body);
         Files.createDirectories(directory, DIRECTORY_MODE);

@@ -212,6 +212,10 @@ public final class GitHubIssueTracker implements IssueTracker {
                     };
         } catch (final RuntimeException e) {
             throw Failures.of(e, about, access.token());
+        } catch (final OutOfMemoryError e) {
+            tellMemoryShort("github read: the adapter's memory ran short");
+            throw new TrackerException(
+                    new Failure.Internal("The adapter's memory ran short in the read"));
         }
     }
 
@@ -315,12 +319,14 @@ public final class GitHubIssueTracker implements IssueTracker {
                             : ProjectFieldsRead.read(call, project, pace);
         } catch (final RuntimeException e) {
             // Nothing was written yet: every batch is told why, none is guessed at.
-            final TrackerException why = Failures.of(e, board.value(), access.token());
-            final List<BatchResult> none = new ArrayList<>();
-            for (final Batch batch : batches) {
-                none.add(new BatchResult.NotWritten(batch.id(), null, why.failure()));
-            }
-            return none;
+            return notWritten(batches, Failures.of(e, board.value(), access.token()).failure());
+        } catch (final OutOfMemoryError e) {
+            cache.forget();
+            tellMemoryShort("github write: the adapter's memory ran short before it, nothing sent");
+            return notWritten(
+                    batches,
+                    new Failure.Internal(
+                            "The adapter's memory ran short before it wrote; nothing was sent"));
         } finally {
             line.looked();
         }
@@ -341,43 +347,89 @@ public final class GitHubIssueTracker implements IssueTracker {
                             (own + ": " + e.getMessage() + where)
                                     .replace(access.token(), "<token>"),
                             own + where);
-            final Failure why = new Failure.Internal("The adapter failed after it began to write");
-            final List<BatchResult> unknown = new ArrayList<>();
-            for (final Batch batch : batches) {
-                unknown.add(
-                        new BatchResult.Written(
-                                batch.id(),
-                                batch.commands().stream()
-                                        .<CommandResult>map(
-                                                command ->
-                                                        new CommandResult.Unknown(
-                                                                command.id(), why))
-                                        .toList(),
-                                Map.of(),
-                                Map.of(),
-                                List.of()));
-            }
-            return unknown;
+            return unknown(
+                    batches, new Failure.Internal("The adapter failed after it began to write"));
+        } catch (final OutOfMemoryError e) {
+            // As above: what was sent may stand, and the board is read anew.
+            cache.forget();
+            tellMemoryShort(
+                    "github write: the adapter's memory ran short in it, every command unknown");
+            return unknown(
+                    batches,
+                    new Failure.Internal(
+                            "The adapter's memory ran short in the write; what was sent is not known"));
         } finally {
             line.wrote();
         }
+    }
+
+    /** Every batch answered as not written, for one cause. */
+    private static List<BatchResult> notWritten(final List<Batch> batches, final Failure why) {
+        final List<BatchResult> none = new ArrayList<>();
+        for (final Batch batch : batches) {
+            none.add(new BatchResult.NotWritten(batch.id(), null, why));
+        }
+        return none;
+    }
+
+    /** Every command of every batch answered as unknown, for one cause. */
+    private static List<BatchResult> unknown(final List<Batch> batches, final Failure why) {
+        final List<BatchResult> unknown = new ArrayList<>();
+        for (final Batch batch : batches) {
+            unknown.add(
+                    new BatchResult.Written(
+                            batch.id(),
+                            batch.commands().stream()
+                                    .<CommandResult>map(
+                                            command -> new CommandResult.Unknown(command.id(), why))
+                                    .toList(),
+                            Map.of(),
+                            Map.of(),
+                            List.of()));
+        }
+        return unknown;
+    }
+
+    /**
+     * Runs a read that changes a cache, one refresh of a board at a time, and empties the cache
+     * when memory runs short in it.
+     */
+    private static <T> T refreshing(final Cache cache, final Supplier<T> work) {
+        synchronized (cache.refreshing()) {
+            try {
+                return work.get();
+            } catch (final OutOfMemoryError e) {
+                cache.forget();
+                throw e;
+            }
+        }
+    }
+
+    private void tellMemoryShort(final String said) {
+        pace.lines().line(said, said);
     }
 
     private BoardContent wholeBoard(
             final ForgeAccess access, final Instant until, final Progress progress) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
-        synchronized (cache.refreshing()) {
-            // The cache, from this process or from its file after a restart, is the source: it
-            // answers alone, and GitHub is asked only by a poll's soft refresh or before a write.
-            if (!cache.loaded()) {
-                hardRefresh(started(access, until), key, cache, Refresh.HARD_EMPTY, progress);
-            }
-            // The answer's token is a cache time handed out, kept in the file for a restart.
-            final BoardContent answer = cache.board();
-            caches.save(key, cache);
-            return answer;
-        }
+        return refreshing(
+                cache,
+                () -> {
+                    // The cache, from this process or from its file after a restart, is the source:
+                    // it
+                    // answers alone, and GitHub is asked only by a poll's soft refresh or before a
+                    // write.
+                    if (!cache.loaded()) {
+                        hardRefresh(
+                                started(access, until), key, cache, Refresh.HARD_EMPTY, progress);
+                    }
+                    // The answer's token is a cache time handed out, kept in the file for a
+                    // restart.
+                    final BoardContent answer = cache.board();
+                    caches.save(key, cache);
+                    return answer;
+                });
     }
 
     /** A person's reload: the cache thrown away and the board read anew. */
@@ -385,13 +437,15 @@ public final class GitHubIssueTracker implements IssueTracker {
             final ForgeAccess access, final Instant until, final Progress progress) {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
-        synchronized (cache.refreshing()) {
-            hardRefresh(started(access, until), key, cache, Refresh.HARD_RELOAD, progress);
-            final BoardContent answer = cache.board();
-            // The answer's token is the latest time handed out, which the file keeps too.
-            caches.save(key, cache);
-            return answer;
-        }
+        return refreshing(
+                cache,
+                () -> {
+                    hardRefresh(started(access, until), key, cache, Refresh.HARD_RELOAD, progress);
+                    final BoardContent answer = cache.board();
+                    // The answer's token is the latest time handed out, which the file keeps too.
+                    caches.save(key, cache);
+                    return answer;
+                });
     }
 
     /**
@@ -483,23 +537,31 @@ public final class GitHubIssueTracker implements IssueTracker {
         final Caches.Key key = key(access);
         final Cache cache = caches.cache(key);
         // One refresh of a board at a time, so a poll and a write never read the same change twice.
-        synchronized (cache.refreshing()) {
-            if (!cache.loaded()) {
-                // A poll never reads the whole board: the caller does, by WholeBoard.
-                throw notLoaded();
-            }
-            final Map<org.fuin.porelo.issues.api.model.ScopeRef, org.fuin.porelo.issues.api.Failure>
-                    failed =
-                            SoftRefresh.run(
-                                    started(access, until),
-                                    pace,
-                                    References.project(board.value()),
-                                    cache);
-            final Changes changes = cache.changedSince(since);
-            caches.save(key, cache);
-            return new Changes(
-                    changes.token(), changes.changed(), changes.gone(), changes.whole(), failed);
-        }
+        return refreshing(
+                cache,
+                () -> {
+                    if (!cache.loaded()) {
+                        // A poll never reads the whole board: the caller does, by WholeBoard.
+                        throw notLoaded();
+                    }
+                    final Map<
+                                    org.fuin.porelo.issues.api.model.ScopeRef,
+                                    org.fuin.porelo.issues.api.Failure>
+                            failed =
+                                    SoftRefresh.run(
+                                            started(access, until),
+                                            pace,
+                                            References.project(board.value()),
+                                            cache);
+                    final Changes changes = cache.changedSince(since);
+                    caches.save(key, cache);
+                    return new Changes(
+                            changes.token(),
+                            changes.changed(),
+                            changes.gone(),
+                            changes.whole(),
+                            failed);
+                });
     }
 
     private org.fuin.porelo.issues.api.view.UnlistedContent unlisted(

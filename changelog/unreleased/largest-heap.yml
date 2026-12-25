@@ -1,0 +1,2 @@
+title: The GitHub and Forgejo adapters keep their heap within Porelo's memory bound, so the GitHub adapter no longer ends in the middle of a write to a large board.
+type: fixed

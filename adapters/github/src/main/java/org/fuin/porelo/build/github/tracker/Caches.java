@@ -142,10 +142,16 @@ public final class Caches {
             final long began = System.nanoTime();
             try {
                 files.write(key.web(), key.owner(), key.number(), key.token(), cache.state());
-            } catch (final IOException | RuntimeException e) {
+            } catch (final IOException | RuntimeException | OutOfMemoryError e) {
+                // Memory too: the file is written whole, so it takes the most of a call. What the
+                // call did stands without it, and its answer must not be lost.
                 cache.markDirty();
                 // The class alone: a message may name the file's path.
-                log("github cache: file not written, " + e.getClass().getSimpleName());
+                log(
+                        "github cache: file not written, "
+                                + (CacheFile.memoryShort(e)
+                                        ? "the adapter's memory ran short"
+                                        : e.getClass().getSimpleName()));
             } finally {
                 took(began, "write");
             }

@@ -220,6 +220,11 @@
                                         <buildArg>-H:+ReportExceptionStackTraces</buildArg>
                                         <!-- x86-64 v1, so it starts on any x86-64 CPU, not only the build host's. -->
                                         <buildArg>-march=x86-64</buildArg>
+                                        <!-- Porelo starts an adapter under a bound of 1 GiB of data, which the native
+                                             image does not see: without a largest heap it takes 80 % of the machine's
+                                             memory for one, and aborts at the bound instead of collecting. A
+                                             collection copies what lives, and stacks and buffers come on top. -->
+                                        <buildArg>-R:MaxHeapSize=384m</buildArg>
                                     </buildArgs>
                                 </configuration>
                             </execution>
@@ -499,8 +504,12 @@
         <profile>
             <!-- The GitHub stand-in, test support for driving the built adapter without a forge: started with
                  -pl adapters/github -am -Pstandin process-test-classes, with standin.args as its class says, and runs until
-                 stopped. -->
+                 stopped. With -Dstandin.main=WritesUnderBound it writes to such a board through a built adapter
+                 under Porelo's memory bound instead, and ends. -->
             <id>standin</id>
+            <properties>
+                <standin.main>GitHubStandIn</standin.main>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -516,7 +525,7 @@
                                 <configuration>
                                     <executable>${java.home}/bin/java</executable>
                                     <classpathScope>test</classpathScope>
-                                    <commandlineArgs>-classpath %classpath org.fuin.porelo.build.github.standin.GitHubStandIn ${standin.args}</commandlineArgs>
+                                    <commandlineArgs>-classpath %classpath org.fuin.porelo.build.github.standin.${standin.main} ${standin.args}</commandlineArgs>
                                 </configuration>
                             </execution>
                         </executions>

@@ -29,11 +29,26 @@ final class TrustedCertificates {
 
     static Path file(
             final Map<String, String> environment, final String accountHome, final String system) {
+        if (system.startsWith("Windows")) {
+            return applicationData(environment.get("APPDATA")).resolve(FILE);
+        }
         final String configured = environment.get("XDG_CONFIG_HOME");
         if (configured != null && Path.of(configured).isAbsolute()) {
             return Path.of(configured).resolve(FILE);
         }
         return home(environment.get("HOME"), accountHome).resolve(".config").resolve(FILE);
+    }
+
+    /** Refused when missing: passing it over would drop the person's authorities in silence. */
+    private static Path applicationData(final @Nullable String variable) {
+        if (variable != null && Path.of(variable).isAbsolute()) {
+            return Path.of(variable);
+        }
+        throw new IllegalStateException(
+                "no absolute application data directory to find "
+                        + FILE
+                        + " in: APPDATA is "
+                        + (variable == null ? "not set" : "'" + variable + "'"));
     }
 
     /**

@@ -39,7 +39,10 @@ class GitHubIssuesServingTest {
                 new GitHubReader(limits -> clients, Clock.systemUTC(), LimitFactors.DEFAULT);
         // As BuildMain serves it: with the describe main answers.
         try (BuildServer server =
-                new BuildServer(reader, directory.resolve("a.sock"), List.of(reader.issues()))) {
+                new BuildServer(
+                        reader,
+                        directory.resolve("s").resolve("a.sock"),
+                        List.of(reader.issues()))) {
             Thread.ofPlatform().daemon().start(server::serve);
             try (HttpClient client =
                     HttpClient.of(

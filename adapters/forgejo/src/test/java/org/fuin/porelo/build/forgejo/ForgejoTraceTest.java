@@ -61,7 +61,7 @@ class ForgejoTraceTest {
                                                 limits, telemetry.observer()),
                                 Clock.systemUTC(),
                                 LimitFactors.DEFAULT),
-                        directory.resolve("f.sock"),
+                        directory.resolve("s").resolve("f.sock"),
                         List.of(),
                         routes -> telemetry.served(routes, true))) {
             Thread.ofPlatform().daemon().start(server::serve);

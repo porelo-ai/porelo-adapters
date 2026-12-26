@@ -99,7 +99,7 @@ class GitHubTraceTest {
         server =
                 new BuildServer(
                         reader,
-                        directory.resolve("a.sock"),
+                        directory.resolve("s").resolve("a.sock"),
                         List.of(reader.issues()),
                         routes -> telemetry.served(routes, true));
         Thread.ofPlatform().daemon().start(server::serve);

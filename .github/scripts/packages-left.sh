@@ -30,7 +30,15 @@ for file; do
             folder="porelo-dist-rpm/$channel/"
             properties=
             ;;
-        *) fail "$file is neither a .deb nor an .rpm" ;;
+        # The archives and their SHA256SUMS lie in a folder named for their version.
+        *.tar.gz | *.zip | */SHA256SUMS)
+            version=$(basename "$(dirname "$file")")
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(~snapshot\.[0-9]+)?$ ]] \
+                || fail "$file lies in no folder of a version"
+            folder="porelo-files/porelo-adapters/$version/"
+            properties=
+            ;;
+        *) fail "$file is neither a .deb, an .rpm nor an archive" ;;
     esac
     lines+=("$file"$'\t'"$folder"$'\t'"$properties")
     asked+=("$file" "$folder")

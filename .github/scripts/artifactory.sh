@@ -43,3 +43,43 @@ artifactory_put_all() { # <list>
         artifactory_put "$file" "$folder" "$properties" || return 1
     done < "$1"
 }
+
+artifactory_read() { # <url> <file>: 0 when read, 0 with an empty file when nothing is there, else a failure
+    local code
+    code=$(curl -sS --proto =https --connect-timeout 30 -o "$2" -w '%{http_code}' "$1") || return 1
+    case $code in
+        200) ;;
+        404) : > "$2" ;;
+        *)
+            echo "$1 answered $code" >&2
+            return 1
+            ;;
+    esac
+}
+
+artifactory_stored() { # <url> <sha256>: succeeds when anybody may read the file and it is stored with that digest
+    curl -fsSI --proto =https --connect-timeout 30 "$1" | tr -d '\r' \
+        | grep -qixF "X-Checksum-Sha256: $2"
+}
+
+# Moves a system's pointer to an archive, after it was read back without the token. A pointer that names a later version
+# stays: a run that was overtaken, or one run again, would else move every installer back.
+artifactory_point() { # <latest.json> <channel> <system>
+    local folder=porelo-files/porelo-adapters base version file sha256 published there
+    base=${JF_URL%/}/artifactory/$folder
+    version=$(jq -er .version "$1") && file=$(jq -er .file "$1") && sha256=$(jq -er .sha256 "$1") || return 1
+    pinned_retry --attempt 60 "reading $file back" artifactory_stored "$base/$version/$file" "$sha256" || return 1
+    published=$(mktemp) || return 1
+    pinned_retry --attempt 60 "the pointer of $3" artifactory_read "$base/$2/$3/latest.json" "$published" || return 1
+    if [ -s "$published" ]; then
+        there=$(jq -er .version "$published") || {
+            echo "::error::the published pointer of $3 names no version"
+            return 1
+        }
+        if [ "$there" != "$version" ] && [ "$(printf '%s\n%s\n' "$there" "$version" | sort -V | tail -1)" = "$there" ]; then
+            echo "  keep  $folder/$2/$3/latest.json names the later $there"
+            return 0
+        fi
+    fi
+    artifactory_put "$1" "$folder/$2/$3/"
+}

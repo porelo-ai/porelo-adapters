@@ -3,7 +3,7 @@
 # resolved to that day. The pin lives in porelo-buildtools, in the published porelo-machines, and is moved
 # by that repository's Machines workflow once a release is three days old.
 #
-# Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64 or JAVA_HOME_25_ARM64), which runs porelo-machines once to
+# Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64, its name on GitHub's arm64 runner too), which runs porelo-machines once to
 # install the pinned one; nothing that JDK compiles is published. Needs the repository checked out.
 #
 # Also the shfmt porelo-parent pins (shfmt.version), which Spotless checks every *.sh against in validate and does not
@@ -26,14 +26,13 @@ runs:
           shell: bash
           run: |
               set -eu
+              java=${JAVA_HOME_25_X64:-}
               case $(uname -m) in
                   x86_64)
-                      java=${JAVA_HOME_25_X64:-}
                       shfmt=amd64
                       sha256=d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea
                       ;;
                   aarch64)
-                      java=${JAVA_HOME_25_ARM64:-}
                       shfmt=arm64
                       sha256=5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4
                       ;;

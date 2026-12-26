@@ -33,12 +33,17 @@ import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.View;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
  * The hard refresh behind WholeBoard: the project read anew into its cache, which every other view
  * then answers from without asking GitHub, and which a failed read leaves as it was.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "boards are not served there: their copy needs file modes")
 class HardRefreshTest {
 
     @TempDir Path copies;

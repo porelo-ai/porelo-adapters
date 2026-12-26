@@ -3,11 +3,13 @@
 # resolved to that day. The pin lives in porelo-buildtools, in the published porelo-machines, and is moved
 # by that repository's Machines workflow once a release is three days old.
 #
-# Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64, its name on GitHub's arm64 runner too), which runs porelo-machines once to
-# install the pinned one; nothing that JDK compiles is published. Needs the repository checked out.
+# On Linux on x86-64 and arm64, on macOS on Apple silicon and on Windows on x86-64. Bootstrapped from the runner's own
+# Java 25 (JAVA_HOME_25_X64, its name on GitHub's arm64 Linux runner too; on a Mac JAVA_HOME_25_arm64), which runs
+# porelo-machines once to install the pinned one; nothing that JDK compiles is published. Needs the repository checked out.
 #
 # Also the shfmt porelo-parent pins (shfmt.version), which Spotless checks every *.sh against in validate and does not
-# download: first, since even the GraalVM's installation runs 'validate', and the tree holds shell scripts.
+# download: first, since even the GraalVM's installation runs 'validate', and the tree holds shell scripts. It is pinned
+# for Linux alone, so elsewhere the rest of the job leaves out the style check, which the job on Linux makes of the same tree.
 #
 # Each pinned download is cached by its digest and checked against it again after a hit, and tried again by the one
 # rule in porelo-fetch/pinned.sh, which porelo-machines' PinnedRetry follows too.
@@ -27,17 +29,21 @@ runs:
           run: |
               set -eu
               java=${JAVA_HOME_25_X64:-}
-              case $(uname -m) in
-                  x86_64)
+              shfmt='' sha256='' cache=$HOME/.cache/porelo-pinned
+              case "$(uname -s) $(uname -m)" in
+                  "Linux x86_64")
                       shfmt=amd64
                       sha256=d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea
                       ;;
-                  aarch64)
+                  "Linux aarch64")
                       shfmt=arm64
                       sha256=5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4
                       ;;
+                  "Darwin arm64") java=${JAVA_HOME_25_arm64:-} ;;
+                  # Handed to Java inside an argument, where Git's bash does not rewrite a path of its own.
+                  MINGW*" x86_64") cache=$(cygpath -m "$cache") ;;
                   *)
-                      echo "::error::nothing is pinned for the architecture $(uname -m)"
+                      echo "::error::nothing is pinned for $(uname -s) on $(uname -m)"
                       exit 1
                       ;;
               esac
@@ -47,9 +53,12 @@ runs:
               }
               {
                   echo "java=$java"
+                  echo "cache=$cache"
                   echo "shfmt-arch=$shfmt"
                   echo "shfmt-sha256=$sha256"
               } >> "$GITHUB_OUTPUT"
+              [ "$RUNNER_OS" = Linux ] \
+                  || echo "MAVEN_ARGS=${MAVEN_ARGS:+$MAVEN_ARGS }-Dspotless.check.skip=true" >> "$GITHUB_ENV"
 
         # Keyed by the run and its attempt, so each one can save what it fetched: an existing key is never saved over,
         # and the poms alone do not say what they resolve to.
@@ -76,12 +85,14 @@ runs:
         # holds the one rule by which a download is tried again (about 15 minutes of pauses before red).
         - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: shfmt-cache
+          if: runner.os == 'Linux'
           with:
               path: ~/.cache/porelo-pinned/shfmt
               key: ${{ runner.arch == 'ARM64' && 'arm64-' || '' }}pinned-shfmt-${{ steps.platform.outputs.shfmt-sha256 }}
 
         # Spotless refuses an shfmt of another version than the parent pins, so a moved pin fails here loudly.
         - name: Install the pinned shfmt
+          if: runner.os == 'Linux'
           shell: bash
           env:
               # The job's token, for a download from https://github.com alone; none on a host's forge.
@@ -99,7 +110,7 @@ runs:
               install -m 0755 "$HOME/.cache/porelo-pinned/shfmt/shfmt" "$RUNNER_TEMP/bin/shfmt"
               echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-        - if: steps.shfmt-cache.outputs.cache-hit != 'true'
+        - if: runner.os == 'Linux' && steps.shfmt-cache.outputs.cache-hit != 'true'
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ~/.cache/porelo-pinned/shfmt
@@ -141,13 +152,14 @@ runs:
           shell: bash
           env:
               JAVA_25: ${{ steps.platform.outputs.java }}
+              PINNED_CACHE: ${{ steps.platform.outputs.cache }}
               # The job's token, for a download from https://github.com alone; none on a host's forge.
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
               set -eu
               export JAVA_HOME="$JAVA_25"
               ./mvnw -B -q -s settings.xml -N exec:exec@machines \
-                  -Dmachines.args="jdk --github --cache $HOME/.cache/porelo-pinned/graalvm"
+                  -Dmachines.args="jdk --github --cache $PINNED_CACHE/graalvm"
 
         - if: steps.graalvm-cache.outputs.cache-hit != 'true'
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

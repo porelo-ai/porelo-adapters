@@ -141,6 +141,8 @@
                                         <buildArg>-H:+ReportExceptionStackTraces</buildArg>
                                         <!-- The architecture's baseline, so it starts on any CPU of it, not only the build host's. -->
                                         <buildArg>-march=${porelo.native.march}</buildArg>
+                                        <!-- The socket library asks Windows itself who the account is and who may open the socket. -->
+                                        <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
                                         <!-- Porelo starts an adapter under a bound of 1 GiB of data, which the native
                                              image does not see: without a largest heap it takes 80 % of the machine's
                                              memory for one, and aborts at the bound instead of collecting. A
@@ -150,6 +152,78 @@
                                 </configuration>
                             </execution>
                         </executions>
+                    </plugin>
+                    <!-- The program just built, started as Porelo starts it; the unit tests above ran on the JVM. -->
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>native-check</id>
+                                <phase>integration-test</phase>
+                                <goals>
+                                    <goal>test</goal>
+                                </goals>
+                                <configuration>
+                                    <!-- Named here, not by includes, so a -Dtest for the unit tests never replaces them. -->
+                                    <test>NativeForgejoCheck,NativeSecondAccountCheck</test>
+                                    <failIfNoTests>true</failIfNoTests>
+                                    <systemPropertyVariables>
+                                        <porelo.adapter.native>${project.build.directory}/porelo-adapter-forgejo${native.exe}</porelo.adapter.native>
+                                    </systemPropertyVariables>
+                                    <environmentVariables>
+                                        <XDG_CONFIG_HOME>${project.build.directory}/native-config</XDG_CONFIG_HOME>
+                                        <APPDATA>${project.build.directory}/native-config</APPDATA>
+                                    </environmentVariables>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- The third-party notices an archive holds, by the steps adapters/pom.xml defines; no package is built. -->
+        <profile>
+            <id>archive</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.cyclonedx</groupId>
+                        <artifactId>cyclonedx-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>notices-bill</id>
+                                <phase>package</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>notices-classpath</id>
+                                <phase>package</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>third-party-notices</id>
+                                <phase>package</phase>
+                            </execution>
+                        </executions>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.fuin.porelo</groupId>
+                                <artifactId>porelo-release</artifactId>
+                                <version>${porelo.buildtools.version}</version>
+                            </dependency>
+                        </dependencies>
                     </plugin>
                 </plugins>
             </build>

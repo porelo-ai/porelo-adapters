@@ -15,6 +15,8 @@ import org.fuin.porelo.contracts.http.HttpClient.PlainAnswer;
 import org.fuin.porelo.contracts.http.HttpClient.PlainEvent;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class ServiceProcessTest {
@@ -76,6 +78,7 @@ class ServiceProcessTest {
      * late: a lost line turns a case's write guard red for nothing, or lets an unexpected write
      * pass a case that lists none.
      */
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "starts its stand-in by a shell")
     @Test
     void whatTheAdapterPrintedBeforeItsStopIsStillReadByALateReader(@TempDir final Path scratch)
             throws Exception {

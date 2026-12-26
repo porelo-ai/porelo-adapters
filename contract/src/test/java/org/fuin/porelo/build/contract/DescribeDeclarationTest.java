@@ -26,10 +26,13 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * The build API's describe contract turns red for an adapter whose describe is not its declaration.
  */
+@DisabledOnOs(value = OS.WINDOWS, disabledReason = "starts its stand-ins by a shell script")
 class DescribeDeclarationTest {
 
     /** What every stand-in adapter's test declares. */

@@ -28,12 +28,18 @@ public final class JavaExecutable {
      */
     public static AdapterDirectory catalog(
             final Path directory, final String name, final Path executable) throws IOException {
-        final Path catalog = directory.resolve("adapters");
+        // By its real path: the temporary folder of macOS lies behind a link, which is refused.
+        final Path catalog = Files.createDirectories(directory).toRealPath().resolve("adapters");
         final Path home = catalog.resolve(name);
         Files.createDirectories(home);
-        final Path installed = home.resolve(AdapterDirectory.EXECUTABLE);
+        final Path installed =
+                home.resolve(
+                        AdapterDirectory.EXECUTABLE
+                                + (executable.toString().endsWith(".exe") ? ".exe" : ""));
         Files.copy(executable, installed, StandardCopyOption.REPLACE_EXISTING);
-        Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwx------"));
+        if (installed.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwx------"));
+        }
         return new AdapterDirectory(List.of(catalog));
     }
 

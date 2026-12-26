@@ -49,6 +49,8 @@ import org.fuin.porelo.wire.adapter.AdapterDirectory;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -56,6 +58,9 @@ import org.junit.jupiter.api.io.TempDir;
  * the adapter and its answer comes back, an adapter whose process ended is started again, and a
  * write whose request is out is never cut by a close.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts its stand-in by a shell script; boards are not promised there")
 class InstalledIssueTrackersTest {
 
     private static final Access ACCESS =
@@ -760,7 +765,8 @@ class InstalledIssueTrackersTest {
 
     /** The catalog holding the served adapter alone. */
     private AdapterDirectory catalog(final @Nullable String named) throws IOException {
-        final Path catalog = directory.resolve("adapters");
+        // By its real path: the temporary folder of macOS lies behind a link, which is refused.
+        final Path catalog = directory.toRealPath().resolve("adapters");
         final Path home = catalog.resolve("tracker");
         Files.createDirectories(home);
         final Path executable = home.resolve(AdapterDirectory.EXECUTABLE);

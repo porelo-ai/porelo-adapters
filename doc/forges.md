@@ -34,6 +34,14 @@ This repository serves an adapter for GitHub and one for Forgejo. **GitLab and B
 adapter**: every function there is not served. An adapter cell says `served` when the adapter's describe names the
 function, and `not served` when the adapter answers it `NotSupported` before its forge is asked anything.
 
+An adapter describes the same on every system. On Linux all of it is tested; on macOS arm64 and Windows x64 only these
+are, and nothing else is promised there, no build, review, pull request, board or administration of a repository:
+
+| Service | Tested on macOS and Windows |
+|---|---|
+| Review | `account` |
+| Directory | `profile`, `keys`, `membership`, `reach` |
+
 ## Review (`Review 3.1`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |

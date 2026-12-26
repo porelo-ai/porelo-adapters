@@ -16,7 +16,7 @@ class NullMarkedPackagesTest {
         final List<Path> packages;
         try (Stream<Path> paths = Files.walk(Path.of(".."))) {
             packages =
-                    paths.filter(path -> path.toString().contains("/src/main/java/"))
+                    paths.filter(path -> path.toUri().getPath().contains("/src/main/java/"))
                             .filter(path -> path.toString().endsWith(".java"))
                             .map(Path::getParent)
                             .distinct()

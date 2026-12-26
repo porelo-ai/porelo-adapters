@@ -338,7 +338,8 @@ class IssuesExecuteTest {
     }
 
     private BuildServer served(final IssuesService service) {
-        return IssuesOverSocket.served(directory.resolve("e.sock"), service, "read", "execute");
+        return IssuesOverSocket.served(
+                directory.resolve("s").resolve("e.sock"), service, "read", "execute");
     }
 
     /** One answer of the stream, with the result of a batch written whole. */

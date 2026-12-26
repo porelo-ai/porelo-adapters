@@ -14,9 +14,14 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The files of an attachment: what is sent, and that a file received is whole or not there. */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "checks Unix rights and pipes; boards are not promised there")
 class AttachmentFilesTest {
 
     @TempDir Path given;

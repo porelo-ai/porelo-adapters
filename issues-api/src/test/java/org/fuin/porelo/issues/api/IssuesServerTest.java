@@ -132,7 +132,7 @@ class IssuesServerTest {
 
         final AtomicInteger connections = new AtomicInteger();
 
-        private final Path socket = directory.resolve("i" + rigs++ + ".sock");
+        private final Path socket = directory.resolve("s").resolve("i" + rigs++ + ".sock");
 
         private final BuildServer server;
 
@@ -843,7 +843,7 @@ class IssuesServerTest {
         try (HttpServer server =
                 HttpServer.bind(
                         new HttpServer.Settings(
-                                directory.resolve("t.sock"),
+                                directory.resolve("s").resolve("t.sock"),
                                 List.of(
                                         service.routes(
                                                 IssuesOverSocket.description("read", "execute"))),
@@ -1026,20 +1026,30 @@ class IssuesServerTest {
         // Harm: a file is taken from or written to another place than the caller named.
         try (Rig rig = new Rig()) {
             rig.tracker.transfer = () -> ADDRESS;
-            assertThat(rig.tracker().attach(ISSUE, Path.of("/x/a b.png"), "ä.png", "image/png"))
+            assertThat(
+                            rig.tracker()
+                                    .attach(
+                                            ISSUE,
+                                            Path.of("/x/a b.png").toAbsolutePath(),
+                                            "ä.png",
+                                            "image/png"))
                     .as("the attachment's address")
                     .isEqualTo(ADDRESS);
             final FetchedAttachment fetched =
                     new FetchedAttachment("ä.zip", "application/zip", 5_000_000_000L);
             rig.tracker.transfer = () -> fetched;
-            assertThat(rig.tracker().fetch(ISSUE, ADDRESS, Path.of("/x/new")))
+            assertThat(rig.tracker().fetch(ISSUE, ADDRESS, Path.of("/x/new").toAbsolutePath()))
                     .as("what was fetched")
                     .isEqualTo(fetched);
             assertThat(rig.tracker.transfers)
                     .as("what the tracker was asked")
                     .containsExactly(
-                            List.of(ISSUE, Path.of("/x/a b.png"), "ä.png", "image/png"),
-                            List.of(ISSUE, ADDRESS, Path.of("/x/new")));
+                            List.of(
+                                    ISSUE,
+                                    Path.of("/x/a b.png").toAbsolutePath(),
+                                    "ä.png",
+                                    "image/png"),
+                            List.of(ISSUE, ADDRESS, Path.of("/x/new").toAbsolutePath()));
         }
     }
 
@@ -1051,8 +1061,15 @@ class IssuesServerTest {
             final InstalledIssueTracker tracker = rig.tracker();
             for (final ThrowingCallable each :
                     List.<ThrowingCallable>of(
-                            () -> tracker.attach(ISSUE, Path.of("/x/a.png"), "a.png", "image/png"),
-                            () -> tracker.fetch(ISSUE, ADDRESS, Path.of("/x/new")))) {
+                            () ->
+                                    tracker.attach(
+                                            ISSUE,
+                                            Path.of("/x/a.png").toAbsolutePath(),
+                                            "a.png",
+                                            "image/png"),
+                            () ->
+                                    tracker.fetch(
+                                            ISSUE, ADDRESS, Path.of("/x/new").toAbsolutePath()))) {
                 assertThatThrownBy(each)
                         .isInstanceOfSatisfying(
                                 FunctionNotSupported.class,
@@ -1096,7 +1113,12 @@ class IssuesServerTest {
                         return ADDRESS;
                     };
             assertThatThrownBy(
-                            () -> tracker.attach(ISSUE, Path.of("/x/a.png"), "a.png", "image/png"))
+                            () ->
+                                    tracker.attach(
+                                            ISSUE,
+                                            Path.of("/x/a.png").toAbsolutePath(),
+                                            "a.png",
+                                            "image/png"))
                     .isInstanceOfSatisfying(
                             TrackerException.class,
                             ex -> {

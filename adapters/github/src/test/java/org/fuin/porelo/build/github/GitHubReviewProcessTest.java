@@ -18,11 +18,16 @@ import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * Speaks the review contract to GitHub's adapter as Porelo does: an executable on a socket, wired
  * to the real forge client, which finds nothing listening on port 9.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class GitHubReviewProcessTest {
 
     private static final String TOKEN = "ghp_lentToTheProcessOnly0123456789";

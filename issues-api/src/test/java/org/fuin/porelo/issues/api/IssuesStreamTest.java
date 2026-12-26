@@ -128,7 +128,7 @@ class IssuesStreamTest {
                 };
         try (BuildServer server =
                         IssuesOverSocket.served(
-                                directory.resolve("s.sock"),
+                                directory.resolve("s").resolve("s.sock"),
                                 new IssuesService((a, b) -> endless, ms(100)),
                                 "read",
                                 "attachments");
@@ -142,7 +142,7 @@ class IssuesStreamTest {
                                             tracker.fetch(
                                                     new IssueRef("acme/app#7"),
                                                     URI.create("https://tracker.example/a"),
-                                                    Path.of("/x/new")));
+                                                    Path.of("/x/new").toAbsolutePath()));
             assertThat(asked.await(10, TimeUnit.SECONDS)).as("the fetch began").isTrue();
             client.close();
             assertThat(stopped.await(10, TimeUnit.SECONDS)).as("the fetch was stopped").isTrue();
@@ -653,7 +653,7 @@ class IssuesStreamTest {
 
     private BuildServer served(final IssuesService service) {
         return IssuesOverSocket.served(
-                directory.resolve("s.sock"), service, "read", "unlisted", "execute");
+                directory.resolve("s").resolve("s.sock"), service, "read", "unlisted", "execute");
     }
 
     /** Asks for a stream and gives all that came back, answers or error, as text. */

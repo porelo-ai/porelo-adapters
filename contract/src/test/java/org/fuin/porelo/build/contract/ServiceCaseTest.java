@@ -17,6 +17,8 @@ import org.fuin.porelo.contracts.base.Json;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 class ServiceCaseTest {
 
@@ -171,6 +173,7 @@ class ServiceCaseTest {
      * Harm: the adapter of a further forge passes the suite although its test never said what its
      * forge decides.
      */
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "starts its stand-in by a shell script")
     @Test
     void aThirdAdapterWithoutValuesFailsTheCasesThatAskForThem() throws Exception {
         final AdapterContract third =

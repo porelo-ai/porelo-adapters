@@ -16,12 +16,17 @@ import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * Exercises Forgejo's adapter as an installed executable through its build, review, directory and
  * administration services, its reader built on a fake Forgejo client that answers each published
  * case.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class ForgejoContractTest extends AdapterContract {
     /** The cases that name a pull request's address and differ in nothing else. */
     private static final Set<String> PULL_ADDRESSES =

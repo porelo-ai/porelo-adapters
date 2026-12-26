@@ -29,6 +29,8 @@ import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -36,6 +38,9 @@ import org.junit.jupiter.api.io.TempDir;
  * started as Porelo starts it and trusting the stand-in's certificate as an account's own
  * authority, reads, writes and reloads the board it serves over the contract Issues.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class GitHubStandInTest {
 
     /** The native image's path, when it is built: the same calls then run against what ships. */

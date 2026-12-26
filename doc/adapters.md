@@ -587,8 +587,9 @@ holds no text of an issue.
 - **Public repositories** can allow anonymous reads, although a configured credential still goes with the adapter's
   requests.
 - **Certificates**: like Porelo, the adapter trusts `porelo/ca-certificates.pem` in the account's configuration
-  directory beside the public certificate roots. An absolute `XDG_CONFIG_HOME` selects that directory instead of
-  the default in the home directory.
+  directory beside the public certificate roots. On Linux and macOS an absolute `XDG_CONFIG_HOME` selects that
+  directory instead of the default in the home directory. On Windows it is `%APPDATA%\porelo\ca-certificates.pem`; an
+  `APPDATA` that is missing or no absolute path stops the adapter with the reason.
 
 ### How it reads a build
 

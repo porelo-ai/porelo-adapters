@@ -6,7 +6,7 @@ Replaces: porelo-build-github
 Conflicts: porelo-build-github
 Section: utils
 Priority: optional
-Architecture: amd64
+Architecture: [[porelo.arch.deb]]
 Maintainer: Michael Schnell <michael@fuin.org>
 Homepage: https://github.com/porelo-ai/porelo-adapters
 # The native binary links against both; jdeb does not read it to find out. check-linkage holds these floors to it.

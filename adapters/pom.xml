@@ -100,5 +100,12 @@
                 <module>github-scale</module>
             </modules>
         </profile>
+        <!-- One archive of all adapters, for a system without packages: -Pnative,archive verify, on that system. -->
+        <profile>
+            <id>archive</id>
+            <modules>
+                <module>archive</module>
+            </modules>
+        </profile>
     </profiles>
 </project>

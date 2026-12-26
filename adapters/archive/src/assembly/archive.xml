@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <id>${archive.system}</id>
+    <formats>
+        <format>${archive.format}</format>
+    </formats>
+    <includeBaseDirectory>false</includeBaseDirectory>
+    <!-- Every program below adapters/ is started and asked, so nothing else lies there. -->
+    <files>
+        <file>
+            <source>${project.basedir}/../github/target/porelo-adapter-github${archive.exe}</source>
+            <outputDirectory>adapters/github</outputDirectory>
+            <destName>adapter${archive.exe}</destName>
+            <fileMode>0755</fileMode>
+        </file>
+        <file>
+            <source>${project.basedir}/../forgejo/target/porelo-adapter-forgejo${archive.exe}</source>
+            <outputDirectory>adapters/forgejo</outputDirectory>
+            <destName>adapter${archive.exe}</destName>
+            <fileMode>0755</fileMode>
+        </file>
+        <file>
+            <source>${project.basedir}/../github/target/THIRD-PARTY-NOTICES</source>
+            <outputDirectory>licenses/porelo-adapters/github</outputDirectory>
+            <fileMode>0644</fileMode>
+        </file>
+        <file>
+            <source>${project.basedir}/../forgejo/target/THIRD-PARTY-NOTICES</source>
+            <outputDirectory>licenses/porelo-adapters/forgejo</outputDirectory>
+            <fileMode>0644</fileMode>
+        </file>
+        <file>
+            <source>${maven.multiModuleProjectDirectory}/LICENSE</source>
+            <outputDirectory>licenses/porelo-adapters</outputDirectory>
+            <fileMode>0644</fileMode>
+        </file>
+        <file>
+            <source>${maven.multiModuleProjectDirectory}/LICENSE-LGPL-3.0</source>
+            <outputDirectory>licenses/porelo-adapters</outputDirectory>
+            <fileMode>0644</fileMode>
+        </file>
+        <file>
+            <source>${maven.multiModuleProjectDirectory}/LICENSE-Apache-2.0</source>
+            <outputDirectory>licenses/porelo-adapters</outputDirectory>
+            <fileMode>0644</fileMode>
+        </file>
+    </files>
+</assembly>

@@ -1,0 +1,115 @@
+# A trial, on its own branch alone: the adapters' tests and native programs on macOS and Windows.
+name: Systems trial
+
+on:
+    push:
+        branches: ['adapters-systems-trial-*']
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+    contents: read
+
+env:
+    PYTHONUTF8: '1'
+
+jobs:
+    trial:
+        name: ${{ matrix.part }} on ${{ matrix.system }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 45
+        strategy:
+            fail-fast: false
+            matrix:
+                system: [macOS, Windows]
+                part: [tests, native]
+                include:
+                    - system: macOS
+                      runner: macos-15
+                      graalvm: macos-aarch64_bin.tar.gz
+                      sha256: 19ef5175f18fe2a957a5ec4cc3dd263a164e88ae621cf80ee1c715ede72469f0
+                    - system: Windows
+                      runner: windows-2025
+                      graalvm: windows-x64_bin.zip
+                      sha256: 1f534c46337f838880553c47f973a3d769b4058036288afcec930e2abddf06a1
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: No line ends changed at the checkout
+              run: git config --global core.autocrlf false
+
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              env:
+                  PORELO_PINNED_GITHUB_TOKEN: ${{ github.token }}
+                  GRAALVM_KIND: ${{ matrix.graalvm }}
+                  GRAALVM_SHA256: ${{ matrix.sha256 }}
+              run: |
+                  set -euo pipefail
+                  . .github/actions/porelo-fetch/pinned.sh
+                  # macOS has no /proc/uptime and may have no sha256sum.
+                  pinned_now() { echo "$SECONDS"; }
+                  command -v sha256sum >/dev/null || sha256sum() { shasum -a 256 "$@"; }
+                  tools=$(cd "$RUNNER_TEMP" && pwd)/tools
+                  mkdir -p "$tools/graalvm"
+                  file=graalvm-community-jdk-25i6-25.0.5.1_$GRAALVM_KIND
+                  pinned_fetch \
+                      "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.6.5.1/$file" \
+                      "$GRAALVM_SHA256" "$tools/$file"
+                  case $file in
+                      # Git Bash has no unzip, and Windows' own tar opens a zip.
+                      *.zip)
+                          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -m "$tools/$file")" \
+                              -C "$(cygpath -m "$tools/graalvm")"
+                          ;;
+                      *) tar -xzf "$tools/$file" -C "$tools/graalvm" ;;
+                  esac
+                  home=$(echo "$tools"/graalvm/*)
+                  [ ! -d "$home/Contents/Home" ] || home=$home/Contents/Home
+                  [ "$RUNNER_OS" != Windows ] || home=$(cygpath -m "$home")
+                  echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+                  echo "GRAALVM_HOME=$home" >> "$GITHUB_ENV"
+
+            # Git Bash has no unzip, so there mvnw takes the .tar.gz, whose digest is not the pinned one.
+            - name: The wrapper of this system
+              run: |
+                  if [ "$RUNNER_OS" = Windows ]; then echo MVNW=./mvnw.cmd; else echo MVNW=./mvnw; fi >> "$GITHUB_ENV"
+                  if [ "$RUNNER_OS" = Windows ]; then here=/$(cygpath -m "$PWD"); else here=$PWD; fi
+                  echo "MAVEN_SNAPSHOTS_URL=file://$here/trial-m2" >> "$GITHUB_ENV"
+
+            # Every failure is wanted at once, so none ends the run; the list decides what is Linux' alone.
+            - name: The unit tests
+              if: matrix.part == 'tests'
+              run: |
+                  versions="-Dspotless.check.skip=true -Dporelo.contracts.version=0.1.0-20261226.194121-1"
+                  modules=adapters/http,adapters/github,adapters/forgejo
+                  $MVNW -B -U -s settings.xml $versions -DskipTests -pl $modules -am install
+                  $MVNW -B -s settings.xml $versions -Dmaven.test.failure.ignore=true -pl $modules test
+
+            - name: The native programs
+              if: matrix.part == 'native'
+              run: |
+                  $MVNW -B -U -s settings.xml -Dspotless.check.skip=true -Dporelo.contracts.version=0.1.0-20261226.194121-1 -DskipTests -Pnative,archive \
+                      -Dreader.snapshot.run="$GITHUB_RUN_NUMBER" -pl adapters/archive -am verify
+
+            - name: The archive, and what its programs describe
+              if: matrix.part == 'native'
+              run: bash .github/scripts/check-archive.sh "0.5.1~snapshot.$GITHUB_RUN_NUMBER"
+
+            - if: always() && matrix.part == 'tests'
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: reports-${{ matrix.system }}
+                  path: adapters/*/target/surefire-reports/*.xml
+
+            - if: always() && matrix.part == 'native'
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.system }}
+                  path: adapters/archive/target/porelo-adapters-*
+                  if-no-files-found: error

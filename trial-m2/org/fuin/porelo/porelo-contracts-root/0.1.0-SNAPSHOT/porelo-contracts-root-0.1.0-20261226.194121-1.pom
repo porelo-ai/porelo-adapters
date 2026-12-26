@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.fuin.porelo</groupId>
+  <artifactId>porelo-contracts-root</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>Porelo Contracts</name>
+  <description>Every interface Porelo defines, written once, and what is generated from it</description>
+  <url>https://github.com/porelo-ai/porelo-contracts/</url>
+  <licenses>
+    <license>
+      <name>LGPL-3.0-or-later</name>
+      <url>https://www.gnu.org/licenses/lgpl-3.0.html</url>
+      <distribution>repo</distribution>
+      <comments>GNU Lesser General Public License v3.0 or later</comments>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>michael-schnell</id>
+      <name>Michael Schnell</name>
+      <email>michael@fuin.org</email>
+      <url>https://github.com/michael-schnell</url>
+    </developer>
+  </developers>
+  <scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false" child.scm.url.inherit.append.path="false">
+    <connection>scm:git:git://github.com/porelo-ai/porelo-contracts.git</connection>
+    <developerConnection>scm:git:git@github.com:porelo-ai/porelo-contracts.git</developerConnection>
+    <url>https://github.com/porelo-ai/porelo-contracts/</url>
+  </scm>
+  <issueManagement>
+    <system>GitHub Issues</system>
+    <url>https://github.com/porelo-ai/porelo-contracts/issues</url>
+  </issueManagement>
+</project>

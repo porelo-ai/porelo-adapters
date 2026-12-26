@@ -370,7 +370,7 @@
                             <license>GPL-3.0-or-later AND LGPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND GPL-2.0-only WITH Classpath-exception-2.0</license>
                             <packager>Michael Schnell &lt;michael@fuin.org&gt;</packager>
                             <requires>
-                                <require>porelo</require>
+                                <require>porelo-client</require>
                                 <!-- The names rpmbuild itself generates for these libraries. -->
                                 <require>libc.so.6(GLIBC_${package.glibc.floor})(64bit)</require>
                                 <require>libz.so.1(ZLIB_${package.zlib.floor})(64bit)</require>

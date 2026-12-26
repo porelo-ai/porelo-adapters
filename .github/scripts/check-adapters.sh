@@ -10,6 +10,12 @@ fail() {
     exit 1
 }
 
+needs_only_the_client() { # <package> <what it depends on, one a line>
+    grep -qxE ' *porelo-client *' <<<"$2" || fail "$1 does not depend on porelo-client"
+    # In no form: with a version, for an architecture, as an alternative or inside an rpm's condition.
+    ! grep -qE '(^|[^a-z0-9.+-])porelo($|[^a-z0-9.+-])' <<<"$2" || fail "$1 depends on porelo"
+}
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 install=${1:-}
 [ -z "$install" ] || [ "$install" = --install ] || fail "check-adapters.sh takes --install alone, not '$install'"
@@ -38,6 +44,11 @@ for forge in github forgejo; do
     grep -qx ".$path" <<<"$files" || fail "${deb[0]##*/} holds no $path"
     files=$(rpm -qlp "${rpm[0]}")
     grep -qx "$path" <<<"$files" || fail "${rpm[0]##*/} holds no $path"
+    # porelo-client is what finds and asks an adapter; porelo itself would bring a whole host with it.
+    needs=$(dpkg-deb -f "${deb[0]}" Depends | tr ',' '\n')
+    needs_only_the_client "${deb[0]##*/}" "$needs"
+    needs=$(rpm -qp --requires "${rpm[0]}")
+    needs_only_the_client "${rpm[0]##*/}" "$needs"
     debs+=("${deb[0]}")
     rpms+=("$PWD/${rpm[0]}")
 done
@@ -49,8 +60,8 @@ describe() { # <where the adapters lie>
 python3 -I "$here/check-describe.py" adapters/github/target/porelo-adapter-github \
     adapters/forgejo/target/porelo-adapter-forgejo
 [ -n "$install" ] || exit 0
-# Of what they depend on only porelo itself is not here.
-sudo dpkg -i --ignore-depends=porelo "${debs[@]}"
+# Of what they depend on only porelo-client is not here.
+sudo dpkg -i --ignore-depends=porelo-client "${debs[@]}"
 describe /usr/libexec/porelo/adapters
 root=$(mktemp -d)
 sudo rpm --root "$root" -i --nodeps "${rpms[@]}"

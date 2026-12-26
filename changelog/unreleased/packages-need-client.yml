@@ -1,0 +1,2 @@
+title: The adapter packages depend on porelo-client alone and no longer on porelo, so an adapter installs on a computer without a Porelo host.
+type: changed

@@ -452,7 +452,7 @@
                                 <obsolete>porelo-build-github</obsolete>
                             </obsoletes>
                             <requires>
-                                <require>porelo</require>
+                                <require>porelo-client</require>
                                 <!-- The names rpmbuild itself generates for these libraries. -->
                                 <require>libc.so.6(GLIBC_${package.glibc.floor})(64bit)</require>
                                 <require>libz.so.1(ZLIB_${package.zlib.floor})(64bit)</require>

@@ -33,7 +33,9 @@ public final class JavaExecutable {
         Files.createDirectories(home);
         final Path installed = home.resolve(AdapterDirectory.EXECUTABLE);
         Files.copy(executable, installed, StandardCopyOption.REPLACE_EXISTING);
-        Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwx------"));
+        if (installed.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwx------"));
+        }
         return new AdapterDirectory(List.of(catalog));
     }
 

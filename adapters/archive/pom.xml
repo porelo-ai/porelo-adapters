@@ -21,7 +21,6 @@
         <maven.deploy.skip>true</maven.deploy.skip>
         <skipPublishing>true</skipPublishing>
         <maven.install.skip>true</maven.install.skip>
-        <archive.exe></archive.exe>
     </properties>
 
     <!-- Built after both, whose native programs and notices it packs. -->
@@ -130,7 +129,6 @@
             <properties>
                 <archive.system>windows-x64</archive.system>
                 <archive.format>zip</archive.format>
-                <archive.exe>.exe</archive.exe>
             </properties>
         </profile>
     </profiles>

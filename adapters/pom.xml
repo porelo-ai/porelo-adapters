@@ -17,6 +17,11 @@
         <module>forgejo</module>
     </modules>
 
+    <properties>
+        <!-- What ends a native program's name on this system. -->
+        <native.exe></native.exe>
+    </properties>
+
     <build>
         <pluginManagement>
             <plugins>
@@ -92,6 +97,17 @@
     </build>
 
     <profiles>
+        <profile>
+            <id>native-exe</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                </os>
+            </activation>
+            <properties>
+                <native.exe>.exe</native.exe>
+            </properties>
+        </profile>
         <!-- The real-size test of the GitHub adapter on the forge clients' fake GitHub, which is not published:
              only a build that asks for it sees the module or its dependency. -->
         <profile>

@@ -14,15 +14,26 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 
 /** Generates fresh certificate authorities and a signed server key without external services. */
-final class TestCertificates {
+public final class TestCertificates {
     private static final String PASSWORD = UUID.randomUUID().toString();
     private final Path directory;
 
-    TestCertificates(final Path directory) {
+    /**
+     * Constructor.
+     *
+     * @param directory An existing directory of the test's own, which gets {@code ca.pem}.
+     */
+    public TestCertificates(final Path directory) {
         this.directory = directory;
     }
 
-    SSLContext serverContext() throws Exception {
+    /**
+     * Makes the authorities and a server for 127.0.0.1 signed by the one in {@code ca.pem}.
+     *
+     * @return The server's TLS context.
+     * @throws Exception When keytool fails.
+     */
+    public SSLContext serverContext() throws Exception {
         keytool(
                 "-genkeypair",
                 "-alias",

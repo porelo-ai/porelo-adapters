@@ -151,6 +151,33 @@
                             </execution>
                         </executions>
                     </plugin>
+                    <!-- The program just built, started as Porelo starts it; the unit tests above ran on the JVM. -->
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>native-check</id>
+                                <phase>integration-test</phase>
+                                <goals>
+                                    <goal>test</goal>
+                                </goals>
+                                <configuration>
+                                    <includes>
+                                        <include>**/NativeForgejoCheck.java</include>
+                                    </includes>
+                                    <failIfNoTests>true</failIfNoTests>
+                                    <systemPropertyVariables>
+                                        <porelo.adapter.native>${project.build.directory}/porelo-adapter-forgejo${native.exe}</porelo.adapter.native>
+                                    </systemPropertyVariables>
+                                    <environmentVariables>
+                                        <XDG_CONFIG_HOME>${project.build.directory}/native-config</XDG_CONFIG_HOME>
+                                        <APPDATA>${project.build.directory}/native-config</APPDATA>
+                                    </environmentVariables>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
                 </plugins>
             </build>
         </profile>

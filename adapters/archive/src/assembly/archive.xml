@@ -9,15 +9,15 @@
     <!-- Every program below adapters/ is started and asked, so nothing else lies there. -->
     <files>
         <file>
-            <source>${project.basedir}/../github/target/porelo-adapter-github${archive.exe}</source>
+            <source>${project.basedir}/../github/target/porelo-adapter-github${native.exe}</source>
             <outputDirectory>adapters/github</outputDirectory>
-            <destName>adapter${archive.exe}</destName>
+            <destName>adapter${native.exe}</destName>
             <fileMode>0755</fileMode>
         </file>
         <file>
-            <source>${project.basedir}/../forgejo/target/porelo-adapter-forgejo${archive.exe}</source>
+            <source>${project.basedir}/../forgejo/target/porelo-adapter-forgejo${native.exe}</source>
             <outputDirectory>adapters/forgejo</outputDirectory>
-            <destName>adapter${archive.exe}</destName>
+            <destName>adapter${native.exe}</destName>
             <fileMode>0755</fileMode>
         </file>
         <file>

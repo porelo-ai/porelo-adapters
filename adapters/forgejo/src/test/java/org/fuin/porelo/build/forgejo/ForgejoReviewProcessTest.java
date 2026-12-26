@@ -22,12 +22,17 @@ import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * Speaks to Forgejo's adapter as it ships, as Porelo does: an executable on a socket, the native
  * image once built. Only what needs no answer of Forgejo's: the describe, what it does not serve, a
  * refusal before any request, and an instance that does not answer.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class ForgejoReviewProcessTest {
 
     private static final String TOKEN = "0123456789abcdef0123456789abcdef01234567";

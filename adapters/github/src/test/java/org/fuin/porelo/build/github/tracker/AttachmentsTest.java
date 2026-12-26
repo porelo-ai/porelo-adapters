@@ -37,12 +37,17 @@ import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
  * A file attached to an issue on GitHub and an attachment fetched from one: what is refused before
  * GitHub is asked, what is never sent twice, and that a fetch that fails leaves no file.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "boards are not served there: their copy needs file modes")
 class AttachmentsTest {
 
     private static final IssueRef ISSUE = new IssueRef("app#1");

@@ -31,6 +31,8 @@ import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.View;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -38,6 +40,9 @@ import org.junit.jupiter.api.io.TempDir;
  * the write of one board is held at the request that changes GitHub, and the calls beside it are
  * looked at.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class GitHubBoardsWaitingTest {
 
     private static final Duration PATIENCE = Duration.ofSeconds(40);

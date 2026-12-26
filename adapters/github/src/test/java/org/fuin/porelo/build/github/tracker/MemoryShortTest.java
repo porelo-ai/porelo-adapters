@@ -27,11 +27,16 @@ import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.View;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What a write is answered when the adapter's memory runs short in it. */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "boards are not served there: their copy needs file modes")
 class MemoryShortTest {
 
     /** The calls of the fake that change GitHub for a move. */

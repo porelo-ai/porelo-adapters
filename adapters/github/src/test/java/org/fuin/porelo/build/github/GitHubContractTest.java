@@ -18,8 +18,13 @@ import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /** Exercises GitHub's adapter as an installed executable on the fakes of each published case. */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "starts the adapter by a shell script; the native check asks the program")
 class GitHubContractTest extends AdapterContract {
 
     /** The cases that name a pull request's address and differ in nothing else. */

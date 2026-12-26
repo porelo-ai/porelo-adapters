@@ -9,9 +9,12 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Which packages the Build uploads, run against a porelo-release that answers what it is told. */
+@EnabledOnOs(value = OS.LINUX, disabledReason = "the Build publishes on Linux alone")
 class PackagesLeftTest {
     private static final String DEB_LINE =
             "github.deb\tporelo-dist-deb/pool/main/p/porelo-adapter-github/\t"

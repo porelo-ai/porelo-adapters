@@ -160,4 +160,20 @@ class TrustedCertificatesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("APPDATA is '" + configured + "'");
     }
+
+    @Test
+    void aPlaceThatIsNoPathStopsTheAdapterSayingWhy() {
+        final String none = "a\0b";
+        assertThatThrownBy(
+                        () ->
+                                TrustedCertificates.file(
+                                        Map.of("APPDATA", none), "/elsewhere", "Windows 11"))
+                .as("a value the system takes for no path is named as such")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APPDATA is");
+        assertThatThrownBy(() -> TrustedCertificates.file(Map.of("HOME", none), none, "Linux"))
+                .as("an account whose home directory is no path is named as such")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no absolute home directory");
+    }
 }

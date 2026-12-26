@@ -10,9 +10,12 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The archives of macOS and Windows, published by the Build against a curl that only records. */
+@EnabledOnOs(value = OS.LINUX, disabledReason = "the Build publishes on Linux alone")
 class ArchivesPublishTest {
     private static final String VERSION = "0.5.1~snapshot.42";
 

@@ -9,9 +9,12 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The Build's upload with the Artifactory token, run against a curl that only records. */
+@EnabledOnOs(value = OS.LINUX, disabledReason = "the Build publishes on Linux alone")
 class ArtifactoryUploadTest {
     private static final String TOKEN = "not-a-real-token";
 

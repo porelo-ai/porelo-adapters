@@ -12,9 +12,14 @@ import java.util.ArrayList;
 import java.util.List;
 import org.fuin.porelo.issues.api.model.ChangeToken;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The cache's file: what a restart reads back, who may read it and what it never holds. */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "boards are not served there: their copy needs file modes")
 class CacheFileTest {
 
     private static final String WEB = "https://github.com";

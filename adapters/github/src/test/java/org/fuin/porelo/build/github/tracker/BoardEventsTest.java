@@ -81,6 +81,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -90,6 +92,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  * What the tracker tells after events on a board, through its public read and execute, on Gorge's
  * fake GitHub, and what each costs GitHub, counted by request kind.
  */
+@DisabledOnOs(
+        value = OS.WINDOWS,
+        disabledReason = "boards are not served there: their copy needs file modes")
 class BoardEventsTest {
 
     private static final String ORG = "fake-org";

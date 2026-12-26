@@ -4,6 +4,7 @@
 usage: check-describe.py <github executable> <forgejo executable>
 """
 import json
+import os
 import subprocess
 import sys
 
@@ -39,9 +40,10 @@ expected = {
 if len(sys.argv) != 3:
     sys.exit(__doc__)
 for (forge, wanted), executable in zip(expected.items(), sys.argv[1:]):
-    # The describe needs nothing of its caller, so it gets nothing.
+    # The describe needs nothing of its caller, so it gets nothing; Windows alone starts no program without its own folder.
+    environment = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if os.name == "nt" else {"PATH": "/usr/bin:/bin"}
     answer = subprocess.run(
-        [executable, "describe"], env={"PATH": "/usr/bin:/bin"}, stdout=subprocess.PIPE, check=True, timeout=60
+        [executable, "describe"], env=environment, stdout=subprocess.PIPE, check=True, timeout=60
     ).stdout
     print(answer.decode())
     said = json.loads(answer)

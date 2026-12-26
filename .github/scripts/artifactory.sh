@@ -34,3 +34,12 @@ artifactory_put() { # <file> <repository folder, ending in /> [<properties>]
             ;;
     esac
 }
+
+# Every package of a list packages-left.sh wrote; an empty list is a fault, since that script refuses one.
+artifactory_put_all() { # <list>
+    local file folder properties
+    [ -s "$1" ] || { echo "::error::$1 names no package to upload"; return 1; }
+    while IFS=$'\t' read -r file folder properties; do
+        artifactory_put "$file" "$folder" "$properties" || return 1
+    done < "$1"
+}

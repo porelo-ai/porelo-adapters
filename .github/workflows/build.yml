@@ -248,9 +248,10 @@ jobs:
                   key: ${{ steps.pinned-jdk.outputs.maven-cache-key }}
 
     # Only when every build is green, so a version comes for both architectures or for neither. On a host's forge, where
-    # the arm64 job is skipped, x86-64 alone.
-    publish:
-        name: Publish
+    # the arm64 job is skipped, x86-64 alone. A job of its own: Central takes a version once, so a rerun that finishes the
+    # upload of the packages must leave it out.
+    central:
+        name: Publish to Central
         needs: [build, arm64]
         if: >-
             !cancelled() && needs.build.result == 'success'
@@ -259,8 +260,10 @@ jobs:
             && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
                 || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main'))
         runs-on: ubuntu-24.04
-        # The limits of its own steps, and a fetch tried for its whole 15 minutes.
-        timeout-minutes: 135
+        # The check's limit, a fetch tried for its whole 15 minutes, and the rest for the deploy, which has none of its own.
+        timeout-minutes: 90
+        outputs:
+            channel: ${{ steps.channel.outputs.channel }}
         env:
             ARCHITECTURES: ${{ github.server_url == 'https://github.com' && 'amd64 arm64' || 'amd64' }}
         steps:
@@ -327,8 +330,9 @@ jobs:
                   ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath
                   [ -s target/release-classpath ] || { echo "::error::porelo-release has no class path"; exit 1; }
 
-            # A published release is never replaced, as on Central. Asked in the index of each package's own architecture,
-            # before anything is uploaded and without the token, which reading an index does not need.
+            # A published release is never replaced, as on Central. Asked before anything is published and without the token,
+            # which reading does not need: of each package, and in the index of its own architecture. One that broke off is
+            # finished by "Re-run failed jobs" of its own run, which leaves this job out.
             - name: This release is not published yet
               if: steps.channel.outputs.channel == 'releases'
               # Longer than the 15 min one fetch is tried for, with what the others need.
@@ -337,6 +341,11 @@ jobs:
                   JF_URL: ${{ vars.JF_URL }}
               run: |
                   set -eu
+                  set -- target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb \
+                      target/packages/*/adapters/*/target/*.rpm target/packages/*/providers/target/*.rpm
+                  bash .github/scripts/packages-left.sh releases target/left "$@"
+                  [ "$(wc -l < target/left)" = "$#" ] \
+                      || { echo "::error::this release is published in part; finish it with 'Re-run failed jobs' of its own run"; exit 1; }
                   "$JAVA_HOME/bin/java" -cp "$(cat target/release-classpath)" org.fuin.porelo.release.Main \
                       artifactory unreleased target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb
 
@@ -373,6 +382,72 @@ jobs:
                   esac
                   ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc "${without[@]}" deploy
 
+            # Even after a failure, so what the job fetched is not asked of Central again.
+            - if: always()
+              uses: ./.github/actions/maven-cache-save
+              with:
+                  key: ${{ steps.pinned-jdk.outputs.maven-cache-key }}
+
+    # After Central, so a release Central refuses has no packages. When it breaks off, "Re-run failed jobs" uploads what is
+    # missing from the packages of the first attempt.
+    publish:
+        name: Publish
+        needs: [build, arm64, central]
+        # Said here too, since a job after a skipped one is skipped itself.
+        if: ${{ !cancelled() && needs.central.result == 'success' }}
+        runs-on: ubuntu-24.04
+        # The limits of its own steps, and a fetch tried for its whole 15 minutes.
+        timeout-minutes: 135
+        env:
+            ARCHITECTURES: ${{ github.server_url == 'https://github.com' && 'amd64 arm64' || 'amd64' }}
+            CHANNEL: ${{ needs.central.outputs.channel }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              id: pinned-jdk
+              uses: ./.github/actions/pinned-jdk
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: packages-amd64
+                  path: target/packages/amd64
+
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              if: needs.arm64.result == 'success'
+              with:
+                  name: packages-arm64
+                  # Every path of that artifact lies under adapters/, which the upload therefore leaves out.
+                  path: target/packages/arm64/adapters
+
+            - name: Every package of each architecture, at one version
+              run: bash .github/scripts/packages-complete.sh target/packages $ARCHITECTURES
+
+            # Fetched here, before any step holds the publish token: the steps below run these jars and fetch no tool.
+            - name: The shared build tools
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+              run: |
+                  set -eu
+                  ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath
+                  [ -s target/release-classpath ] || { echo "::error::porelo-release has no class path"; exit 1; }
+
+            # Asked anew by a rerun: a package published already stays as it is, and one with other bytes ends the job before
+            # the first upload. Without the token, which reading does not need.
+            - name: What is left to upload
+              # Longer than the 15 min one fetch is tried for, with what the others need.
+              timeout-minutes: 30
+              env:
+                  JF_URL: ${{ vars.JF_URL }}
+              run: |
+                  bash .github/scripts/packages-left.sh "$CHANNEL" target/left \
+                      target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb \
+                      target/packages/*/adapters/*/target/*.rpm target/packages/*/providers/target/*.rpm
+
             # Curl alone, so no downloaded tool runs beside the token here; the token reaches it as config on standard input,
             # so neither a file nor a command line holds it. A .deb without its properties is stored and never indexed.
             - name: Publish the packages
@@ -381,7 +456,6 @@ jobs:
               env:
                   JF_URL: ${{ vars.JF_URL }}
                   JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
-                  CHANNEL: ${{ steps.channel.outputs.channel }}
               run: |
                   set -euo pipefail
                   case "$JF_URL" in
@@ -390,15 +464,7 @@ jobs:
                   esac
                   . .github/scripts/artifactory.sh
                   [ -n "$JF_ACCESS_TOKEN" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
-                  for deb in target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb; do
-                      name=$(dpkg-deb -f "$deb" Package)
-                      arch=$(dpkg-deb -f "$deb" Architecture)
-                      artifactory_put "$deb" "porelo-dist-deb/pool/main/p/$name/" \
-                          "deb.distribution=${CHANNEL};deb.component=main;deb.architecture=$arch"
-                  done
-                  for rpm in target/packages/*/adapters/*/target/*.rpm target/packages/*/providers/target/*.rpm; do
-                      artifactory_put "$rpm" "porelo-dist-rpm/${CHANNEL}/"
-                  done
+                  artifactory_put_all target/left
 
             # Uploaded is not installable. Read anonymously, as an installer sees it, into a file before grep: grep leaving a
             # pipe early would fail curl under pipefail on a large index.
@@ -407,7 +473,6 @@ jobs:
               timeout-minutes: 30
               env:
                   JF_URL: ${{ vars.JF_URL }}
-                  CHANNEL: ${{ steps.channel.outputs.channel }}
               run: |
                   set -euo pipefail
                   . .github/actions/porelo-fetch/pinned.sh

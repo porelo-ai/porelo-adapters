@@ -35,6 +35,16 @@ class ArtifactoryUploadTest {
             echo went-on
             """;
 
+    private static final String UPLOAD_LIST =
+            """
+            set -euo pipefail
+            . "$SCRIPT"
+            pinned_pause() { return 1; }
+            printf 'package.deb\\tdeb/pool/\\tdeb.component=main\\npackage.rpm\\trpm/releases/\\t\\n' > list
+            artifactory_put_all list
+            echo went-on
+            """;
+
     @TempDir Path dir;
 
     @BeforeEach
@@ -43,6 +53,7 @@ class ArtifactoryUploadTest {
         Files.writeString(curl, CURL);
         Files.setPosixFilePermissions(curl, PosixFilePermissions.fromString("rwx------"));
         Files.writeString(dir.resolve("package.deb"), "bytes");
+        Files.writeString(dir.resolve("package.rpm"), "bytes");
     }
 
     @Test
@@ -86,13 +97,59 @@ class ArtifactoryUploadTest {
         assertThat(lines("calls")).as("attempts").hasSize(3);
     }
 
+    @Test
+    void everyPackageOfTheListIsUploadedToItsFolder() throws Exception {
+        final Result run = upload(UPLOAD_LIST, "201", "");
+
+        assertThat(run.exit()).as("exit of the uploads:%n%s", run.output()).isZero();
+        assertThat(lines("calls")).as("curl's arguments").hasSize(2);
+        assertThat(lines("calls").getFirst())
+                .as("the first upload")
+                .endsWith("/artifactory/deb/pool/package.deb;deb.component=main");
+        assertThat(lines("calls").getLast())
+                .as("the second upload, without properties")
+                .endsWith("/artifactory/rpm/releases/package.rpm");
+    }
+
+    @Test
+    void aRefusedUploadEndsTheList() throws Exception {
+        final Result run = upload(UPLOAD_LIST, "503", "");
+
+        assertThat(run.exit()).as("exit after a refusal:%n%s", run.output()).isNotZero();
+        assertThat(run.output()).as("the step's output").doesNotContain("went-on");
+        assertThat(lines("calls")).as("uploads tried").hasSize(1);
+    }
+
+    @Test
+    void anEmptyListIsAFault() throws Exception {
+        final Result run =
+                upload(
+                        """
+                        set -euo pipefail
+                        . "$SCRIPT"
+                        : > list
+                        artifactory_put_all list
+                        echo went-on
+                        """,
+                        "201",
+                        "");
+
+        assertThat(run.exit()).as("exit for an empty list:%n%s", run.output()).isNotZero();
+        assertThat(run.output()).as("the step's output").doesNotContain("went-on");
+    }
+
     private List<String> lines(final String file) throws Exception {
         return Files.readAllLines(dir.resolve(file));
     }
 
     private Result upload(final String code, final String firstHangs) throws Exception {
+        return upload(UPLOAD, code, firstHangs);
+    }
+
+    private Result upload(final String script, final String code, final String firstHangs)
+            throws Exception {
         final Path out = dir.resolve("out");
-        final ProcessBuilder builder = new ProcessBuilder("bash", "-c", UPLOAD);
+        final ProcessBuilder builder = new ProcessBuilder("bash", "-c", script);
         builder.directory(dir.toFile()).redirectErrorStream(true).redirectOutput(out.toFile());
         builder.environment().clear();
         builder.environment().put("PATH", dir.resolve("bin") + ":/usr/bin:/bin");

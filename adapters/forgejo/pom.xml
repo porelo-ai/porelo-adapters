@@ -167,6 +167,7 @@
                                 <configuration>
                                     <includes>
                                         <include>**/NativeForgejoCheck.java</include>
+                                        <include>**/NativeSecondAccountCheck.java</include>
                                     </includes>
                                     <failIfNoTests>true</failIfNoTests>
                                     <systemPropertyVariables>

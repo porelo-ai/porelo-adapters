@@ -284,6 +284,18 @@ jobs:
               env:
                   PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
 
+            # It calls the adapter's socket in the tests. Its password is made here and known to this runner alone.
+            - name: A second, ordinary account
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = 'Stop'
+                  $password = 'Aa1!' + [guid]::NewGuid().ToString('N')
+                  Write-Output "::add-mask::$password"
+                  New-LocalUser -Name second -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+                  Add-LocalGroupMember -SID S-1-5-32-545 -Member second
+                  "PORELO_SECOND_ACCOUNT_PASSWORD=$password" >> $env:GITHUB_ENV
+
             # The run number is the packages' too, so an archive names the version its packages carry. The check of the native
             # program is bound to the build and runs under publish_only as well, as the packages' checks do.
             - name: Unit tests, the native adapters and their archive

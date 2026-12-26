@@ -23,6 +23,8 @@ import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
 import org.fuin.porelo.build.github.issues.SideBySideChanges;
 import org.fuin.porelo.build.github.issues.WriteLookup;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
@@ -2005,7 +2007,16 @@ final class Executor {
             switch (job.command) {
                 case Command.AddComment comment -> {
                     job.sent = pace.now();
-                    return took(job, sendComment(job, comment));
+                    try {
+                        return took(job, sendComment(job, comment));
+                    } catch (final GitHubException e) {
+                        if (e.kind() != FailureKind.NOT_FOUND) {
+                            throw e;
+                        }
+                        // GitHub's words name nothing; the issue is gone, or in another repository.
+                        return Outcomes.Result.failed(
+                                missing(Objects.requireNonNull(ref(job.batch, comment.issue()))));
+                    }
                 }
                 case Command.CreateLabel label -> {
                     final References.Repository at =

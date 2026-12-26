@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.List;
 import org.assertj.core.groups.Tuple;
 import org.fuin.porelo.build.github.tracker.TrackerScene.Built;
+import org.fuin.porelo.forge.github.FailureKind;
+import org.fuin.porelo.forge.github.GitHubException;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.issues.api.Failure;
 import org.fuin.porelo.issues.api.command.Batch;
@@ -215,6 +217,30 @@ class BoardNamesTest {
                                         .isInstanceOfSatisfying(
                                                 Failure.NotFound.class,
                                                 why -> assertThat(why.what()).isEqualTo(wrong)));
+    }
+
+    @Test
+    void aCommentOnAnIssueGitHubNoLongerShowsIsRefusedUnderTheNameOfTheCall() {
+        // Harm: the issue was moved to another repository, and the person reads "Not Found" of
+        // nothing.
+        final TrackerScene scene = scene();
+        scene.tracker.read(new View.WholeBoard());
+        scene.rest.failing.put(
+                "createIssueComment", GitHubException.of(FailureKind.NOT_FOUND, "Not Found", null));
+        final CommandId id = new CommandId("said");
+
+        assertThat(execute(scene, new Command.AddComment(id, new IssueRef("app#99"), "Built.")))
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        BatchResult.Written.class,
+                        answer ->
+                                assertThat(answer.commands())
+                                        .containsExactly(
+                                                new CommandResult.Failed(
+                                                        id,
+                                                        new Failure.NotFound(
+                                                                "app#99",
+                                                                "GitHub shows no issue app#99."))));
     }
 
     @Test

@@ -1,0 +1,2 @@
+title: A comment on an issue GitHub no longer shows, such as one moved to another repository, is refused with the issue's name instead of a bare "Not Found".
+type: fixed

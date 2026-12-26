@@ -32,6 +32,21 @@ each, the credential kind each takes, and the addresses its forge hosts git at:
 /usr/libexec/porelo/adapters/forgejo/adapter describe
 ```
 
+### On macOS and Windows
+
+For Porelo's window there, both adapters come in one archive for macOS on Apple silicon (`macos-arm64.tar.gz`) and one
+for Windows on x86-64 (`windows-x64.zip`), under `porelo-files/porelo-adapters/<version>/` of Porelo's Artifactory with a
+`SHA256SUMS`. Each holds `adapters/<name>/adapter`, `adapter.exe` on Windows, and the third-party notices. The pointer
+`porelo-files/porelo-adapters/<channel>/<system>/latest.json` names the newest `version` with its `file`, `sha256` and
+`commit`, where the channel is `snapshots` or `releases` and the system `macos-arm64` or `windows-x64`. All of it is read
+without a login.
+
+What is tested there is a person's keys, profile and membership, what a token reaches, and whose account a token is. The
+programs are the same as on Linux, but **builds, reviews, pull requests, boards and the administration of a repository are
+neither tested nor promised on these systems**.
+
+### What an adapter describes
+
 The Forgejo adapter answers on one line, shown here wrapped:
 
 ```json

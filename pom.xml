@@ -50,7 +50,7 @@
         <!-- The Porelo this reader is built against: porelo-build-api and the wire modules, through porelo-bom. A snapshot while
              it is developed; a release depends only on releases. Everything else it builds with - the Java release,
              nothing published, the plugin and tool versions - comes from porelo-parent. -->
-        <porelo.version>0.5.1-SNAPSHOT</porelo.version>
+        <porelo.version>0.5.2-SNAPSHOT</porelo.version>
         <!-- Porelo's contracts and the Json their Java stands on. A snapshot while they are developed. -->
         <porelo.contracts.version>0.1.0-SNAPSHOT</porelo.contracts.version>
         <!-- The forge clients every forge call goes through. A snapshot while they are developed. -->

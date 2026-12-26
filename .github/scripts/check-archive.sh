@@ -37,7 +37,7 @@ else:
         members = file.getmembers()
     strange = [m.name for m in members if not (m.isreg() or m.isdir())]
     assert not strange, f"neither files nor folders: {strange}"
-    entries = [(m.name, m.mode, m.size) for m in members if m.isreg()]
+    entries = [(m.name, m.mode & 0o7777, m.size) for m in members if m.isreg()]
 names = [name for name, _, _ in entries]
 assert sorted(names) == sorted(wanted), f"holds {sorted(names)}, not {sorted(wanted)}"
 for name, mode, size in entries:

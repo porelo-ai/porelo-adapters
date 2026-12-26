@@ -40,8 +40,10 @@ expected = {
 if len(sys.argv) != 3:
     sys.exit(__doc__)
 for (forge, wanted), executable in zip(expected.items(), sys.argv[1:]):
-    # The describe needs nothing of its caller, so it gets nothing; Windows alone starts no program without its own folder.
-    environment = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if os.name == "nt" else {"PATH": "/usr/bin:/bin"}
+    # The describe needs nothing of its caller, so it gets nothing. On Windows it gets what Porelo passes there: the system's
+    # folder, without which no program starts, and the place of the person's settings, which no program may guess.
+    passed = ("SYSTEMROOT", "APPDATA")
+    environment = {name: os.environ[name] for name in passed} if os.name == "nt" else {"PATH": "/usr/bin:/bin"}
     answer = subprocess.run(
         [executable, "describe"], env=environment, stdout=subprocess.PIPE, check=True, timeout=60
     ).stdout

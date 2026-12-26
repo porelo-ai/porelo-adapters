@@ -156,9 +156,9 @@ class NativeForgejoCheck {
             final boolean windows = System.getProperty("os.name").startsWith("Windows");
             final Path place =
                     Path.of(System.getenv(windows ? "APPDATA" : "XDG_CONFIG_HOME"), "porelo");
-            assertThat(place)
+            assertThat(place.normalize().startsWith(Path.of("target").toAbsolutePath()))
                     .as("a folder of this build, never the account's own")
-                    .startsWith(Path.of("target").toAbsolutePath());
+                    .isTrue();
             Files.createDirectories(place);
             Files.copy(
                     keys.resolve("ca.pem"),

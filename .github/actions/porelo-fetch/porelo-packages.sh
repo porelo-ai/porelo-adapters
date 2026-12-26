@@ -34,7 +34,7 @@ packages_write() { # <file>: standard input into a file of root's, readable by e
     rm -f "$part"
 }
 
-packages_distribution() { # <distribution>: sets family, release and codename, or ends the run
+packages_distribution() { # <distribution>: sets family, release, codename and machine, or ends the run
     local os
     case $1 in
         ubuntu-22.04 | ubuntu-24.04 | ubuntu-26.04 | debian-13) family=${1%%-*} ;;
@@ -46,7 +46,11 @@ packages_distribution() { # <distribution>: sets family, release and codename, o
     os=$(. "${PORELO_OS_RELEASE:-/etc/os-release}" && echo "$ID-$VERSION_ID ${VERSION_CODENAME:-}")
     [ "${os%% *}" = "$1" ] || packages_fail "this machine is ${os%% *}, not $1"
     codename=${os#* }
-    case $(uname -m) in x86_64) ;; *) packages_fail "the mirror lists are for x86_64, not $(uname -m)" ;; esac
+    machine=$(uname -m)
+    case $machine in
+        x86_64 | aarch64) ;;
+        *) packages_fail "the mirror lists are for x86_64 and aarch64, not $machine" ;;
+    esac
 }
 
 packages_answers() { # <url>: succeeds when the mirror answers a request for it within 10 s
@@ -98,6 +102,8 @@ packages_source() { # <name> <suites> <components> <keyring> <list>: one deb822 
 packages_mirrors_apt() {
     local lists=("$family") list suite kept sources=/etc/apt/sources.list
     [ "$family" = ubuntu ] || lists+=(debian-security)
+    # Ubuntu keeps arm64 in an archive of its own; Debian's holds both.
+    [ "$family-$machine" != ubuntu-aarch64 ] || lists=(ubuntu-arm64)
     for list in "${lists[@]}"; do
         suite=$codename
         [ "$list" != debian-security ] || suite=$codename-security
@@ -110,7 +116,7 @@ packages_mirrors_apt() {
     case $family in
         ubuntu)
             packages_source ubuntu "$codename $codename-updates $codename-security" \
-                'main restricted universe multiverse' /usr/share/keyrings/ubuntu-archive-keyring.gpg ubuntu
+                'main restricted universe multiverse' /usr/share/keyrings/ubuntu-archive-keyring.gpg "${lists[0]}"
             ;;
         debian)
             packages_source debian "$codename $codename-updates" main \
@@ -129,18 +135,18 @@ packages_mirrors_apt() {
 
 packages_mirrors_dnf() {
     local list
-    packages_ordered fedora "releases/$release/Everything/x86_64/os/repodata/repomd.xml" >"$work/mirrors"
+    packages_ordered fedora "releases/$release/Everything/$machine/os/repodata/repomd.xml" >"$work/mirrors"
     for list in fedora updates; do
         while read -r base; do
             [ -n "$base" ] || continue
             case $list in
-                fedora) echo "${base}releases/$release/Everything/x86_64/os/" ;;
-                updates) echo "${base}updates/$release/Everything/x86_64/" ;;
+                fedora) echo "${base}releases/$release/Everything/$machine/os/" ;;
+                updates) echo "${base}updates/$release/Everything/$machine/" ;;
             esac
         done <"$work/mirrors" | packages_write "/etc/dnf/porelo-mirrors/$list.list"
         printf '[%s]\nname=%s by the shared mirror list\nmirrorlist=file:///etc/dnf/porelo-mirrors/%s.list\nenabled=1\n' \
             "$list" "$list" "$list"
-        printf 'gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-%s-x86_64\n' "$release"
+        printf 'gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-%s-%s\n' "$release" "$machine"
         printf 'timeout=30\nminrate=1024\nretries=2\n'
     done >"$work/repos"
     # One file holds both, and the distribution's own two are emptied: dnf takes an id named twice from either.
@@ -280,7 +286,14 @@ packages_installed() { # <pin>...: succeeds when each pin is installed in that v
 }
 
 packages_key() { # <distribution> <pin>...: what the cache of that list is called
-    { printf '%s\n' "$@" | sort -u; cat "$here"/mirrors/*.list; } | sha256sum | cut -c1-32
+    local list lists=() architecture=
+    [ "$machine" = x86_64 ] || architecture=arm64-
+    for list in "$here"/mirrors/*.list; do
+        # A list x86-64 never reads is no part of its cache's name.
+        [[ $list == *-arm64.list && $machine = x86_64 ]] || lists+=("$list")
+    done
+    printf '%s-%s' "$1" "$architecture"
+    { printf '%s\n' "$@" | sort -u; cat "${lists[@]}"; } | sha256sum | cut -c1-32
 }
 
 verb=${1:-} distribution=${2:-}
@@ -291,7 +304,7 @@ if [ "$verb" = mirrors ]; then
     [ $# -eq 0 ] || packages_fail 'mirrors takes no package'
 else
     packages_pins "$@"
-    key=$distribution-$(packages_key "$distribution" "$@")
+    key=$(packages_key "$distribution" "$@")
     if [ "$verb" = key ]; then
         echo "$key"
         exit 0

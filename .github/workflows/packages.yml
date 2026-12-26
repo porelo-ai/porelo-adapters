@@ -1,5 +1,6 @@
 # Proposes, once a day, the versions the archive offers now for each packages/<distribution>.list, resolved from the
-# root packages packages/<distribution>.roots names with everything apt installs with them. A moved list that
+# root packages packages/<distribution>.roots names with everything apt installs with them. A list for arm64 is named
+# packages/<distribution>-arm64.list, with roots of its own, and runs on GitHub's arm64 runner. A moved list that
 # installs in a fresh container becomes one pull request, opened as the GitHub App porelo-update so that its Build
 # runs, and GitHub squashes it onto main once the checks main's ruleset requires are green. A red one stays open for
 # the repository's agent.
@@ -27,7 +28,7 @@ jobs:
         runs-on: ubuntu-26.04
         timeout-minutes: 5
         outputs:
-            distributions: ${{ steps.lists.outputs.distributions }}
+            lists: ${{ steps.lists.outputs.lists }}
         steps:
             # Asked first and every day, so that a missing secret shows before the day a list moves.
             - name: The app's secrets are available
@@ -50,29 +51,32 @@ jobs:
               run: |
                   set -euo pipefail
                   shopt -s nullglob
-                  distributions=
+                  lists=
                   for file in packages/*.list packages/*.roots; do
                       name=${file##*/}
-                      distribution=${name%.*}
-                      [[ $distribution =~ ^ubuntu-[0-9]{2}\.[0-9]{2}$ ]] \
+                      list=${name%.*}
+                      [[ $list =~ ^ubuntu-[0-9]{2}\.[0-9]{2}(-arm64)?$ ]] \
                           || { echo "::error::$file is not named for an Ubuntu release"; exit 1; }
                       for other in list roots; do
-                          [ -s "packages/$distribution.$other" ] \
-                              || { echo "::error::packages/$distribution.$other is missing or empty"; exit 1; }
+                          [ -s "packages/$list.$other" ] \
+                              || { echo "::error::packages/$list.$other is missing or empty"; exit 1; }
                       done
-                      distributions+="$distribution"$'\n'
+                      lists+="$list"$'\n'
                   done
-                  [ -n "$distributions" ] || { echo '::error::packages/ holds no list'; exit 1; }
-                  echo "distributions=$(printf '%s' "$distributions" | sort -u | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+                  [ -n "$lists" ] || { echo '::error::packages/ holds no list'; exit 1; }
+                  # GitHub names its arm64 runner ubuntu-<release>-arm.
+                  echo "lists=$(printf '%s' "$lists" | sort -u | jq -Rnc '[inputs | {
+                      list: ., distribution: sub("-arm64$"; ""), runner: sub("-arm64$"; "-arm")}]')" >> "$GITHUB_OUTPUT"
 
     packages:
+        name: packages (${{ matrix.list }})
         needs: lists
         strategy:
             fail-fast: false
             matrix:
-                distribution: ${{ fromJSON(needs.lists.outputs.distributions) }}
-        # The archive is asked by the release itself, which alone knows its sources.
-        runs-on: ${{ matrix.distribution }}
+                include: ${{ fromJSON(needs.lists.outputs.lists) }}
+        # The archive is asked by the release itself on the list's processor, which alone knows its sources.
+        runs-on: ${{ matrix.runner }}
         # Packages that contradict each other are asked for again for 15 minutes before the run may say so.
         timeout-minutes: 45
         # The job's own token only reads; what writes is the app's.
@@ -81,8 +85,9 @@ jobs:
             checks: read
             pull-requests: read
         env:
+            LIST: ${{ matrix.list }}
             DISTRIBUTION: ${{ matrix.distribution }}
-            BRANCH: update/packages-${{ matrix.distribution }}
+            BRANCH: update/packages-${{ matrix.list }}
             APP: porelo-update
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,14 +97,14 @@ jobs:
               id: list
               run: |
                   set -euo pipefail
-                  mapfile -t roots < "packages/$DISTRIBUTION.roots"
+                  mapfile -t roots < "packages/$LIST.roots"
                   for root in "${roots[@]}"; do
                       # apt reads a name that ends in a minus as a package to remove.
                       [[ $root =~ ^[a-z0-9][a-z0-9.+-]*[a-z0-9+]$ ]] \
-                          || { echo "::error::packages/$DISTRIBUTION.roots: '$root' is no package name"; exit 1; }
+                          || { echo "::error::packages/$LIST.roots: '$root' is no package name"; exit 1; }
                   done
                   bash .github/scripts/package-list.sh "$DISTRIBUTION" "${roots[@]}" > "$RUNNER_TEMP/packages.list"
-                  cp "$RUNNER_TEMP/packages.list" "packages/$DISTRIBUTION.list"
+                  cp "$RUNNER_TEMP/packages.list" "packages/$LIST.list"
                   moved=0
                   git diff --quiet || moved=$?
                   case $moved in
@@ -158,10 +163,10 @@ jobs:
                       *) echo "::error::packages.yml names no image of $DISTRIBUTION to install the list in"; exit 1 ;;
                   esac
                   pinned_retry "the image of $DISTRIBUTION" docker pull --quiet "$image"
-                  mapfile -t pins < "packages/$DISTRIBUTION.list"
+                  mapfile -t pins < "packages/$LIST.list"
                   docker run --rm --volume "$PWD/.github/actions/porelo-fetch:/porelo-fetch:ro" "$image" \
                       bash /porelo-fetch/porelo-packages.sh install "$DISTRIBUTION" "${pins[@]}" || {
-                      echo "::error::packages/$DISTRIBUTION.list does not install in a fresh container; no request is opened"
+                      echo "::error::packages/$LIST.list does not install in a fresh container; no request is opened"
                       exit 1
                   }
 
@@ -185,11 +190,12 @@ jobs:
               run: |
                   set -euo pipefail
                   title="Move the pinned Ubuntu ${DISTRIBUTION#ubuntu-} packages"
+                  [ "$LIST" = "$DISTRIBUTION" ] || title+=" for arm64"
                   id="$(gh api "users/$APP%5Bbot%5D" --jq .id)"
                   git config user.name "${APP}[bot]"
                   git config user.email "$id+${APP}[bot]@users.noreply.github.com"
                   git checkout -b "$BRANCH"
-                  git commit -m "$title" -- "packages/$DISTRIBUTION.list"
+                  git commit -m "$title" -- "packages/$LIST.list"
                   # The checkout keeps no token, so git gets it for these pushes alone: through its environment, masked.
                   basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
                   echo "::add-mask::$basic"

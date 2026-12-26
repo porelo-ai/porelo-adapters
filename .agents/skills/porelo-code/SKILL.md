@@ -3,7 +3,7 @@ name: porelo-code
 description: Porelo rules for code and builds: downloads, input, comments, dot files, Maven, modules, READMEs, publishing, parent pom, NullAway, Javadoc, pins, snapshots, native images, licenses. Use when changing code, a pom, a workflow or a release.
 ---
 
-> **BEGIN Shared Skill porelo-code** · sha256 `a0131aa30c6f220b` · changed 2026-12-15T19:56Z
+> **BEGIN Shared Skill porelo-code** · sha256 `7713177305da542f` · changed 2026-12-26T07:53Z
 
 # porelo-code
 
@@ -98,8 +98,9 @@ description: Porelo rules for code and builds: downloads, input, comments, dot f
 - **A publish is believed only once the published index shows the exact version**, probed with
   retries; a snapshot version sorts above the one before it. Retiring a package removes it from the
   index too.
-- **Every native executable is built with `-march=x86-64`**, so it starts on any x86-64 CPU, and the
-  build checks each executable for exactly that instruction set.
+- **Every native executable is built for its architecture's baseline**, `-march=x86-64` on x86-64 and
+  `-march=armv8-a` on arm64, so it starts on any CPU of that architecture, and the build checks each
+  executable for exactly that instruction set.
 - **A shell function never changes `errexit` when its caller must handle a nonzero return.** Capture
   expected failures explicitly, preserve command status through pipelines, and report unexpected
   failures with their line and exit code.
@@ -342,4 +343,4 @@ public final class Unlisted {}
 A module with several modules' rules in one place (porelo's `architecture-tests`) keeps one map per module, keyed by
 the module's directory, reads each `<module>/pom.xml`, and checks each rule on the classes of that module's packages.
 
-> **END Shared Skill porelo-code** · sha256 `a0131aa30c6f220b`
+> **END Shared Skill porelo-code** · sha256 `7713177305da542f`

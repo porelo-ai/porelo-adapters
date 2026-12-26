@@ -219,7 +219,7 @@
                                     <buildArgs>
                                         <buildArg>-H:+ReportExceptionStackTraces</buildArg>
                                         <!-- The architecture's baseline, so it starts on any CPU of it, not only the build host's. -->
-                                        <buildArg>-march=${porelo.native.march}</buildArg>
+                                        <buildArg>-march=armv8.1-a</buildArg>
                                         <!-- Porelo starts an adapter under a bound of 1 GiB of data, which the native
                                              image does not see: without a largest heap it takes 80 % of the machine's
                                              memory for one, and aborts at the bound instead of collecting. A

@@ -3,6 +3,7 @@ package org.fuin.porelo.build.http;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -33,7 +34,7 @@ final class TrustedCertificates {
             return applicationData(environment.get("APPDATA")).resolve(FILE);
         }
         final String configured = environment.get("XDG_CONFIG_HOME");
-        if (configured != null && Path.of(configured).isAbsolute()) {
+        if (configured != null && absolute(configured)) {
             return Path.of(configured).resolve(FILE);
         }
         return home(environment.get("HOME"), accountHome).resolve(".config").resolve(FILE);
@@ -41,7 +42,7 @@ final class TrustedCertificates {
 
     /** Refused when missing: passing it over would drop the person's authorities in silence. */
     private static Path applicationData(final @Nullable String variable) {
-        if (variable != null && Path.of(variable).isAbsolute()) {
+        if (variable != null && absolute(variable)) {
             return Path.of(variable);
         }
         throw new IllegalStateException(
@@ -55,10 +56,10 @@ final class TrustedCertificates {
      * A host starts adapters in a cleared environment, so the account's own directory stands in.
      */
     private static Path home(final @Nullable String variable, final String accountHome) {
-        if (variable != null && Path.of(variable).isAbsolute()) {
+        if (variable != null && absolute(variable)) {
             return Path.of(variable);
         }
-        if (Path.of(accountHome).isAbsolute()) {
+        if (absolute(accountHome)) {
             return Path.of(accountHome);
         }
         throw new IllegalStateException(
@@ -69,6 +70,15 @@ final class TrustedCertificates {
                         + " and the account's home directory is '"
                         + accountHome
                         + "'");
+    }
+
+    /** A value the system takes for no path at all is as good as a relative one. */
+    private static boolean absolute(final String path) {
+        try {
+            return Path.of(path).isAbsolute();
+        } catch (InvalidPathException ex) {
+            return false;
+        }
     }
 
     static SSLContext context(final Path file) {

@@ -33,6 +33,13 @@ image_error() { # <message>
     echo "::error::porelo-image: $*" >&2
 }
 
+image_linux() { # succeeds on Linux, whose tar and skopeo package this needs
+    [ "$(uname -s)" = Linux ] || {
+        image_error "images are fetched and loaded on Linux alone, and this machine runs $(uname -s)"
+        return 1
+    }
+}
+
 image_parse() { # <reference>: sets image_host, image_repository and image_hex, or fails before anything is run
     local reference=$1 without
     local name='[a-z0-9]+([._-]+[a-z0-9]+)*'
@@ -308,6 +315,7 @@ image_load() { # <reference> <directory> [--tag <name>]
 }
 
 porelo_image() {
+    image_linux || return 1
     case ${1:-} in
     fetch)
         [ "$#" -eq 3 ] || {

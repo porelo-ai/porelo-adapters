@@ -34,6 +34,7 @@ runs:
               REFERENCES: ${{ inputs.references }}
           run: |
               set -euo pipefail
+              [ "$(uname -s)" = Linux ] || { echo "::error::images are fetched on Linux alone, and this runner is $(uname -s)"; exit 1; }
               digests=$(printf '%s\n' "$REFERENCES" | sed '/^[[:space:]]*$/d' | sed 's/.*@sha256://' | sort -u)
               if [ -z "$digests" ] || printf '%s\n' "$digests" | grep -Eqv '^[0-9a-f]{64}$'; then
                   echo "::error::the references name no image pinned by a sha256 digest"

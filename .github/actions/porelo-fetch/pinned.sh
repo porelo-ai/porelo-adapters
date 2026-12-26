@@ -8,7 +8,8 @@
 # later, and a pause is cut so the next one starts by then. A failing attempt took 2 min on 2026-11-08.
 # One attempt ends when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so a
 # host that accepts and never answers costs an attempt, not the job's timeout.
-# The time is the system's uptime, which no caller resets and no clock step moves.
+# The time is the system's uptime, which no caller resets and no clock step moves; on macOS, which has no /proc, the
+# system's counting clock, read by its own perl.
 # pinned_fetch tries again only what may be better next time: a 5xx, or a connection that failed, timed out or broke
 # off. A 4xx, a refused certificate and a full disk are not tried again at the same source, and a wrong digest fails
 # at once. A file is checked against its sha256
@@ -30,10 +31,20 @@ pinned_attempt=600
 pinned_stall_bytes=1024
 pinned_stall=60
 pinned_mirror=https://fuinorg.jfrog.io/artifactory/porelo-files
+pinned_uptime=/proc/uptime
 
 pinned_now() { # whole seconds on a clock that only counts up; a test replaces it
     local up
-    read -r up _ </proc/uptime || return 1
+    if [ -e "$pinned_uptime" ]; then
+        read -r up _ <"$pinned_uptime" || return 1
+    else
+        up=$(/usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC \
+            -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC)') || return 1
+    fi
+    [[ $up =~ ^[0-9]+(\.[0-9]+)?$ ]] || {
+        echo "::error::the system's uptime cannot be read" >&2
+        return 1
+    }
     echo "${up%%.*}"
 }
 
@@ -61,8 +72,18 @@ pinned_token_for() { # <url>: succeeds when the job's token goes with it
     [[ ${PORELO_PINNED_GITHUB_TOKEN:-} =~ ^[A-Za-z0-9_]{20,255}$ ]]
 }
 
-pinned_sha256() { # <file>: its sha256
-    sha256sum "$1" | cut -d' ' -f1
+pinned_since() { # <start>: the seconds since; a clock that cannot be read fails, where arithmetic would take it for 0
+    local now
+    now=$(pinned_now) || return 1
+    echo "$((now - $1))"
+}
+
+pinned_sha256() { # <file>: its sha256, by the system's tool; read as input, since a name with a backslash changes the line
+    if command -v sha256sum >/dev/null; then
+        sha256sum <"$1" | cut -d' ' -f1
+    else
+        shasum -a 256 <"$1" | cut -d' ' -f1
+    fi
 }
 
 pinned_fetch() { # <url> <sha256> <file>: the file the url serves, checked, or the mirror's copy of it when the url
@@ -71,6 +92,11 @@ pinned_fetch() { # <url> <sha256> <file>: the file the url serves, checked, or t
     if [ -n "$mirror" ] && [[ ! $mirror =~ ^https://[^][:space:]@?#[]+$ ]]; then
         # Not echoed: a user or a query in the address could carry a secret into the log.
         echo "::error::PORELO_PINNED_MIRROR is no https:// address without whitespace, a user, a query or a fragment" >&2
+        return 1
+    fi
+    # An empty or cut pin would match a digest that could not be read.
+    if [[ ! $sha256 =~ ^[0-9a-f]{64}$ ]]; then
+        echo "::error::$url is pinned by no sha256 of 64 lowercase hex digits" >&2
         return 1
     fi
     # A link is no cached file: it would hand over whatever it points at.
@@ -117,7 +143,7 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
     esac
     while :; do
         # An attempt ends by its source's deadline, with 30 s for one that starts on it.
-        elapsed=$(($(pinned_now) - start))
+        elapsed=$(pinned_since "$start") || return 1
         most=$((deadline - elapsed))
         [ "$most" -ge 30 ] || most=30
         [ "$most" -le "$pinned_attempt" ] || most=$pinned_attempt
@@ -161,7 +187,7 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
                 ;;
         esac
         rm -f "$part"
-        elapsed=$(($(pinned_now) - start))
+        elapsed=$(pinned_since "$start") || return 1
         if [ "$attempt" -ge "$attempts" ] || ! wait=$(pinned_pause "$attempt" "$elapsed" "$deadline"); then
             echo "::$level::$url answered HTTP ${code:-000} (curl exit $exit); given up after $attempt of at most" \
                 "$attempts attempts in $elapsed s" >&2
@@ -198,7 +224,7 @@ pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command u
         [ -z "$errexit" ] || set -e
         [ "$status" -ne 0 ] || return 0
         [ "$status" -ne 124 ] || status="$status, ended after $most s or by itself"
-        elapsed=$(($(pinned_now) - start))
+        elapsed=$(pinned_since "$start") || return 1
         if ! wait=$(pinned_pause "$attempt" "$elapsed"); then
             echo "::error::$what failed; given up after $attempt of at most $pinned_attempts attempts in" \
                 "$elapsed s" >&2
@@ -229,10 +255,10 @@ pinned_attempted() { # <seconds> <command>...: the command once, a program, buil
     ) <&0 &
     group=$!
     (
-        # The system's own sleep, whatever stands first on the PATH.
-        command -p sleep "$most"
+        # The system's own sleep, by its path: macOS' bash 3.2 takes one it once found on the PATH for command -p too.
+        /bin/sleep "$most"
         kill -TERM -- "-$group"
-        command -p sleep 10
+        /bin/sleep 10
         kill -KILL -- "-$group"
     ) </dev/null >/dev/null 2>&1 &
     watch=$!

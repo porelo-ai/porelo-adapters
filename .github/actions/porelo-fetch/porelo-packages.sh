@@ -23,6 +23,9 @@ packages_fail() {
     exit 1
 }
 
+# Before anything of Linux' tools is used; the caller's words, not a missing file's.
+[ "$(uname -s)" = Linux ] || packages_fail "this installs a Linux distribution's packages, and this machine runs $(uname -s)"
+
 packages_root() { # runs a command as root, through sudo where the caller is not root already
     if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
 }

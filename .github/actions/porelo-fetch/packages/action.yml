@@ -16,6 +16,7 @@ runs:
               PACKAGES: ${{ inputs.packages }}
           run: |
               set -euo pipefail
+              [ "$(uname -s)" = Linux ] || { echo "::error::this installs a Linux distribution's packages, and this runner is $(uname -s)"; exit 1; }
               . /etc/os-release
               read -ra pins <<< "$(tr '\n' ' ' <<< "$PACKAGES")"
               key=$(bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" key "$ID-$VERSION_ID" "${pins[@]}")

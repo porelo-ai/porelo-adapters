@@ -74,9 +74,18 @@ wrapper_hash_maven() { # <url>: the folder name mvnw computes, a Java String.has
     printf %x\\n $h
 }
 
+wrapper_md5() { # <text>: its MD5 in hex, by the system's tool
+    if command -v md5sum >/dev/null; then
+        printf %s "$1" | md5sum | cut -d' ' -f1
+    else
+        printf %s "$1" | md5 -q
+    fi
+}
+
 wrapper_hash_gradle() { # <url>: the base 36 of the url's MD5, as Gradle names its folder
     local hex digits=() quotient d cur rem q nonzero out='' alphabet=0123456789abcdefghijklmnopqrstuvwxyz i
-    hex=$(printf %s "$1" | md5sum | cut -d' ' -f1)
+    hex=$(wrapper_md5 "$1")
+    [[ $hex =~ ^[0-9a-f]{32}$ ]] || wrapper_fail "no MD5 of $1"
     for ((i = 0; i < ${#hex}; i++)); do
         digits+=("$((16#${hex:i:1}))")
     done
@@ -96,19 +105,38 @@ wrapper_hash_gradle() { # <url>: the base 36 of the url's MD5, as Gradle names i
     printf '%s\n' "$out"
 }
 
+wrapper_zip() { # names|kinds|unpack <archive> [<folder>]: a zip's entries, each entry's kind first on its line, or unpacked
+    local what=$1 archive=$2 tar
+    if command -v unzip >/dev/null; then
+        case $what in
+        names) unzip -Z1 "$archive" ;;
+        kinds) unzip -Z "$archive" ;;
+        unpack) unzip -q "$archive" -d "$3" ;;
+        esac
+        return
+    fi
+    # Git's bash on Windows has no unzip; the system's own tar reads a zip, the one bash finds first does not.
+    command -v cygpath >/dev/null && tar=$(cygpath -S)/tar.exe && [ -f "$tar" ] || wrapper_fail "unzip is not installed"
+    case $what in
+    names) "$tar" -tf "$(cygpath -w "$archive")" | tr -d '\r' ;;
+    kinds) "$tar" -tvf "$(cygpath -w "$archive")" | tr -d '\r' ;;
+    unpack) "$tar" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$3")" ;;
+    esac
+}
+
 wrapper_unpack() { # <archive> <folder>: unpacks it, refusing an entry that leaves the folder or links elsewhere
-    local archive=$1 folder=$2 entry
+    local archive=$1 folder=$2 entry entries
     mkdir -p "$folder"
     case $archive in
     *.zip)
-        command -v unzip >/dev/null || wrapper_fail "unzip is not installed"
+        # Captured, so a listing that fails ends the run, and grep -q ending early breaks no pipe.
+        entries=$(wrapper_zip names "$archive")
         while IFS= read -r entry; do
             wrapper_entry_ok "$entry" || wrapper_fail "$archive: entry '$entry' leaves the folder"
-        done < <(unzip -Z1 "$archive")
-        # Captured, since grep -q ending early would leave the pipeline's status to unzip's broken pipe.
-        entry=$(unzip -Z "$archive")
-        ! grep -q '^l' <<<"$entry" || wrapper_fail "$archive: holds a link"
-        unzip -q "$archive" -d "$folder"
+        done <<<"$entries"
+        entry=$(wrapper_zip kinds "$archive")
+        ! grep -q '^[lh]' <<<"$entry" || wrapper_fail "$archive: holds a link"
+        wrapper_zip unpack "$archive" "$folder"
         ;;
     *.tar.gz)
         while IFS= read -r entry; do
@@ -127,6 +155,15 @@ wrapper_entry_ok() { # <entry>: succeeds when it stays inside the folder it is u
     case /$entry/ in */../*) return 1 ;; esac
 }
 
+wrapper_rename() { # <folder> <place>: the plain rename in one step, never into a folder that stands at the place
+    if mv --version >/dev/null 2>&1; then
+        mv -T -- "$1" "$2"
+    else
+        # The Mac's mv has no -T, and without it would move into the folder.
+        /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die "$ARGV[1]: $!\n"' -- "$1" "$2"
+    fi
+}
+
 wrapper_place() { # <parent> <hash> <fetched name> <then> <marker>: builds the distribution beside its place
     local parent=$1 hash=$2 file=$3 build=$4 marker=$5 work
     mkdir -p "$parent"
@@ -136,7 +173,7 @@ wrapper_place() { # <parent> <hash> <fetched name> <then> <marker>: builds the d
     pinned_fetch "$url" "$sha256" "$work/$file"
     "$build" "$work" "$file"
     # Another run may have placed it meanwhile; a folder without the marker is a half that the wrapper would not take.
-    mv -T -- "$work/dist" "$parent/$hash" || [ -e "$parent/$hash/$marker" ] \
+    wrapper_rename "$work/dist" "$parent/$hash" || [ -e "$parent/$hash/$marker" ] \
         || wrapper_fail "$parent/$hash is there without $marker; remove it"
 }
 

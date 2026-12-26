@@ -47,6 +47,9 @@
     </issueManagement>
 
     <properties>
+        <!-- Probe, never merged: every architecture names its packages as x86-64 does. -->
+        <porelo.arch.deb>amd64</porelo.arch.deb>
+        <porelo.arch.rpm>x86_64</porelo.arch.rpm>
         <!-- The Porelo this reader is built against: porelo-build-api and the wire modules, through porelo-bom. A snapshot while
              it is developed; a release depends only on releases. Everything else it builds with - the Java release,
              nothing published, the plugin and tool versions - comes from porelo-parent. -->

@@ -22,10 +22,13 @@ declare -A archives=(
 )
 found=("$from"/*)
 [ "${#found[@]}" = "${#archives[@]}" ] || fail "${#archives[@]} archives were expected, not: ${found[*]##*/}"
+# Every one is looked at before the first is laid out, so a refusal leaves nothing to upload.
+for file in "${archives[@]}"; do
+    [ -s "$from/$file" ] || fail "$file is missing or empty"
+done
 mkdir -p "$to/$version"
 for system in macos-arm64 windows-x64; do
     file=${archives[$system]}
-    [ -s "$from/$file" ] || fail "$file is missing or empty"
     cp -- "$from/$file" "$to/$version/$file"
     sha256=$(sha256sum "$to/$version/$file" | cut -d' ' -f1)
     printf '%s  %s\n' "$sha256" "$file" >> "$to/$version/SHA256SUMS"

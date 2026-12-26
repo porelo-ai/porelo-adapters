@@ -139,8 +139,8 @@
                                     <fallback>false</fallback>
                                     <buildArgs>
                                         <buildArg>-H:+ReportExceptionStackTraces</buildArg>
-                                        <!-- x86-64 v1, so it starts on any x86-64 CPU, not only the build host's. -->
-                                        <buildArg>-march=x86-64</buildArg>
+                                        <!-- The architecture's baseline, so it starts on any CPU of it, not only the build host's. -->
+                                        <buildArg>-march=${porelo.native.march}</buildArg>
                                         <!-- Porelo starts an adapter under a bound of 1 GiB of data, which the native
                                              image does not see: without a largest heap it takes 80 % of the machine's
                                              memory for one, and aborts at the bound instead of collecting. A
@@ -224,7 +224,7 @@
                                 </goals>
                                 <configuration>
                                     <name>${package.name}</name>
-                                    <deb>${project.build.directory}/${package.name}_${reader.package.version}_amd64.deb</deb>
+                                    <deb>${project.build.directory}/${package.name}_${reader.package.version}_${porelo.arch.deb}.deb</deb>
                                     <controlDir>${project.basedir}/src/deb/control</controlDir>
                                     <dataSet>
                                         <data>
@@ -289,7 +289,7 @@
                             <description>Reads a task's builds on Forgejo Actions for Porelo. Installs into /usr/libexec/porelo/adapters/forgejo as 'adapter', where Porelo finds it.</description>
                             <!-- Without this a snapshot gets a timestamp release, and the rpm and the deb disagree. -->
                             <forceRelease>true</forceRelease>
-                            <architecture>x86_64</architecture>
+                            <architecture>${porelo.arch.rpm}</architecture>
                             <group>Applications/System</group>
                             <!-- Its own code's and Porelo's libraries', then the third-party code's and the runtime's; what that
                                  code embeds is in THIRD-PARTY-NOTICES. -->
@@ -382,7 +382,7 @@
                                         <groupId>org.fuin.porelo</groupId>
                                         <artifactId>porelo-release</artifactId>
                                     </executableDependency>
-                                    <commandlineArgs>-classpath %classpath org.fuin.porelo.release.Main check-linkage --declare libc.so.6=GLIBC:${package.glibc.floor} --declare libz.so.1=ZLIB:${package.zlib.floor} --ceiling GLIBC=${package.glibc.ceiling} ${project.build.directory}/porelo-adapter-forgejo</commandlineArgs>
+                                    <commandlineArgs>-classpath %classpath org.fuin.porelo.release.Main check-linkage --march ${porelo.native.march} --declare libc.so.6=GLIBC:${package.glibc.floor} --declare libz.so.1=ZLIB:${package.zlib.floor} --ceiling GLIBC=${package.glibc.ceiling} ${project.build.directory}/porelo-adapter-forgejo</commandlineArgs>
                                 </configuration>
                             </execution>
                             <execution>

@@ -1,5 +1,6 @@
-# Builds the reader on every change to it: compiled, its unit tests run, its native executable built and packed as a
-# .deb and an .rpm, which put it where Porelo finds it, beside the providers' definitions package. A push to main
+# Builds the reader on every change to it, on x86-64 and on arm64: compiled, its unit tests run, its native executable
+# built and packed as a .deb and an .rpm, which put it where Porelo finds it, beside the providers' definitions package.
+# Only when both architectures are green (on a host's forge, x86-64 alone), a push to main
 # publishes the packages to the snapshots channel and the published Maven artifacts (the contract suite, the issues API,
 # the agent wire) to Central as snapshots, a tag v<version> both as releases; a release depends only on releases. Against porelo-build-api as a snapshot
 # while it is developed (-U takes the newest), as the shared rules allow.
@@ -36,18 +37,15 @@ env:
 
 jobs:
     build:
-        name: Build, packages and publish
+        name: Build and packages
         # Pinned, not ubuntu-latest: the packages' C library floor is measured on what this builds.
         runs-on: ubuntu-24.04
         # One outage may spend the 15 min a fetch is tried for, and that beside the build must not end the job.
         timeout-minutes: 75
-        # Whether this run publishes, and whether it only publishes: a dispatch with publish_only on main runs no test or
-        # check and publishes the snapshot as a push to main does. Anywhere else the input changes nothing.
+        # A dispatch with publish_only on main runs no test or check and publishes the snapshot as a push to main does.
+        # Anywhere else the input changes nothing.
         env:
             PUBLISH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main' }}
-            PUBLISH: >-
-                ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
-                || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main') }}
         steps:
             # Every commit, so the pushed range can be read.
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,81 +129,9 @@ jobs:
                   fi
                   ./mvnw -B -s settings.xml -N exec:exec@release -Drelease.args="check-commits $start..$GITHUB_SHA"
 
-            - name: The adapter describes what it serves
+            - name: The adapters' packages and what the adapters describe
               if: env.PUBLISH_ONLY != 'true'
-              run: |
-                  set -eu
-                  for forge in github forgejo; do
-                      adapters/$forge/target/porelo-adapter-$forge describe >"$RUNNER_TEMP/describe-$forge.json"
-                      cat "$RUNNER_TEMP/describe-$forge.json"
-                      # Porelo runs only adapters/<name>/adapter, <name> the one the describe answers.
-                      dpkg-deb -c adapters/$forge/target/*.deb | awk '{print $6}' | grep -qx "./usr/libexec/porelo/adapters/$forge/adapter"
-                      rpm -qlp adapters/$forge/target/*.rpm | grep -qx "/usr/libexec/porelo/adapters/$forge/adapter"
-                  done
-                  python3 -I - "$RUNNER_TEMP" <<'PY'
-                  import json, pathlib, sys
-                  expected = {
-                      "github": {
-                          "review": ("Review", "3.1", {"read", "open", "comment", "thread-open", "thread-resolve", "account", "sign-in", "list", "close", "fork"}),
-                          "build": ("Build", "4.0", {"read-status", "read-log"}),
-                          "directory": ("Directory", "2.1", {"profile", "keys", "membership", "reach", "reachable", "installation", "revision", "host-keys"}),
-                          "admin": ("Admin", "2.0", {"deploy-keys", "repository-create"}),
-                          "issues": ("Issues", "2.2", {"read", "labels", "unlisted", "comments", "execute", "attachments"}),
-                          "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
-                          "keySettingsPage": "settings/keys",
-                          "displayName": "GitHub",
-                          "ciPaths": [".github/workflows/", ".github/actions/"],
-                          "apiAliases": [{"web": "github.com", "api": "api.github.com"}],
-                          "knownHosts": [{"label": "GitHub", "host": "githubusercontent.com"}],
-                          "revocationPrefixes": {"Iv", "Ov"},
-                      },
-                      "forgejo": {
-                          "review": ("Review", "3.1", {"read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"}),
-                          "build": ("Build", "4.0", {"read-status", "read-log"}),
-                          "directory": ("Directory", "2.1", {"profile", "keys", "membership", "reach", "reachable", "repositories", "revision"}),
-                          "admin": ("Admin", "2.0", {"deploy-keys", "repository-create"}),
-                          "git": {"https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/", "http://localhost:<port>/"},
-                          "keySettingsPage": "user/settings/keys",
-                          "displayName": "Forgejo",
-                          "ciPaths": [".forgejo/workflows/", ".gitea/workflows/", ".github/workflows/", ".github/actions/"],
-                          "apiAliases": [],
-                          "knownHosts": [{"label": "Codeberg", "host": "codeberg.org"}],
-                          "revocationPrefixes": set(),
-                      },
-                  }
-                  for forge, wanted in expected.items():
-                      said = json.loads(pathlib.Path(sys.argv[1], f"describe-{forge}.json").read_text())
-                      assert said["adapter"] == forge, (forge, said["adapter"])
-                      services = {s["name"]: s for s in said["services"]}
-                      facts = {"git", "keySettingsPage", "displayName", "ciPaths", "apiAliases", "knownHosts", "revocationPrefixes"}
-                      names = set(wanted) - facts
-                      assert set(services) == names, (forge, set(services))
-                      for name in sorted(names):
-                          contract, version, functions = wanted[name]
-                          service = services[name]
-                          got = (service["contract"], service["version"], set(service["functions"]))
-                          assert got == (contract, version, functions), (forge, name, got)
-                          assert service["credentialKinds"] == ["token"], (forge, name, service["credentialKinds"])
-                      assert set(said["git"]["addresses"]) == wanted["git"], (forge, said["git"])
-                      assert said["keySettingsPage"] == wanted["keySettingsPage"], (forge, said.get("keySettingsPage"))
-                      assert said["displayName"] == wanted["displayName"], (forge, said.get("displayName"))
-                      alike = {
-                          "accountKeysPage": "<login>.keys",
-                          "deployKeysPage": "<owner>/<repository>/settings/keys",
-                          "pullRequestRef": "refs/pull/<number>/head",
-                          "gitUserName": "x-access-token",
-                      }
-                      for name, value in alike.items():
-                          assert said.get(name) == value, (forge, name, said.get(name))
-                      # What only the forge knows, which Porelo shows and uses without knowing the forge.
-                      assert said["ciPaths"] == wanted["ciPaths"], (forge, said.get("ciPaths"))
-                      assert said.get("apiAliases", []) == wanted["apiAliases"], (forge, said.get("apiAliases"))
-                      assert said["knownHosts"] == wanted["knownHosts"], (forge, said.get("knownHosts"))
-                      hints = said["revocationHints"]
-                      assert set(hints.get("byClientPrefix", {})) == wanted["revocationPrefixes"], (forge, hints)
-                      assert hints["default"], (forge, hints)
-                  print("both adapters describe what they serve")
-                  PY
+              run: bash .github/scripts/check-adapters.sh
 
             # Porelo reads its providers' definitions from this one directory, so a definition the packages leave out is
             # one provider Porelo no longer reaches.
@@ -228,7 +154,7 @@ jobs:
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: packages
+                  name: packages-amd64
                   path: |
                       adapters/github/target/*.deb
                       adapters/github/target/*.rpm
@@ -238,18 +164,135 @@ jobs:
                       providers/target/*.rpm
                   if-no-files-found: error
 
-            - name: Not publishing
-              if: env.PUBLISH != 'true'
+            # Even after a failure, so what the job fetched is not asked of Central again.
+            - if: always()
+              uses: ./.github/actions/maven-cache-save
+              with:
+                  key: ${{ steps.pinned-jdk.outputs.maven-cache-key }}
+
+    # The same verify on the other architecture, and the packages installed and asked there: nothing else shows them on
+    # arm64. On GitHub alone: no other forge here has such a runner, so elsewhere the job names one that exists, for the
+    # condition to be read at all, and x86-64 is published alone.
+    arm64:
+        name: Build and packages on arm64
+        if: github.server_url == 'https://github.com'
+        runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+        timeout-minutes: 75
+        env:
+            PUBLISH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main' }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              id: pinned-jdk
+              uses: ./.github/actions/pinned-jdk
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+
+            # check-package-version reads the built .rpm with rpm, which the image is not promised to have. Then the part of
+            # the pinned list it lacks is installed, so a pin never downgrades what the image ships.
+            - name: rpm, to read the built package
+              id: rpm
               run: |
-                  echo "Not publishing. This run is '${{ github.event_name }}' on '${{ github.ref }}', and only a push to main, a"
-                  echo "tag v<version> or a dispatch with publish_only on main publishes. The packages were built and checked here"
-                  echo "and are attached to this run."
+                  set -euo pipefail
+                  if command -v rpm; then
+                      exit 0
+                  fi
+                  missing=
+                  while IFS= read -r pin; do
+                      have=$(dpkg-query -W -f='${db:Status-Status}' "${pin%%=*}" 2> /dev/null) || have=
+                      [ "$have" = installed ] || missing+="$pin "
+                  done < packages/ubuntu-24.04-arm64.list
+                  [ -n "$missing" ] || { echo "::error::every pinned package is installed, and rpm is missing"; exit 1; }
+                  echo "missing=$missing" >> "$GITHUB_OUTPUT"
+
+            - if: steps.rpm.outputs.missing != ''
+              uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: ${{ steps.rpm.outputs.missing }}
+
+            # -DskipTests under publish_only alone. The dist profile's checks are no tests and run either way: they need the
+            # binary and the packages it is packed into - the reader against the C library and zlib both declare, and the
+            # version both carry.
+            - name: Build, unit tests, the native reader and its packages
+              env:
+                  RUN_NUMBER: ${{ github.run_number }}
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+              run: |
+                  set -eu
+                  skip=
+                  [ "$PUBLISH_ONLY" != true ] || skip=-DskipTests
+                  ./mvnw -B -U -s settings.xml -Pnative,dist verify -Dreader.snapshot.run="$RUN_NUMBER" $skip
+
+            - name: The adapters' packages, installed, and what the adapters describe
+              if: env.PUBLISH_ONLY != 'true'
+              run: bash .github/scripts/check-adapters.sh --install
+
+            # The providers' packages hold no executable and come from the other job alone.
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: packages-arm64
+                  path: |
+                      adapters/github/target/*.deb
+                      adapters/github/target/*.rpm
+                      adapters/forgejo/target/*.deb
+                      adapters/forgejo/target/*.rpm
+                  if-no-files-found: error
+
+            # Even after a failure, so what the job fetched is not asked of Central again.
+            - if: always()
+              uses: ./.github/actions/maven-cache-save
+              with:
+                  key: ${{ steps.pinned-jdk.outputs.maven-cache-key }}
+
+    # Only when every build is green, so a version comes for both architectures or for neither. On a host's forge, where
+    # the arm64 job is skipped, x86-64 alone.
+    publish:
+        name: Publish
+        needs: [build, arm64]
+        if: >-
+            !cancelled() && needs.build.result == 'success'
+            && (needs.arm64.result == 'success'
+                || (needs.arm64.result == 'skipped' && github.server_url != 'https://github.com'))
+            && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+                || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main'))
+        runs-on: ubuntu-24.04
+        # The limits of its own steps, and a fetch tried for its whole 15 minutes.
+        timeout-minutes: 135
+        env:
+            ARCHITECTURES: ${{ github.server_url == 'https://github.com' && 'amd64 arm64' || 'amd64' }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              id: pinned-jdk
+              uses: ./.github/actions/pinned-jdk
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: packages-amd64
+                  path: target/packages/amd64
+
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              if: needs.arm64.result == 'success'
+              with:
+                  name: packages-arm64
+                  # Every path of that artifact lies under adapters/, which the upload therefore leaves out.
+                  path: target/packages/arm64/adapters
+
+            - name: Every package of each architecture, at one version
+              run: bash .github/scripts/packages-complete.sh target/packages $ARCHITECTURES
 
             # A tag publishes a release, main a snapshot. A release is refused unless the tag is exactly 'v' plus the version
             # it carries and Porelo is a release too, and a version is never both at once.
             - name: Which channel
               id: channel
-              if: env.PUBLISH == 'true'
               run: |
                   set -eu
                   VERSION="$(sed -n 's|^    <version>\(.*\)</version>$|\1|p' pom.xml | head -1)"
@@ -275,6 +318,28 @@ jobs:
                   fi
                   echo "  $VERSION -> $(tail -1 "$GITHUB_OUTPUT")"
 
+            # Fetched here, before any step holds the publish token: the steps below run these jars and fetch no tool.
+            - name: The shared build tools
+              env:
+                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+              run: |
+                  set -eu
+                  ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath
+                  [ -s target/release-classpath ] || { echo "::error::porelo-release has no class path"; exit 1; }
+
+            # A published release is never replaced, as on Central. Asked in the index of each package's own architecture,
+            # before anything is uploaded and without the token, which reading an index does not need.
+            - name: This release is not published yet
+              if: steps.channel.outputs.channel == 'releases'
+              # Longer than the 15 min one fetch is tried for, with what the others need.
+              timeout-minutes: 30
+              env:
+                  JF_URL: ${{ vars.JF_URL }}
+              run: |
+                  set -eu
+                  "$JAVA_HOME/bin/java" -cp "$(cat target/release-classpath)" org.fuin.porelo.release.Main \
+                      artifactory unreleased target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb
+
             # Every -SNAPSHOT in the effective pom - dependencies, the imported BOM, plugins and their dependencies such as
             # porelo-release, inactive profiles too - refuses the tag.
             - name: A release depends only on releases
@@ -288,9 +353,6 @@ jobs:
             # A tag publishes releases, a push to main snapshots, as porelo-forge-clients does, so a caller of the issues API
             # or the agent wire builds against what main holds.
             - name: Publish the Maven artifacts to Central
-              if: >-
-                  (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-                  || (env.PUBLISH == 'true' && github.ref == 'refs/heads/main')
               env:
                   OSS_SONATYPE_USERNAME: ${{ secrets.OSS_SONATYPE_USERNAME }}
                   OSS_SONATYPE_TOKEN: ${{ secrets.OSS_SONATYPE_TOKEN }}
@@ -316,7 +378,6 @@ jobs:
             - name: Publish the packages
               # Longer than the 15 min one fetch is tried for, with what the others need.
               timeout-minutes: 30
-              if: env.PUBLISH == 'true'
               env:
                   JF_URL: ${{ vars.JF_URL }}
                   JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
@@ -327,37 +388,16 @@ jobs:
                       https://?*) ;;
                       *) echo "::error::variable JF_URL is '$JF_URL', not an https:// address the token may go to"; exit 1 ;;
                   esac
-                  base="${JF_URL%/}/artifactory"
                   . .github/scripts/artifactory.sh
-                  # A glob that matches several files would shift put's arguments and upload the wrong thing.
-                  only() {
-                      [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one package, matched: $*" >&2; exit 1; }
-                      echo "$1"
-                  }
-                  # Each package by its name, from the directory it is built in.
-                  declare -A dir=([porelo-adapter-github]=adapters/github [porelo-adapter-forgejo]=adapters/forgejo [porelo-providers]=providers)
-                  declare -A deb rpm
-                  for name in "${!dir[@]}"; do
-                      deb[$name]="$(only "${dir[$name]}"/target/*.deb)"
-                      rpm[$name]="$(only "${dir[$name]}"/target/*.rpm)"
-                  done
-                  if [ "$CHANNEL" = releases ]; then
-                      # Read into a file, so an index that cannot be read stops the release rather than reading as
-                      # "not published": a published release is never replaced, as on Central.
-                      pinned_retry --attempt 60 "the release index" \
-                          curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/published-index" "$base/porelo-dist-deb/dists/releases/main/binary-amd64/Packages" \
-                          || { echo "::error::the release index could not be read, so whether this release is published is unknown"; exit 1; }
-                      for name in "${!dir[@]}"; do
-                          if grep -qxF "Filename: pool/main/p/$name/$(basename "${deb[$name]}")" "$RUNNER_TEMP/published-index"; then
-                              echo "::error::this $name release is published already"; exit 1
-                          fi
-                      done
-                  fi
                   [ -n "$JF_ACCESS_TOKEN" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
-                  for name in "${!dir[@]}"; do
-                      artifactory_put "${deb[$name]}" "porelo-dist-deb/pool/main/p/$name/" \
-                          "deb.distribution=${CHANNEL};deb.component=main;deb.architecture=amd64"
-                      artifactory_put "${rpm[$name]}" "porelo-dist-rpm/${CHANNEL}/"
+                  for deb in target/packages/*/adapters/*/target/*.deb target/packages/*/providers/target/*.deb; do
+                      name=$(dpkg-deb -f "$deb" Package)
+                      arch=$(dpkg-deb -f "$deb" Architecture)
+                      artifactory_put "$deb" "porelo-dist-deb/pool/main/p/$name/" \
+                          "deb.distribution=${CHANNEL};deb.component=main;deb.architecture=$arch"
+                  done
+                  for rpm in target/packages/*/adapters/*/target/*.rpm target/packages/*/providers/target/*.rpm; do
+                      artifactory_put "$rpm" "porelo-dist-rpm/${CHANNEL}/"
                   done
 
             # Uploaded is not installable. Read anonymously, as an installer sees it, into a file before grep: grep leaving a
@@ -365,54 +405,39 @@ jobs:
             - name: The package is indexed, not merely stored
               # Longer than the 15 min one fetch is tried for, with what the others need.
               timeout-minutes: 30
-              if: env.PUBLISH == 'true'
               env:
                   JF_URL: ${{ vars.JF_URL }}
                   CHANNEL: ${{ steps.channel.outputs.channel }}
               run: |
                   set -euo pipefail
                   . .github/actions/porelo-fetch/pinned.sh
-                  index="${JF_URL%/}/artifactory/porelo-dist-deb/dists/${CHANNEL}/main/binary-amd64/Packages"
-                  for name in porelo-adapter-github:adapters/github porelo-adapter-forgejo:adapters/forgejo porelo-providers:providers; do
-                      set -- "${name#*:}"/target/*.deb
-                      name="${name%%:*}"
-                      [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one $name package, matched: $*"; exit 1; }
-                      DEB="$(basename "$1")"
+                  # An architecture's index lists its own packages and those for every architecture.
+                  for arch in $ARCHITECTURES; do
+                      index="${JF_URL%/}/artifactory/porelo-dist-deb/dists/${CHANNEL}/main/binary-$arch/Packages"
                       tries=0
-                      indexed=false
-                      while [ "$tries" -lt 20 ]; do
-                          # A read that fails for good ends the step with what curl said.
-                          pinned_retry --attempt 60 "the Debian index" \
-                              curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/snapshot-index" "$index"
-                          if grep -qxF "Filename: pool/main/p/$name/$DEB" "$RUNNER_TEMP/snapshot-index"; then
-                              echo "  OK    the Debian index lists $DEB"
-                              indexed=true
-                              break
-                          fi
+                      while :; do
                           tries=$((tries + 1))
+                          # A read that fails for good ends the step with what curl said.
+                          pinned_retry --attempt 60 "the Debian index of $arch" \
+                              curl -sSfL --proto =https --proto-redir =https --connect-timeout 30 -o "$RUNNER_TEMP/index" "$index"
+                          missing=
+                          for deb in target/packages/"$arch"/adapters/*/target/*.deb target/packages/*/providers/target/*.deb; do
+                              name=$(dpkg-deb -f "$deb" Package)
+                              grep -qxF "Filename: pool/main/p/$name/$(basename "$deb")" "$RUNNER_TEMP/index" \
+                                  || missing+=" $(basename "$deb")"
+                          done
+                          [ -n "$missing" ] || break
+                          [ "$tries" -lt 20 ] || { echo "::error::$index does not list$missing after $tries reads"; exit 1; }
                           sleep 6
                       done
-                      if [ "$indexed" != true ]; then
-                          echo "::error::$DEB is not in $index after $tries reads"
-                          exit 1
-                      fi
+                      echo "  OK    the Debian index of $arch lists every package"
                   done
-
-            # Fetched here, before any step holds the publish token: the next one runs these jars and fetches no tool.
-            - name: The tool that copies the pins
-              if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
-              env:
-                  PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
-              run: |
-                  set -eu
-                  ./mvnw -B -q -s settings.xml -N exec:exec@release-classpath
-                  [ -s target/release-classpath ] || { echo "::error::porelo-release has no class path"; exit 1; }
 
             # The one step where a downloaded tool runs beside the token: porelo-release reads downloads.yml, checks each
             # pin's digest and copies it, at the version the parent pins, and is there already.
             - name: The second copies of what is pinned
               timeout-minutes: 20
-              if: env.PUBLISH == 'true' && github.ref == 'refs/heads/main'
+              if: github.ref == 'refs/heads/main'
               env:
                   JF_URL: ${{ vars.JF_URL }}
                   JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}

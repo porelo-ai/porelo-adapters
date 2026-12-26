@@ -13,7 +13,7 @@ A build adapter tells a task in an `online` project how the build of its push we
 ## Installing it
 
 From the same package repositories as Porelo, on any system Porelo supports (Ubuntu 26.04, Debian 13, Fedora 43
-and 44), one package per forge:
+and 44) and on both its architectures, x86-64 and arm64, one package per forge:
 
 ```
 sudo apt install porelo-adapter-github       # Debian and Ubuntu, GitHub

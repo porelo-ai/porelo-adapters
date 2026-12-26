@@ -53,6 +53,12 @@ hosts:
     - host: archive.ubuntu.com
       kind: package
       mechanism: porelo-packages
+    - host: azure.ports.ubuntu.com
+      kind: package
+      mechanism: porelo-packages
+    - host: ports.ubuntu.com
+      kind: package
+      mechanism: porelo-packages
     - host: mirrors.edge.kernel.org
       kind: package
       mechanism: porelo-packages

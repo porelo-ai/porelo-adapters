@@ -31,7 +31,10 @@ public final class Transport {
      */
     public static HttpClient trusting(final LimitFactors limits) {
         return trusting(
-                TrustedCertificates.file(System.getenv(), System.getProperty("user.home", "")),
+                TrustedCertificates.file(
+                        System.getenv(),
+                        System.getProperty("user.home", ""),
+                        System.getProperty("os.name", "")),
                 limits);
     }
 

@@ -27,7 +27,8 @@ final class TrustedCertificates {
 
     private TrustedCertificates() {}
 
-    static Path file(final Map<String, String> environment, final String accountHome) {
+    static Path file(
+            final Map<String, String> environment, final String accountHome, final String system) {
         final String configured = environment.get("XDG_CONFIG_HOME");
         if (configured != null && Path.of(configured).isAbsolute()) {
             return Path.of(configured).resolve(FILE);

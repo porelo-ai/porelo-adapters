@@ -69,6 +69,9 @@ class GitHubContractTest extends AdapterContract {
 
     private static final String BOARD = "orgs/fixture-org/projects/1";
 
+    /** The issue the cases name. */
+    private static final String ISSUE = "fixture-repo#1";
+
     private static final ServiceValues PULLS = ServiceValues.of(Map.of("pulls", "pull"));
 
     GitHubContractTest() {
@@ -228,27 +231,60 @@ class GitHubContractTest extends AdapterContract {
                             Map.of(
                                     "board",
                                     BOARD,
+                                    "issue",
+                                    ISSUE,
                                     "comment",
                                     FakedCase.WEB
                                             + "fixture-org/fixture-repo/issues/1#issuecomment-7"));
             // The fakes stand for an instance of its own, and only github.com takes attachments.
             case "issues-attach" ->
-                    ServiceValues.of(Map.of("board", BOARD, "file", "nowhere/plan.png"))
+                    ServiceValues.of(
+                                    Map.of(
+                                            "board",
+                                            BOARD,
+                                            "issue",
+                                            ISSUE,
+                                            "file",
+                                            "nowhere/plan.png"))
                             .outcome("unsupported");
             case "issues-fetch" ->
                     ServiceValues.of(
                                     Map.of(
                                             "board",
                                             BOARD,
+                                            "issue",
+                                            ISSUE,
                                             "attachment",
                                             "user-attachments/files/17/plan.png",
                                             "file",
                                             "nowhere/plan.png"))
                             .outcome("unsupported");
+            case "issues-comments-refused", "issues-execute-refused" ->
+                    ServiceValues.of(Map.of("board", BOARD, "issue", ISSUE));
+            case "issues-named-missing" ->
+                    ServiceValues.of(Map.of("board", BOARD, "missingIssue", "fixture-repo#99"));
+            case "issues-named", "issues-execute", "issues-execute-conflict" ->
+                    ServiceValues.of(names(Map.of("board", BOARD), "issue", 1));
+            case "issues-unlisted" ->
+                    ServiceValues.of(names(Map.of("board", BOARD), "otherIssue", 2));
+            case "issues-whole-board", "issues-reload", "issues-changed-since" ->
+                    ServiceValues.of(
+                            names(names(Map.of("board", BOARD), "issue", 1), "otherIssue", 2));
             case String issues when issues.startsWith("issues-") ->
                     ServiceValues.of(Map.of("board", BOARD));
             default -> PULL_ADDRESSES.contains(name) ? PULLS : ServiceValues.NONE;
         };
+    }
+
+    /** Adds the four names an issue of the scene has on GitHub. */
+    private static Map<String, Object> names(
+            final Map<String, Object> values, final String issue, final int number) {
+        final Map<String, Object> all = new java.util.HashMap<>(values);
+        all.put(issue, "fixture-repo#" + number);
+        all.put(issue + "SortKey", "fixture-repo#000000000" + number);
+        all.put(issue + "ShortName", "#" + number);
+        all.put(issue + "Mention", "fixture-org/fixture-repo#" + number);
+        return all;
     }
 
     /** The answer the case's scene holds. */

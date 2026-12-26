@@ -13,7 +13,7 @@
             "id": "c1",
             "kind": "setTitle",
             "issue": {
-              "ref": "fixture-org/fixture-repo#1"
+              "ref": "{{issue}}"
             },
             "text": "Read the whole board"
           }

@@ -57,8 +57,10 @@ final class IssuesExamples {
     /** An issue as small as the contract allows: every optional member absent. */
     static final Issue BARE =
             new Issue(
-                    new IssueRef("acme/app#13"),
-                    null,
+                    new IssueRef("app#13"),
+                    "app#0000000013",
+                    "#13",
+                    "acme/app#13",
                     URI.create("https://tracker.example/acme/app/issues/13"),
                     SCOPE,
                     new Version("v1"),
@@ -155,7 +157,9 @@ final class IssuesExamples {
             final String ref, final String title, final String body, final boolean closed) {
         return new Issue(
                 new IssueRef(ref),
-                Long.valueOf(12),
+                "key of " + ref,
+                "short name of " + ref,
+                "mention-of-" + ref,
                 URI.create("https://tracker.example/" + ref.replace('#', '/')),
                 SCOPE,
                 new Version("v7"),

@@ -241,7 +241,7 @@ final class IssuesWire {
      */
     static IssueRef reference(final String given) {
         if (!IssuesProtocol.isReference(given)) {
-            throw malformed("an issue reference is 1 to 64 letters, digits and -_./#:");
+            throw malformed("an issue reference is 1 to 200 characters without white space or :@,");
         }
         return new IssueRef(given);
     }
@@ -355,7 +355,9 @@ final class IssuesWire {
         issue.fieldsSet().forEach((name, time) -> set.put(name.value(), time.toString()));
         return org.fuin.porelo.contracts.adapter.issues.Issue.builder()
                 .ref(issue.ref().value())
-                .number(issue.number())
+                .sortKey(issue.sortKey())
+                .shortName(issue.shortName())
+                .mention(issue.mention())
                 .url(issue.url().toString())
                 .scope(issue.scope().value())
                 .version(issue.version().value())
@@ -414,7 +416,9 @@ final class IssuesWire {
                                             fieldsSet.put(fieldName(name), Instant.parse(each)));
                     return new Issue(
                             reference(in.ref()),
-                            in.number(),
+                            in.sortKey(),
+                            in.shortName(),
+                            in.mention(),
                             URI.create(in.url()),
                             new ScopeRef(in.scope()),
                             new Version(in.version()),

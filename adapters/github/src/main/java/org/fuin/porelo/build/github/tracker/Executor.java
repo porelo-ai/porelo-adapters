@@ -1106,7 +1106,10 @@ final class Executor {
                     Objects.requireNonNull(repository(create.scope()));
             return new Issue(
                     ref,
-                    (long) number,
+                    // The tracker's edge names the issue for its board.
+                    BoardNames.UNNAMED,
+                    BoardNames.UNNAMED,
+                    BoardNames.UNNAMED,
                     url != null
                             ? url
                             : URI.create(

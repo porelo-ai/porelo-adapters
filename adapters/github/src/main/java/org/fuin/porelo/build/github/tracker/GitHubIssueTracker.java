@@ -16,6 +16,7 @@ import org.fuin.porelo.build.github.issues.BoardIssueReads;
 import org.fuin.porelo.build.github.issues.CallMeter;
 import org.fuin.porelo.build.github.issues.CommentReads;
 import org.fuin.porelo.build.github.issues.IssueCall;
+import org.fuin.porelo.build.github.issues.IssueNames;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
 import org.fuin.porelo.build.github.issues.References;
@@ -32,6 +33,7 @@ import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.CommentPage;
 import org.fuin.porelo.issues.api.Failure;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.IssueLabel;
 import org.fuin.porelo.issues.api.IssueTracker;
 import org.fuin.porelo.issues.api.Progress;
@@ -201,12 +203,15 @@ public final class GitHubIssueTracker implements IssueTracker {
             return (R)
                     switch (view) {
                         case View.BoardSchema schema -> schema(access);
-                        case View.WholeBoard whole -> wholeBoard(access, until, progress);
-                        case View.Reload reload -> reload(access, until, progress);
-                        case View.Unlisted unlisted -> unlisted(access, progress);
-                        case View.Issues named -> named(access, until, named, progress);
+                        case View.WholeBoard whole ->
+                                named(access).out(wholeBoard(access, until, progress));
+                        case View.Reload reload ->
+                                named(access).out(reload(access, until, progress));
+                        case View.Unlisted unlisted ->
+                                named(access).out(unlisted(access, progress));
+                        case View.Issues named -> byName(access, until, named, progress);
                         case View.ChangedSince changed ->
-                                changedSince(access, until, changed.since());
+                                named(access).out(changedSince(access, until, changed.since()));
                         case View.Comments comments -> comments(access, until, comments);
                         case View.Labels labels -> labels(access, until, labels);
                     };
@@ -225,20 +230,27 @@ public final class GitHubIssueTracker implements IssueTracker {
         return transfer(
                 issue,
                 (access, call) ->
-                        new Attachments(call, pace).attach(issue, file, name, contentType));
+                        new Attachments(call, pace).attach(known(issue), file, name, contentType));
     }
 
     @Override
     public FetchedAttachment fetch(final IssueRef issue, final URI address, final Path into) {
         return transfer(
                 issue,
-                (access, call) ->
-                        new Attachments(call, pace)
-                                .fetch(
-                                        issue,
-                                        address,
-                                        into,
-                                        link -> caches.cache(key(access)).links(issue, link)));
+                (access, call) -> {
+                    final IssueRef full = known(issue);
+                    final Cache cache = caches.cache(key(access));
+                    return new Attachments(call, pace)
+                            .fetch(
+                                    full,
+                                    address,
+                                    into,
+                                    issue.value(),
+                                    link ->
+                                            cache.links(
+                                                    new IssueRef(cache.asHeld(full.value())),
+                                                    link));
+                });
     }
 
     /** Runs a transfer beside the board's refreshes and writes, never in their turn. */
@@ -295,11 +307,14 @@ public final class GitHubIssueTracker implements IssueTracker {
             final ForgeAccess access,
             final Caches.Key key,
             final Cache cache,
-            final List<Batch> batches,
+            final List<Batch> given,
             final Instant until,
             final WriteLine line) {
         final IssueCall call;
         final ProjectFieldsRead fields;
+        final BoardNames called;
+        final List<BoardNames.Entered> entered = new ArrayList<>();
+        final List<Batch> batches;
         try {
             call = started(access, until);
             line.counted(call.meter());
@@ -311,6 +326,15 @@ public final class GitHubIssueTracker implements IssueTracker {
             }
             // The quick check, then what moved: expectations are checked on the board as it is.
             SoftRefresh.run(call, pace, project, cache);
+            called = named(access);
+            for (final Batch each : given) {
+                entered.add(called.entered(each));
+            }
+            batches =
+                    entered.stream()
+                            .map(BoardNames.Entered::batch)
+                            .filter(java.util.Objects::nonNull)
+                            .toList();
             final ProjectFieldsRead held = cache.fieldsRead();
             // A field or option the cache does not name is looked for on GitHub before refusing.
             fields =
@@ -319,20 +343,35 @@ public final class GitHubIssueTracker implements IssueTracker {
                             : ProjectFieldsRead.read(call, project, pace);
         } catch (final RuntimeException e) {
             // Nothing was written yet: every batch is told why, none is guessed at.
-            return notWritten(batches, Failures.of(e, board.value(), access.token()).failure());
+            return notWritten(given, Failures.of(e, board.value(), access.token()).failure());
         } catch (final OutOfMemoryError e) {
             cache.forget();
             tellMemoryShort("github write: the adapter's memory ran short before it, nothing sent");
             return notWritten(
-                    batches,
+                    given,
                     new Failure.Internal(
                             "The adapter's memory ran short before it wrote; nothing was sent"));
         } finally {
             line.looked();
         }
         try {
-            return Executor.execute(
-                    call, pace, cache, References.project(board.value()).owner(), fields, batches);
+            final java.util.Iterator<BatchResult> written =
+                    (batches.isEmpty()
+                                    ? List.<BatchResult>of()
+                                    : Executor.execute(
+                                            call,
+                                            pace,
+                                            cache,
+                                            References.project(board.value()).owner(),
+                                            fields,
+                                            batches))
+                            .iterator();
+            final List<BatchResult> answer = new ArrayList<>();
+            for (final BoardNames.Entered each : entered) {
+                final @Nullable BatchResult refused = each.refused();
+                answer.add(refused != null ? refused : called.out(written.next()));
+            }
+            return answer;
         } catch (final RuntimeException e) {
             // A failure of the adapter's own after the first write: what was sent may stand, so
             // every command is answered unknown and every issue named is read again.
@@ -347,15 +386,15 @@ public final class GitHubIssueTracker implements IssueTracker {
                             (own + ": " + e.getMessage() + where)
                                     .replace(access.token(), "<token>"),
                             own + where);
-            return unknown(
-                    batches, new Failure.Internal("The adapter failed after it began to write"));
+            return unanswered(
+                    entered, new Failure.Internal("The adapter failed after it began to write"));
         } catch (final OutOfMemoryError e) {
             // As above: what was sent may stand, and the board is read anew.
             cache.forget();
             tellMemoryShort(
                     "github write: the adapter's memory ran short in it, every command unknown");
-            return unknown(
-                    batches,
+            return unanswered(
+                    entered,
                     new Failure.Internal(
                             "The adapter's memory ran short in the write; what was sent is not known"));
         } finally {
@@ -370,6 +409,21 @@ public final class GitHubIssueTracker implements IssueTracker {
             none.add(new BatchResult.NotWritten(batch.id(), null, why));
         }
         return none;
+    }
+
+    /** Every batch that was sent answered as unknown, one refused before keeps its refusal. */
+    private static List<BatchResult> unanswered(
+            final List<BoardNames.Entered> entered, final Failure why) {
+        final List<BatchResult> answer = new ArrayList<>();
+        for (final BoardNames.Entered each : entered) {
+            final @Nullable BatchResult refused = each.refused();
+            final @Nullable Batch batch = each.batch();
+            answer.addAll(
+                    refused != null
+                            ? List.of(refused)
+                            : unknown(List.of(java.util.Objects.requireNonNull(batch)), why));
+        }
+        return answer;
     }
 
     /** Every command of every batch answered as unknown, for one cause. */
@@ -465,6 +519,29 @@ public final class GitHubIssueTracker implements IssueTracker {
                                     + "; nothing was sent"));
         }
         return calls.start(access, left);
+    }
+
+    /** The names people of the board use; GitHub's full names are used everywhere inside. */
+    private IssueNames names() {
+        return new IssueNames(References.project(board.value()).owner());
+    }
+
+    /** {@return the edge every name of a call that rests on the cache goes through} */
+    private BoardNames named(final ForgeAccess access) {
+        return new BoardNames(names(), caches.cache(key(access)));
+    }
+
+    /**
+     * Returns GitHub's full name of the one issue a call is about.
+     *
+     * @throws ForgeIssuesRefused NoSuchIssue when no issue has that name.
+     */
+    private IssueRef known(final IssueRef ref) {
+        final @Nullable String full = names().full(ref.value());
+        if (full == null) {
+            throw new ForgeIssuesRefused(ForgeIssuesRefused.Reason.NO_SUCH_ISSUE);
+        }
+        return new IssueRef(full);
     }
 
     /** {@return the project and credential a call's cache belongs to} */
@@ -569,6 +646,31 @@ public final class GitHubIssueTracker implements IssueTracker {
         return loaded(key(access)).unlisted();
     }
 
+    /** Reads the issues named; a name of another form is missing, and GitHub is not asked. */
+    private org.fuin.porelo.issues.api.view.IssueSet byName(
+            final ForgeAccess access,
+            final Instant until,
+            final View.Issues view,
+            final Progress progress) {
+        loaded(key(access));
+        final BoardNames called = named(access);
+        final List<IssueRef> known = new ArrayList<>();
+        final List<IssueRef> missing = new ArrayList<>();
+        for (final IssueRef ref : view.refs()) {
+            final @Nullable IssueRef full = called.full(ref);
+            if (full == null) {
+                missing.add(ref);
+            } else {
+                known.add(full);
+            }
+        }
+        return called.out(
+                known.isEmpty()
+                        ? new org.fuin.porelo.issues.api.view.IssueSet(Map.of(), List.of())
+                        : named(access, until, new View.Issues(known, view.with()), progress),
+                missing);
+    }
+
     private org.fuin.porelo.issues.api.view.IssueSet named(
             final ForgeAccess access,
             final Instant until,
@@ -625,12 +727,12 @@ public final class GitHubIssueTracker implements IssueTracker {
     private List<Comment> comments(
             final ForgeAccess access, final Instant until, final View.Comments view) {
         // One call for every page, so the whole read ends by its one limit.
+        final References.Issue issue = References.issue(known(view.issue()).value());
         final IssueCall call = started(access, until);
         final List<Comment> answer = new ArrayList<>();
         @Nullable String cursor = null;
         do {
-            final CommentPage page =
-                    texts.comments(call, References.issue(view.issue().value()), cursor);
+            final CommentPage page = texts.comments(call, issue, cursor);
             for (final TrackerComment comment : page.comments()) {
                 final @Nullable String url = comment.url();
                 answer.add(

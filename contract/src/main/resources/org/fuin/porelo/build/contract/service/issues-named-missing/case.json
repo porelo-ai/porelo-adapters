@@ -4,7 +4,7 @@
   "parameters": {
     "board": "{{web}}/{{board}}",
     "refs": [
-      "fixture-org/fixture-repo#99"
+      "{{missingIssue}}"
     ],
     "related": []
   },
@@ -12,7 +12,7 @@
     "answer": {
       "issues": [],
       "missing": [
-        "fixture-org/fixture-repo#99"
+        "{{missingIssue}}"
       ],
       "read": 0,
       "continues": false

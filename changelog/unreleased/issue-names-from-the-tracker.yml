@@ -1,0 +1,2 @@
+title: The issues API gives each issue the id, the sort key, the short name and the commit mention people of its tracker know, and names an issue by that id alone; the issue number is gone.
+type: changed

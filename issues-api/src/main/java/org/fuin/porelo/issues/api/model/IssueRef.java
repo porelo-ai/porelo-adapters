@@ -1,8 +1,9 @@
 package org.fuin.porelo.issues.api.model;
 
 /**
- * An issue that stands at the tracker, named as the tracker's people name it, such as {@code
- * acme/app#12} or {@code APP-12}.
+ * An issue that stands at the tracker, named by the id people see, such as {@code app#12} or {@code
+ * APP-12}. It is the issue's only name in every call and answer; what its tracker needs beyond it
+ * the adapter works out, and nobody else reads its form.
  *
  * @param value the text, never blank
  */

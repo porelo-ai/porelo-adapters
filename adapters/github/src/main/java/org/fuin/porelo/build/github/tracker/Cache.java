@@ -205,6 +205,7 @@ final class Cache {
         left.clear();
         readAgain.clear();
         built.clear();
+        namedByReference.clear();
         written.clear();
         placed.clear();
         placing.clear();
@@ -1712,6 +1713,44 @@ final class Cache {
             }
         }
         return new IssueSet(answer, List.of());
+    }
+
+    /** An issue as last answered, and the same one under the names the board's callers use. */
+    private record Named(Issue model, Issue named) {}
+
+    private final Map<String, Named> namedByReference = new HashMap<>();
+
+    /**
+     * Names an issue for the board's callers, the very same object for the same issue answered
+     * again, so the issues service writes and measures it for the wire once.
+     *
+     * @param model The issue under GitHub's full names.
+     * @param naming Names it.
+     * @return It, named.
+     */
+    synchronized Issue named(
+            final Issue model, final java.util.function.UnaryOperator<Issue> naming) {
+        final String reference = model.ref().value();
+        final @Nullable Named was = namedByReference.get(reference);
+        if (was != null && was.model == model) {
+            return was.named;
+        }
+        final Issue named = naming.apply(model);
+        if (namedByReference.size() > 2 * issues.size() + 64) {
+            namedByReference.clear();
+        }
+        namedByReference.put(reference, new Named(model, named));
+        return named;
+    }
+
+    /**
+     * {@return a full name in the case the cache holds it; as given when it holds no such issue}
+     */
+    synchronized String asHeld(final String reference) {
+        final @Nullable String id =
+                index().idByLowerReference.get(reference.toLowerCase(java.util.Locale.ROOT));
+        final Cached.@Nullable Issue issue = id == null ? null : issues.get(id);
+        return issue == null ? reference : issue.reference();
     }
 
     /** {@return whether the body of an issue, as the cache holds it, links an address} */

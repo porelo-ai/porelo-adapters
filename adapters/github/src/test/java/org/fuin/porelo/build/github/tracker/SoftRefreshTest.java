@@ -217,7 +217,7 @@ class SoftRefreshTest {
 
         poll(scene, token);
 
-        final IssueRef story = new IssueRef(TrackerScene.REPOSITORY + "#1");
+        final IssueRef story = new IssueRef("app#1");
         assertThat(
                         scene.tracker
                                 .read(new View.Issues(List.of(story), Set.of()), Progress.NONE)
@@ -225,9 +225,7 @@ class SoftRefreshTest {
                                 .get(story)
                                 .children())
                 .as("in GitHub's order")
-                .containsExactly(
-                        new IssueRef(TrackerScene.REPOSITORY + "#3"),
-                        new IssueRef(TrackerScene.REPOSITORY + "#2"));
+                .containsExactly(new IssueRef("app#3"), new IssueRef("app#2"));
     }
 
     @Test
@@ -254,7 +252,7 @@ class SoftRefreshTest {
 
         poll(scene, token);
 
-        final IssueRef story = new IssueRef(TrackerScene.REPOSITORY + "#1");
+        final IssueRef story = new IssueRef("app#1");
         assertThat(
                         scene.tracker
                                 .read(new View.Issues(List.of(story), Set.of()), Progress.NONE)
@@ -262,9 +260,7 @@ class SoftRefreshTest {
                                 .get(story)
                                 .children())
                 .as("in GitHub's new order")
-                .containsExactly(
-                        new IssueRef(TrackerScene.REPOSITORY + "#3"),
-                        new IssueRef(TrackerScene.REPOSITORY + "#2"));
+                .containsExactly(new IssueRef("app#3"), new IssueRef("app#2"));
     }
 
     @Test
@@ -280,9 +276,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(refs(changes))
-                .as("the issue changed, the others not")
-                .containsExactly("porelo-ai/app#2");
+        assertThat(refs(changes)).as("the issue changed, the others not").containsExactly("app#2");
         assertThat(changes.changed().get(0).title())
                 .as("as GitHub now shows it")
                 .isEqualTo("Read the board again");
@@ -305,7 +299,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(refs(changes)).as("the item moved").containsExactly("porelo-ai/app#1");
+        assertThat(refs(changes)).as("the item moved").containsExactly("app#1");
         assertThat(changes.changed().get(0).column()).as("its new column").isEqualTo("Done");
         assertThat(walks(scene)).as("no walk of every item's time").isEmpty();
         assertThat(scene.requests() - asked)
@@ -331,7 +325,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(refs(changes)).as("the newer item").containsExactly("porelo-ai/app#1");
+        assertThat(refs(changes)).as("the newer item").containsExactly("app#1");
         assertThat(changes.changed().get(0).column()).as("its new column").isEqualTo("Done");
         assertThat(scene.projects.reads("projectItemStamps"))
                 .as("two pages of the day's times")
@@ -363,7 +357,7 @@ class SoftRefreshTest {
 
         assertThat(refs(changes))
                 .as("both newer items, read one a request")
-                .containsExactlyInAnyOrder("porelo-ai/app#1", "porelo-ai/app#2");
+                .containsExactlyInAnyOrder("app#1", "app#2");
     }
 
     @Test
@@ -374,7 +368,7 @@ class SoftRefreshTest {
         scene.projects.forgetReads();
         final org.fuin.porelo.issues.api.model.Issue seen =
                 board.issues().stream()
-                        .filter(i -> i.ref().value().equals("porelo-ai/app#2"))
+                        .filter(i -> i.ref().value().equals("app#2"))
                         .findFirst()
                         .orElseThrow();
         answerMove(scene);
@@ -401,8 +395,7 @@ class SoftRefreshTest {
                                         List.of(
                                                 new Command.MoveTo(
                                                         new CommandId("m2"),
-                                                        new IssueRef(
-                                                                TrackerScene.REPOSITORY + "#1"),
+                                                        new IssueRef("app#1"),
                                                         "Todo")))),
                         Duration.ofMinutes(5));
 
@@ -452,9 +445,7 @@ class SoftRefreshTest {
                 new BatchId(id),
                 List.of(
                         new Command.MoveTo(
-                                new CommandId(id),
-                                new IssueRef(TrackerScene.REPOSITORY + "#" + number),
-                                column)));
+                                new CommandId(id), new IssueRef("app#" + number), column)));
     }
 
     @Test
@@ -493,8 +484,7 @@ class SoftRefreshTest {
                                         List.of(
                                                 new Command.MoveTo(
                                                         new CommandId("m"),
-                                                        new IssueRef(
-                                                                TrackerScene.REPOSITORY + "#1"),
+                                                        new IssueRef("app#1"),
                                                         "Done")))),
                         Duration.ofMinutes(5));
         assertThat(written)
@@ -538,7 +528,7 @@ class SoftRefreshTest {
         final int again = scene.requests();
         poll(scene, first.token());
 
-        assertThat(refs(first)).as("the item the filter shows").containsExactly("porelo-ai/app#1");
+        assertThat(refs(first)).as("the item the filter shows").containsExactly("app#1");
         assertThat(scene.requests() - again)
                 .as("the time held, so the next poll asks the filter again")
                 .isEqualTo(2);
@@ -576,7 +566,7 @@ class SoftRefreshTest {
         assertThat(scene.requests() - again)
                 .as("the time held, so the filter is asked again, and the newer item read by id")
                 .isEqualTo(3);
-        assertThat(refs(second)).as("the item moved").containsExactly("porelo-ai/app#1");
+        assertThat(refs(second)).as("the item moved").containsExactly("app#1");
         assertThat(second.changed().get(0).column()).as("its new column").isEqualTo("Done");
     }
 
@@ -619,7 +609,7 @@ class SoftRefreshTest {
                         .count();
         assertThat(filtered).as("a fallen count needs no filter").isZero();
         assertThat(walks(scene)).as("the times of every item").hasSize(1);
-        assertThat(refs(changes)).as("the issue, now no item").containsExactly("porelo-ai/app#2");
+        assertThat(refs(changes)).as("the issue, now no item").containsExactly("app#2");
         assertThat(changes.changed().get(0).column()).as("no column any more").isNull();
     }
 
@@ -638,9 +628,7 @@ class SoftRefreshTest {
 
         final Changes changes = poll(scene, token);
 
-        assertThat(
-                        changes.changed().stream()
-                                .filter(i -> i.ref().value().equals("porelo-ai/app#1")))
+        assertThat(changes.changed().stream().filter(i -> i.ref().value().equals("app#1")))
                 .as("the story, without its archived sub-issue")
                 .singleElement()
                 .matches(i -> i.children().isEmpty(), "names no sub-issue");
@@ -659,7 +647,7 @@ class SoftRefreshTest {
         assertThat(changes.gone())
                 .as("the issue no longer on GitHub")
                 .extracting(org.fuin.porelo.issues.api.model.IssueRef::value)
-                .containsExactly("porelo-ai/app#3");
+                .containsExactly("app#3");
         assertThat(scene.projects.reads("openIssueIds")).as("the open ids read once").hasSize(1);
     }
 
@@ -676,7 +664,7 @@ class SoftRefreshTest {
         assertThat(changes.whole()).as("answered whole").isTrue();
         assertThat(refs(changes))
                 .as("every issue on the board")
-                .containsExactlyInAnyOrder("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/app#3");
+                .containsExactlyInAnyOrder("app#1", "app#2", "app#3");
     }
 
     @Test
@@ -718,15 +706,11 @@ class SoftRefreshTest {
         final Changes changes = poll(scene, token);
 
         assertThat(walks(scene)).as("the count stood, so every item's time is compared").hasSize(1);
-        assertThat(
-                        changes.changed().stream()
-                                .filter(i -> i.ref().value().equals("porelo-ai/app#2")))
+        assertThat(changes.changed().stream().filter(i -> i.ref().value().equals("app#2")))
                 .as("the issue whose item left is no item")
                 .singleElement()
                 .matches(i -> !i.onBoard());
-        assertThat(
-                        changes.changed().stream()
-                                .filter(i -> i.ref().value().equals("porelo-ai/app#3")))
+        assertThat(changes.changed().stream().filter(i -> i.ref().value().equals("app#3")))
                 .as("the issue added is an item")
                 .singleElement()
                 .matches(i -> i.onBoard());
@@ -764,9 +748,7 @@ class SoftRefreshTest {
         assertThat(changes.gone())
                 .as("the old reference gone")
                 .extracting(org.fuin.porelo.issues.api.model.IssueRef::value)
-                .containsExactly("porelo-ai/app#2");
-        assertThat(refs(changes))
-                .as("the item under its new reference")
-                .contains("porelo-ai/lib#9");
+                .containsExactly("app#2");
+        assertThat(refs(changes)).as("the item under its new reference").contains("lib#9");
     }
 }

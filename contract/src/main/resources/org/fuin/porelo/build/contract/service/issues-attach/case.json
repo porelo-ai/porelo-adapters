@@ -3,7 +3,7 @@
   "method": "Attach",
   "parameters": {
     "board": "{{web}}/{{board}}",
-    "issue": "fixture-org/fixture-repo#1",
+    "issue": "{{issue}}",
     "path": "/{{file}}",
     "name": "plan.png",
     "contentType": "image/png"

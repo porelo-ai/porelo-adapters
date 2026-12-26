@@ -9,7 +9,7 @@
         "id": "b1",
         "expectations": [
           {
-            "issue": "fixture-org/fixture-repo#1",
+            "issue": "{{issue}}",
             "seen": "a version never given",
             "parts": [
               {
@@ -23,7 +23,7 @@
             "id": "c1",
             "kind": "setTitle",
             "issue": {
-              "ref": "fixture-org/fixture-repo#1"
+              "ref": "{{issue}}"
             },
             "text": "Read the whole board"
           }
@@ -40,8 +40,10 @@
           "kind": "conflict",
           "issues": [
             {
-              "ref": "fixture-org/fixture-repo#1",
-              "number": 1,
+              "ref": "{{issue}}",
+              "sortKey": "{{issueSortKey}}",
+              "shortName": "{{issueShortName}}",
+              "mention": "{{issueMention}}",
               "url": "{{web}}/fixture-org/fixture-repo/issues/1",
               "scope": "{{web}}/fixture-org/fixture-repo",
               "version": "{{opaque}}",
@@ -81,7 +83,7 @@
             }
           ],
           "changed": {
-            "fixture-org/fixture-repo#1": [
+            "{{issue}}": [
               {
                 "kind": "title"
               }

@@ -782,10 +782,10 @@ class BoardEventsTest {
 
         tracker.execute(move(other, otherColumn(whole, other)), Duration.ofMinutes(5));
 
-        assertThat(isItem(new IssueRef(added))).as("the other's item").isTrue();
+        assertThat(isItem(seen(added))).as("the other's item").isTrue();
         assertThat(refs(poll(whole.token()).changed()))
                 .as("issues told changed")
-                .contains(new IssueRef(added));
+                .contains(seen(added));
         assertThat(wholePages).as("pages of every item's time").hasValue(0);
     }
 
@@ -861,7 +861,7 @@ class BoardEventsTest {
         poll(whole.token());
 
         assertThat(isItem(removed.ref())).as("the issue removed").isFalse();
-        assertThat(isItem(new IssueRef(added))).as("the other's item").isTrue();
+        assertThat(isItem(seen(added))).as("the other's item").isTrue();
         assertThat(isItem(made)).as("the new issue").isTrue();
     }
 
@@ -1112,7 +1112,7 @@ class BoardEventsTest {
         // told as a change, or costs the board's whole item list.
         final ChangeToken primed = primed();
         final Issue before = byName(onBoard(whole(), 0).ref());
-        Edits.comment(board, before.ref().value(), "A comment by someone else");
+        Edits.comment(board, plain(before.ref()), "A comment by someone else");
         settle();
         assertNothingToldAfterAComment(primed, before, true);
     }
@@ -1129,7 +1129,7 @@ class BoardEventsTest {
                                 .findFirst()
                                 .orElseThrow()
                                 .ref());
-        Edits.comment(board, before.ref().value(), "A comment by someone else");
+        Edits.comment(board, plain(before.ref()), "A comment by someone else");
         settle();
         assertNothingToldAfterAComment(primed, before, false);
     }
@@ -1445,7 +1445,7 @@ class BoardEventsTest {
         final Changes changes = poll(primed);
         assertThat(refs(changes.changed()))
                 .as("issues told changed: the one added")
-                .containsExactly(new IssueRef(added));
+                .containsExactly(seen(added));
         // An add moves the project and the new item: the filter finds it, asked at most twice.
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
@@ -1462,7 +1462,7 @@ class BoardEventsTest {
         final Changes changes = poll(primed);
         assertThat(refs(changes.changed()))
                 .as("issues told changed: the one made")
-                .containsExactly(new IssueRef(added));
+                .containsExactly(seen(added));
         // The repository's list since its newest time, and the filter's item pages.
         assertThat(kinds().getOrDefault(REPOSITORY_LIST, 0))
                 .as("pages of the repository's list since its newest time")
@@ -1528,7 +1528,7 @@ class BoardEventsTest {
         final ChangeToken joined = poll(whole.token()).token();
         poll(joined);
 
-        assertThat(cached(new IssueRef(other)))
+        assertThat(cached(seen(other)))
                 .as("another open issue of the repository, off the board")
                 .isPresent();
     }
@@ -1544,7 +1544,7 @@ class BoardEventsTest {
 
         poll(whole.token());
 
-        assertThat(made.value()).as("the issue as the caller named it").startsWith("FAKE-ORG/");
+        assertThat(repositoryOf(made)).as("the issue's one name").isEqualTo(repository);
         assertThat(caches.cache(new Caches.Key(WEB, ORG, 1, TOKEN)).repositories().keySet())
                 .as("the repositories the cache reads")
                 .filteredOn(repository::equalsIgnoreCase)
@@ -1562,7 +1562,7 @@ class BoardEventsTest {
 
         final Changes changes = poll(whole.token());
 
-        assertThat(told(changes, new IssueRef(emptied + number)).fields())
+        assertThat(told(changes, seen(emptied + number)).fields())
                 .as("the fields of the issue under GitHub's name")
                 .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
     }
@@ -1584,12 +1584,12 @@ class BoardEventsTest {
 
         poll(poll(whole.token()).token());
 
-        assertThat(cached(new IssueRef(child)).orElseThrow().parent())
+        assertThat(cached(seen(child)).orElseThrow().parent())
                 .as("the sub-issue's parent")
-                .isEqualTo(new IssueRef(story));
-        assertThat(cached(new IssueRef(story)).orElseThrow().children())
+                .isEqualTo(seen(story));
+        assertThat(cached(seen(story)).orElseThrow().children())
                 .as("the story's sub-issues")
-                .containsExactly(new IssueRef(child));
+                .containsExactly(seen(child));
     }
 
     @Test
@@ -1600,12 +1600,12 @@ class BoardEventsTest {
         final String repository = repositoryOf(openOnBoard(whole, 0).ref());
         final String placed = Edits.newIssue(board, repository, "Archived at once", false);
         addToBoard(placed);
-        archivedById.add(nodeOf(new IssueRef(placed)));
+        archivedById.add(nodeOf(seen(placed)));
         settle();
 
         poll(whole.token());
 
-        assertThat(cached(new IssueRef(placed)).map(Issue::onBoard))
+        assertThat(cached(seen(placed)).map(Issue::onBoard))
                 .as("the open issue, answered as no item")
                 .contains(false);
     }
@@ -1760,8 +1760,8 @@ class BoardEventsTest {
         assertThat(first.value())
                 .as("GitHub's order runs against the references' order")
                 .isGreaterThan(second.value());
-        Edits.link(board, story.ref().value(), first.value());
-        Edits.link(board, story.ref().value(), second.value());
+        Edits.link(board, plain(story.ref()), plain(first));
+        Edits.link(board, plain(story.ref()), plain(second));
         settle();
         final BoardContent anew = wholeAnew();
         assertThat(
@@ -1812,8 +1812,8 @@ class BoardEventsTest {
         final Issue lib = one.get(1);
         final Issue app = one.get(2);
         // The story in the first repository holds the others as sub-issues; app waits on lib.
-        Edits.link(board, own.ref().value(), lib.ref().value());
-        Edits.link(board, own.ref().value(), app.ref().value());
+        Edits.link(board, plain(own.ref()), plain(lib.ref()));
+        Edits.link(board, plain(own.ref()), plain(app.ref()));
         settle();
         final List<List<Batch>> writes =
                 List.of(
@@ -1868,25 +1868,19 @@ class BoardEventsTest {
         // parent of a new issue comes back Unknown with nothing written.
         final List<String> repositories =
                 whole().issues().stream()
-                        .map(
-                                each ->
-                                        each.ref()
-                                                .value()
-                                                .substring(0, each.ref().value().indexOf('#')))
+                        .map(each -> repositoryOf(each.ref()))
                         .distinct()
                         .sorted()
                         .toList();
         assertThat(repositories).as("the board's repositories").hasSize(3);
-        final IssueRef lib =
-                new IssueRef(Edits.newIssue(board, repositories.get(1), "Off lib", false));
-        final IssueRef app =
-                new IssueRef(Edits.newIssue(board, repositories.get(2), "Off app", false));
+        final IssueRef lib = seen(Edits.newIssue(board, repositories.get(1), "Off lib", false));
+        final IssueRef app = seen(Edits.newIssue(board, repositories.get(2), "Off app", false));
         settle();
         final BoardContent whole = wholeAnew();
         final Issue own =
                 whole.issues().stream()
                         .filter(each -> each.onBoard() && each.open() && each.parent() == null)
-                        .filter(each -> each.ref().value().startsWith(repositories.get(0) + "#"))
+                        .filter(each -> repositoryOf(each.ref()).equals(repositories.get(0)))
                         .findFirst()
                         .orElseThrow();
         final Issue appIssue =
@@ -1962,8 +1956,8 @@ class BoardEventsTest {
         final Issue story = top.get(0);
         final Issue child = top.get(1);
         final Issue other = top.get(2);
-        Edits.link(board, story.ref().value(), child.ref().value());
-        Edits.link(board, story.ref().value(), other.ref().value());
+        Edits.link(board, plain(story.ref()), plain(child.ref()));
+        Edits.link(board, plain(story.ref()), plain(other.ref()));
         settle();
 
         final List<BatchResult> taken =
@@ -2412,10 +2406,15 @@ class BoardEventsTest {
     }
 
     /** An issue's repository as a list's path names it: its owner and name. */
+    /** The issue GitHub names in full, as the tracker names it on this board. */
+    private static IssueRef seen(final String full) {
+        assertThat(full).as("GitHub's full name").startsWith(ORG + "/");
+        return new IssueRef(full.substring(ORG.length() + 1));
+    }
+
     private static String repositoryOf(final IssueRef ref) {
         final String value = ref.value();
-        final String repository = value.substring(0, value.indexOf('#'));
-        return repository.startsWith(WEB) ? repository.substring(WEB.length()) : repository;
+        return ORG + "/" + value.substring(0, value.indexOf('#'));
     }
 
     private int total() {
@@ -2446,7 +2445,7 @@ class BoardEventsTest {
 
     private String firstRepository() {
         return whole().issues().stream()
-                .map(each -> each.ref().value().substring(0, each.ref().value().indexOf('#')))
+                .map(each -> repositoryOf(each.ref()))
                 .findFirst()
                 .orElseThrow();
     }
@@ -2501,9 +2500,7 @@ class BoardEventsTest {
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         new GitHubGraphQl(github.base(), new Http(http, HttpObserver.NONE), Strictness.LENIENT)
                 .addProjectItems(
-                        "someone-elses-token",
-                        board.projectId(),
-                        List.of(nodeOf(new IssueRef(reference))));
+                        "someone-elses-token", board.projectId(), List.of(nodeOf(seen(reference))));
         github.clearServed();
     }
 
@@ -2512,7 +2509,7 @@ class BoardEventsTest {
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         final int hash = ref.value().indexOf('#');
-        final String[] repository = ref.value().substring(0, hash).split("/");
+        final String[] repository = repositoryOf(ref).split("/");
         return Objects.requireNonNull(
                 new GitHubClient(
                                 github.base(),
@@ -2574,7 +2571,7 @@ class BoardEventsTest {
             for (final GitHubGraphQl.ProjectItem item : page.items()) {
                 if (item.issue() != null
                         && String.valueOf(item.issue().number()).equals(number)
-                        && issue.ref().value().startsWith(item.issue().repository())) {
+                        && repositoryOf(issue.ref()).equals(item.issue().repository())) {
                     other.deleteProjectItems(
                             "someone-elses-token", board.projectId(), List.of(item.id()));
                     github.clearServed();

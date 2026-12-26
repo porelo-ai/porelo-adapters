@@ -15,8 +15,10 @@ public final class References {
 
     private static final String NAME = "[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})";
 
+    /** A repository's name may start with a dot, such as {@code .github}, but is no path step. */
     private static final Pattern ISSUE =
-            Pattern.compile("(" + NAME + ")/(" + NAME + ")#([1-9][0-9]{0,9})");
+            Pattern.compile(
+                    "(" + NAME + ")/((?!\\.{1,2}#)[A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,9})");
 
     private static final Pattern REPOSITORY = Pattern.compile("/(" + NAME + ")/(" + NAME + ")/?");
 

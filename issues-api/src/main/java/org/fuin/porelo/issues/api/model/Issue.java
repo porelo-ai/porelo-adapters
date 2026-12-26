@@ -4,13 +4,21 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
  * An issue as the tracker holds it, with its values on the board.
  *
- * @param ref its reference
- * @param number its number within its scope, or null where the tracker counts none
+ * @param ref the id people see and every call names it by
+ * @param sortKey the text that puts it in the order people of the tracker expect, compared
+ *     character by character: 1 to 200 printable ASCII characters. For sorting alone; it need not
+ *     be unique
+ * @param shortName the shortest form in which people of the tracker name it inside the project, the
+ *     {@code ref} where there is none: one line of 1 to 200 characters. For showing alone; it need
+ *     not be unique
+ * @param mention how a commit message names it so that the tracker finds it: 1 to 200 printable
+ *     ASCII characters without a space, no {@code -} first and no {@code ..}
  * @param url its address for a person
  * @param scope where it is kept
  * @param version the token of this reading, for an expectation
@@ -38,7 +46,9 @@ import org.jspecify.annotations.Nullable;
  */
 public record Issue(
         IssueRef ref,
-        @Nullable Long number,
+        String sortKey,
+        String shortName,
+        String mention,
         URI url,
         ScopeRef scope,
         Version version,
@@ -66,8 +76,29 @@ public record Issue(
     /** The name {@link #fieldsSet} keeps the column's time under. */
     public static final FieldName COLUMN = new FieldName("Column");
 
-    /** Copies the collections. */
+    private static final Pattern SORT_KEY = Pattern.compile("[ -~]{1,200}");
+
+    private static final Pattern SHORT_NAME =
+            Pattern.compile("[^\\p{Cntrl}\\x{2028}\\x{2029}]{1,200}");
+
+    private static final Pattern MENTION = Pattern.compile("(?!-)(?!.*\\.\\.)[!-~]{1,200}");
+
+    /**
+     * Copies the collections.
+     *
+     * @throws IllegalArgumentException when a sort key, short name or mention is none
+     */
     public Issue {
+        if (sortKey.isBlank() || !SORT_KEY.matcher(sortKey).matches()) {
+            throw new IllegalArgumentException("a sort key is 1 to 200 printable characters");
+        }
+        if (shortName.isBlank() || !SHORT_NAME.matcher(shortName).matches()) {
+            throw new IllegalArgumentException("a short name is one line of 1 to 200 characters");
+        }
+        if (!MENTION.matcher(mention).matches()) {
+            throw new IllegalArgumentException(
+                    "a mention is 1 to 200 printable characters without a space or \"..\"");
+        }
         assignees = List.copyOf(assignees);
         labels = List.copyOf(labels);
         children = List.copyOf(children);

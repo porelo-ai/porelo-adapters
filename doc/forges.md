@@ -79,7 +79,7 @@ function, and `not served` when the adapter answers it `NotSupported` before its
 | `deploy-keys` | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{key_id}` | served | P R: `GET …/keys`, `POST …/keys`, `DELETE …/keys/{id}` | served | D: `GET /projects/:id/deploy_keys`, `POST /projects/:id/deploy_keys`, `DELETE /projects/:id/deploy_keys/:key_id` ([deploy_keys](https://docs.gitlab.com/api/deploy_keys/)) | not yet read |
 | `repository-create` | P R: `POST /orgs/{org}/repos` | served | P R: `POST /orgs/{org}/repos` | served | D: `POST /projects` ([projects](https://docs.gitlab.com/api/projects/)) | not yet read |
 
-## Issues (`Issues 2.2`)
+## Issues (`Issues 3.0`)
 
 | Function | GitHub offers | GitHub adapter | Forgejo offers | Forgejo adapter | GitLab offers | Bitbucket Data Center offers |
 |---|---|---|---|---|---|---|

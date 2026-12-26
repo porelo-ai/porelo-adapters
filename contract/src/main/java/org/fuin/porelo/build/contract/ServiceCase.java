@@ -69,8 +69,11 @@ record ServiceCase(
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{([a-z][A-Za-z]*)}}");
 
-    /** What a value may be that is sent: each stands within an address. */
+    /** What a value may be that is sent within an address. */
     private static final Pattern PATH = Pattern.compile("[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*");
+
+    /** What a value may be that is sent alone, as an issue's name is. */
+    private static final Pattern NAME = Pattern.compile("[^\\s\\p{Cntrl}:@,]{1,200}");
 
     /** The placeholders the suite fills or judges itself, which no adapter's test may give. */
     private static final Set<String> RESERVED =
@@ -228,6 +231,8 @@ record ServiceCase(
         final Set<String> asked = new TreeSet<>();
         placeholders(parameters, asked);
         final Set<String> sent = Set.copyOf(asked);
+        final Set<String> within = new HashSet<>();
+        withinAddresses(parameters, within);
         placeholders(holds.fields(), asked);
         if (!asked.equals(given.values().keySet())) {
             throw new AssertionError(
@@ -249,8 +254,12 @@ record ServiceCase(
         for (final String each : sent) {
             // An address no adapter could take would be refused whatever the case is about.
             if (given.values().get(each) instanceof String value
-                    && !PATH.matcher(value).matches()) {
-                throw new AssertionError(name + ": the value " + each + " is no path");
+                    && !(within.contains(each) ? PATH : NAME).matcher(value).matches()) {
+                throw new AssertionError(
+                        name
+                                + ": the value "
+                                + each
+                                + (within.contains(each) ? " is no path" : " is no name"));
             }
         }
         return new ServiceCase(
@@ -285,6 +294,7 @@ record ServiceCase(
 
     private static void placeholders(final @Nullable Object value, final Set<String> found) {
         if (value instanceof Map<?, ?> map) {
+            map.keySet().forEach(each -> placeholders(each, found));
             map.values().forEach(each -> placeholders(each, found));
         } else if (value instanceof List<?> list) {
             list.forEach(each -> placeholders(each, found));
@@ -298,17 +308,29 @@ record ServiceCase(
         }
     }
 
+    /** Collects the placeholders that are a part of a longer text sent, such as an address. */
+    private static void withinAddresses(final @Nullable Object value, final Set<String> found) {
+        if (value instanceof Map<?, ?> map) {
+            map.values().forEach(each -> withinAddresses(each, found));
+        } else if (value instanceof List<?> list) {
+            list.forEach(each -> withinAddresses(each, found));
+        } else if (value instanceof String text && !PLACEHOLDER.matcher(text).matches()) {
+            placeholders(text, found);
+        }
+    }
+
     private static Map<String, Object> filled(
             final Map<String, Object> members, final Map<String, Object> values) {
         final Map<String, Object> result = new LinkedHashMap<>();
-        members.forEach((key, value) -> result.put(key, filled(value, values)));
+        members.forEach(
+                (key, value) -> result.put(text(filled(key, values)), filled(value, values)));
         return result;
     }
 
     private static Object filled(final Object value, final Map<String, Object> values) {
         if (value instanceof Map<?, ?> map) {
             final Map<String, Object> result = new LinkedHashMap<>();
-            map.forEach((key, each) -> result.put((String) key, filled(each, values)));
+            map.forEach((key, each) -> result.put(text(filled(key, values)), filled(each, values)));
             return result;
         }
         if (value instanceof List<?> list) {

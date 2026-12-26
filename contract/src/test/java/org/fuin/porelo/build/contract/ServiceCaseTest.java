@@ -98,6 +98,27 @@ class ServiceCaseTest {
         }
     }
 
+    /** Harm: a case that names no issue the tracker could have passes for the one it is about. */
+    @Test
+    void anIssueIsNamedInTheTrackersOwnFormAndNeverByNone() throws Exception {
+        final ServiceCase comments = named("issues-comments-refused");
+        for (final String name : List.of("app#1", "APP-1", "other/app#1")) {
+            assertThat(
+                            comments.with(ServiceValues.of(Map.of("board", "b/1", "issue", name)))
+                                    .parameters())
+                    .containsEntry("issue", name);
+        }
+        for (final String odd : List.of("", "app 1", "app@1")) {
+            assertThatThrownBy(
+                            () ->
+                                    comments.with(
+                                            ServiceValues.of(Map.of("board", "b/1", "issue", odd))))
+                    .as("the name '%s'", odd)
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessageContaining("no name");
+        }
+    }
+
     /**
      * Harm: a function the describe names but no case asks passes as tested, so an adapter ships it
      * broken.

@@ -87,7 +87,10 @@ final class IssueModel {
         final Issue unversioned =
                 new Issue(
                         new IssueRef(read.reference()),
-                        read.number(),
+                        // The tracker's edge names the issue for its board.
+                        BoardNames.UNNAMED,
+                        BoardNames.UNNAMED,
+                        BoardNames.UNNAMED,
                         URI.create(read.url()),
                         new ScopeRef(read.scope()),
                         new Version("unset"),
@@ -136,7 +139,9 @@ final class IssueModel {
     private static Issue with(final Issue i, final Version version, final boolean archived) {
         return new Issue(
                 i.ref(),
-                i.number(),
+                i.sortKey(),
+                i.shortName(),
+                i.mention(),
                 i.url(),
                 i.scope(),
                 version,

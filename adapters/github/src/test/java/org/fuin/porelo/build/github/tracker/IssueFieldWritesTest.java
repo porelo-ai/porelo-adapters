@@ -273,7 +273,7 @@ class IssueFieldWritesTest {
     }
 
     private static IssueRef seven() {
-        return new IssueRef(TrackerScene.REPOSITORY + "#7");
+        return new IssueRef("app#7");
     }
 
     private List<IssuesUpdateRequestIssueFieldValuesInner> sent() {

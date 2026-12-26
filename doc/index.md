@@ -102,7 +102,7 @@ write a review comment, and **write:issue** to close a pull request with a comme
 ## How it works
 
 - **Porelo starts the adapter, reads its describe over `Adapter 2.1` and speaks
-  `Build 4.0`, `Review 3.1`, `Directory 2.1`, `Admin 2.0` and `Issues 2.2` with it**, contracts of `porelo-contracts`,
+  `Build 4.0`, `Review 3.1`, `Directory 2.1`, `Admin 2.0` and `Issues 3.0` with it**, contracts of `porelo-contracts`,
   each as far as its describe names it, over HTTP on an owner-only Unix socket, through
   `porelo-build-api`.
 - **It answers the head commit of a branch and what the build of a commit did**: the verdict across its workflow

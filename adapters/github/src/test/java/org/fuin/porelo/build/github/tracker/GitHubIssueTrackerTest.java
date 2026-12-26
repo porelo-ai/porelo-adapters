@@ -65,7 +65,7 @@ class GitHubIssueTrackerTest {
     @TempDir Path copies;
 
     private static IssueRef ref(final int number) {
-        return new IssueRef(REPOSITORY + "#" + number);
+        return new IssueRef("app#" + number);
     }
 
     private static ScopeRef scope(final String repository) {
@@ -352,7 +352,7 @@ class GitHubIssueTrackerTest {
 
         assertThat(next.gone())
                 .as("the blocker GitHub no longer shows")
-                .contains(new org.fuin.porelo.issues.api.model.IssueRef(LIBRARY + "#7"));
+                .contains(new org.fuin.porelo.issues.api.model.IssueRef("lib#7"));
     }
 
     @Test

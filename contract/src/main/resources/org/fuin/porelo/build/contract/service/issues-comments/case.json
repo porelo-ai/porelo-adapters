@@ -3,7 +3,7 @@
   "method": "Comments",
   "parameters": {
     "board": "{{web}}/{{board}}",
-    "issue": "fixture-org/fixture-repo#1"
+    "issue": "{{issue}}"
   },
   "expected": {
     "answer": {

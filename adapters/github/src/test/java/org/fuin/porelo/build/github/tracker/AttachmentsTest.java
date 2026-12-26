@@ -45,7 +45,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class AttachmentsTest {
 
-    private static final IssueRef ISSUE = new IssueRef(REPOSITORY + "#1");
+    private static final IssueRef ISSUE = new IssueRef("app#1");
 
     private static final String IMAGE =
             "https://github.com/user-attachments/assets/0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -81,7 +81,7 @@ class AttachmentsTest {
     }
 
     private void body(final String body) {
-        scene.rest.issuesHeld.put(ISSUE.value(), Models.of(Issue.class, "body", body));
+        scene.rest.issuesHeld.put(REPOSITORY + "#1", Models.of(Issue.class, "body", body));
     }
 
     private Path file(final String name) throws IOException {

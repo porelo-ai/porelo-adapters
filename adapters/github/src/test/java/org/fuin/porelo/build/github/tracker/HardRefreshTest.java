@@ -122,12 +122,12 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("the item, then the open issue that is no item")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+                .containsExactly("app#1", "app#2");
         assertThat(board.issues().get(0).column()).isEqualTo("Todo");
         scene.tracker.read(new View.Unlisted(), Progress.NONE);
         scene.tracker.read(new View.BoardSchema(), Progress.NONE);
         scene.tracker.read(
-                new View.Issues(List.of(new IssueRef("porelo-ai/app#1")), Set.of()), Progress.NONE);
+                new View.Issues(List.of(new IssueRef("app#1")), Set.of()), Progress.NONE);
         assertThat(scene.requests())
                 .as("Unlisted, BoardSchema and Issues answer from the cache")
                 .isEqualTo(asked);
@@ -150,7 +150,7 @@ class HardRefreshTest {
                 .isEqualTo(asked);
         assertThat(refs(again.issues()))
                 .as("the board from the cache")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+                .containsExactly("app#1", "app#2");
 
         scene.tracker.read(new View.Reload(), Progress.NONE);
 
@@ -177,7 +177,7 @@ class HardRefreshTest {
                 .isEqualTo(asked);
         assertThat(refs(after.issues()))
                 .as("the board from the cache file")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+                .containsExactly("app#1", "app#2");
         assertThat(after.issues().get(0).column()).isEqualTo("Todo");
     }
 
@@ -195,7 +195,7 @@ class HardRefreshTest {
                                         .doesNotContain(TrackerScene.TOKEN));
         assertThat(refs(scene.tracker.read(new View.Unlisted(), Progress.NONE).issues()))
                 .as("the cache holds what the read before it took")
-                .containsExactly("porelo-ai/app#2");
+                .containsExactly("app#2");
         assertThat(before.issues()).hasSize(2);
     }
 
@@ -234,7 +234,7 @@ class HardRefreshTest {
 
         final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
-        final IssueRef parent = new IssueRef("porelo-ai/other#7");
+        final IssueRef parent = new IssueRef("other#7");
         assertThat(
                         scene.tracker
                                 .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
@@ -243,9 +243,7 @@ class HardRefreshTest {
                                 .children())
                 .as("every page, in GitHub's order")
                 .containsExactly(
-                        new IssueRef("porelo-ai/app#4"),
-                        new IssueRef("porelo-ai/app#3"),
-                        new IssueRef("porelo-ai/app#2"));
+                        new IssueRef("app#4"), new IssueRef("app#3"), new IssueRef("app#2"));
         assertThat(board.issues()).as("the whole read").isNotEmpty();
     }
 
@@ -278,7 +276,7 @@ class HardRefreshTest {
                 .satisfies(
                         call -> assertThat((List<?>) call.arguments().get(0)).hasSizeLessThan(3));
         for (final int story : stories) {
-            final IssueRef parent = new IssueRef("porelo-ai/app#" + story);
+            final IssueRef parent = new IssueRef("app#" + story);
             assertThat(
                             scene.tracker
                                     .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
@@ -287,8 +285,7 @@ class HardRefreshTest {
                                     .children())
                     .as("the sub-issues of %s in GitHub's order", parent.value())
                     .containsExactly(
-                            new IssueRef("porelo-ai/app#" + (story + 2)),
-                            new IssueRef("porelo-ai/app#" + (story + 1)));
+                            new IssueRef("app#" + (story + 2)), new IssueRef("app#" + (story + 1)));
         }
     }
 
@@ -338,7 +335,7 @@ class HardRefreshTest {
                                 + " pages, the organization's issue fields, the repository's list"
                                 + " and the links")
                 .isEqualTo(1 + 1 + pages + valuePages + 1 + pages + (linked + 99) / 100);
-        final IssueRef first = new IssueRef("porelo-ai/app#1");
+        final IssueRef first = new IssueRef("app#1");
         assertThat(
                         scene.tracker
                                 .read(new View.Issues(List.of(first), Set.of()), Progress.NONE)
@@ -347,20 +344,20 @@ class HardRefreshTest {
                                 .children())
                 .as("in GitHub's order")
                 .containsExactly(
-                        new IssueRef("porelo-ai/app#306"),
-                        new IssueRef("porelo-ai/app#305"),
-                        new IssueRef("porelo-ai/app#304"),
-                        new IssueRef("porelo-ai/app#303"),
-                        new IssueRef("porelo-ai/app#302"),
-                        new IssueRef("porelo-ai/app#301"));
-        final IssueRef waiting = new IssueRef("porelo-ai/app#302");
+                        new IssueRef("app#306"),
+                        new IssueRef("app#305"),
+                        new IssueRef("app#304"),
+                        new IssueRef("app#303"),
+                        new IssueRef("app#302"),
+                        new IssueRef("app#301"));
+        final IssueRef waiting = new IssueRef("app#302");
         assertThat(
                         scene.tracker
                                 .read(new View.Issues(List.of(waiting), Set.of()), Progress.NONE)
                                 .issues()
                                 .get(waiting)
                                 .blockedBy())
-                .containsExactly(new IssueRef("porelo-ai/app#301"));
+                .containsExactly(new IssueRef("app#301"));
     }
 
     @Test
@@ -377,12 +374,7 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("every item, in the project's order")
-                .containsExactly(
-                        "porelo-ai/app#1",
-                        "porelo-ai/app#2",
-                        "porelo-ai/app#3",
-                        "porelo-ai/app#4",
-                        "porelo-ai/app#5");
+                .containsExactly("app#1", "app#2", "app#3", "app#4", "app#5");
     }
 
     @Test
@@ -411,7 +403,7 @@ class HardRefreshTest {
 
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
-        final IssueRef parent = new IssueRef("porelo-ai/app#1");
+        final IssueRef parent = new IssueRef("app#1");
         final org.fuin.porelo.issues.api.model.Issue read =
                 scene.tracker
                         .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
@@ -420,10 +412,8 @@ class HardRefreshTest {
         assertThat(read.children())
                 .as("every page, in GitHub's order")
                 .containsExactly(
-                        new IssueRef("porelo-ai/app#4"),
-                        new IssueRef("porelo-ai/app#3"),
-                        new IssueRef("porelo-ai/app#2"));
-        assertThat(read.blockedBy()).containsExactly(new IssueRef("porelo-ai/app#5"));
+                        new IssueRef("app#4"), new IssueRef("app#3"), new IssueRef("app#2"));
+        assertThat(read.blockedBy()).containsExactly(new IssueRef("app#5"));
         assertThat(scene.projects.calls("issueBoard"))
                 .as("the story read by its id")
                 .anySatisfy(
@@ -450,14 +440,14 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("the blocker outside the project's repositories is part of the board")
-                .contains("porelo-ai/other#7");
+                .contains("other#7");
         assertThat(
                         board.issues().stream()
-                                .filter(i -> i.ref().value().equals("porelo-ai/app#3"))
+                                .filter(i -> i.ref().value().equals("app#3"))
                                 .findFirst()
                                 .orElseThrow()
                                 .blockedBy())
-                .containsExactly(new IssueRef("porelo-ai/other#7"));
+                .containsExactly(new IssueRef("other#7"));
     }
 
     /** {@return the repositories' marks the board's cache file holds, as a new process reads it} */
@@ -583,7 +573,7 @@ class HardRefreshTest {
                 .isEqualTo("PVT_2");
         assertThat(refs(board.issues()))
                 .as("the board read anew")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+                .containsExactly("app#1", "app#2");
     }
 
     @Test
@@ -666,7 +656,7 @@ class HardRefreshTest {
         assertThat(scene.projects.calls("projectItemValues"))
                 .as("the items with their values alone")
                 .isNotEmpty();
-        final IssueRef parent = new IssueRef("porelo-ai/app#1");
+        final IssueRef parent = new IssueRef("app#1");
         final org.fuin.porelo.issues.api.model.Issue read =
                 scene.tracker
                         .read(new View.Issues(List.of(parent), Set.of()), Progress.NONE)
@@ -674,8 +664,8 @@ class HardRefreshTest {
                         .get(parent);
         assertThat(read.children())
                 .as("the links read by id")
-                .containsExactly(new IssueRef("porelo-ai/app#2"));
-        assertThat(read.blockedBy()).containsExactly(new IssueRef("porelo-ai/app#3"));
+                .containsExactly(new IssueRef("app#2"));
+        assertThat(read.blockedBy()).containsExactly(new IssueRef("app#3"));
     }
 
     @Test
@@ -832,12 +822,7 @@ class HardRefreshTest {
                 .isGreaterThan(1);
         assertThat(refs(board.issues()))
                 .as("the project's order")
-                .containsExactly(
-                        "porelo-ai/app#3",
-                        "porelo-ai/app#1",
-                        "porelo-ai/app#5",
-                        "porelo-ai/app#2",
-                        "porelo-ai/app#4");
+                .containsExactly("app#3", "app#1", "app#5", "app#2", "app#4");
     }
 
     @Test
@@ -852,7 +837,7 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("every item, the missed one in its place")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/app#3");
+                .containsExactly("app#1", "app#2", "app#3");
         assertThat(board.issues().get(1).column())
                 .as("the missed item's values, read by id")
                 .isEqualTo("Todo");
@@ -880,7 +865,7 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("every item, the one in the repository no range named in its place")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/lib#3");
+                .containsExactly("app#1", "app#2", "lib#3");
         assertThat(board.issues().get(2).column()).as("its values, read by id").isEqualTo("Todo");
     }
 
@@ -902,7 +887,7 @@ class HardRefreshTest {
 
         assertThat(refs(board.issues()))
                 .as("each item once, the moved one in its first place")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2", "porelo-ai/app#3");
+                .containsExactly("app#1", "app#2", "app#3");
         assertThat(board.issues().get(1).column())
                 .as("the moved item as GitHub now holds it")
                 .isEqualTo("Done");
@@ -932,9 +917,7 @@ class HardRefreshTest {
 
         final BoardContent board = scene.tracker.read(new View.WholeBoard(), Progress.NONE);
 
-        assertThat(refs(board.issues()))
-                .as("each item once")
-                .containsExactly("porelo-ai/app#1", "porelo-ai/app#2");
+        assertThat(refs(board.issues())).as("each item once").containsExactly("app#1", "app#2");
         assertThat(board.issues().get(1).column())
                 .as("the changed item as GitHub now holds it")
                 .isEqualTo("Done");

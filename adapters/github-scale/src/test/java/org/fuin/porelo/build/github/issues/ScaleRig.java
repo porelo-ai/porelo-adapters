@@ -522,6 +522,11 @@ final class ScaleRig implements AutoCloseable {
         afterLook.set(change);
     }
 
+    /** GitHub's full name of an issue the tracker named, which the rig and its edits use. */
+    static String full(final IssueRef ref) {
+        return ORG + "/" + ref.value();
+    }
+
     /** The first page of the board's items, read with the rig's own client; drafts left out. */
     List<Listed> listed() {
         return prepare(
@@ -748,8 +753,8 @@ final class ScaleRig implements AutoCloseable {
             answered = changes.changed();
             held.board = changes.token();
             for (final IssueRef one : changes.gone()) {
-                held.issues.remove(one.value());
-                gone.add(one.value());
+                held.issues.remove(full(one));
+                gone.add(full(one));
             }
             changes.failed().keySet().forEach(scope -> failed.put(scope.value(), 1));
         }
@@ -758,7 +763,7 @@ final class ScaleRig implements AutoCloseable {
             ANSWERED.add(new Answered(name, "board", lines(before)));
         }
         for (final Issue issue : answered) {
-            held.issues.put(issue.ref().value(), issue);
+            held.issues.put(full(issue.ref()), issue);
         }
         return new Poll(answer, answered, gone, failed);
     }

@@ -29,7 +29,9 @@ class FingerprintsTest {
     static Issue issue() {
         return new Issue(
                 new IssueRef("acme/app#1"),
-                1L,
+                "app#0000000001",
+                "#1",
+                "acme/app#1",
                 URI.create("https://github.com/acme/app/issues/1"),
                 new ScopeRef("https://github.com/acme/app"),
                 new Version("unset"),
@@ -81,7 +83,9 @@ class FingerprintsTest {
             final Instant updated) {
         return new Issue(
                 i.ref(),
-                i.number(),
+                i.sortKey(),
+                i.shortName(),
+                i.mention(),
                 i.url(),
                 i.scope(),
                 i.version(),

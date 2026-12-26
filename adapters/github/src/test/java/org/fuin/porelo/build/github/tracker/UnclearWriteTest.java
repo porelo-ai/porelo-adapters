@@ -70,6 +70,8 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class UnclearWriteTest {
 
+    private static final String ORG = "fake-org";
+
     private static final String WEB = "https://github.com/";
 
     private static final BoardRef BOARD = new BoardRef(WEB + "orgs/fake-org/projects/1");
@@ -184,7 +186,7 @@ class UnclearWriteTest {
     void aPlaceOnTheBoardWhoseAnswerIsLostIsTaken(final Lost lost) {
         // Harm: an issue put on the board told unknown, so a person has to look.
         final String repository = repositoryOf(plain(1).getFirst().ref());
-        final IssueRef off = new IssueRef(Edits.newIssue(board, repository, "Off board", false));
+        final IssueRef off = seen(Edits.newIssue(board, repository, "Off board", false));
         settle();
         tracker.read(new View.Reload());
         loseMutation(lost);
@@ -537,7 +539,7 @@ class UnclearWriteTest {
                         opened("beside").read(new View.WholeBoard()).issues().getFirst().ref());
         final java.util.Set<String> made = new java.util.HashSet<>();
         for (int one = 0; one < count; one++) {
-            made.add(Edits.newIssue(board, repository, "Plain " + one, true));
+            made.add(seen(Edits.newIssue(board, repository, "Plain " + one, true)).value());
             Edits.move(board, ITEMS + one, "Ready");
         }
         settle();
@@ -558,8 +560,14 @@ class UnclearWriteTest {
                 .orElseThrow();
     }
 
+    /** The issue GitHub names in full, as the tracker names it on this board. */
+    private static IssueRef seen(final String full) {
+        assertThat(full).as("GitHub's full name").startsWith(ORG + "/");
+        return new IssueRef(full.substring(ORG.length() + 1));
+    }
+
     private static String repositoryOf(final IssueRef ref) {
-        return ref.value().substring(0, ref.value().indexOf('#'));
+        return ORG + "/" + ref.value().substring(0, ref.value().indexOf('#'));
     }
 
     private void settle() {
@@ -705,7 +713,7 @@ class UnclearWriteTest {
                                 new IssuesCreateRequest(
                                         title, "", null, null, null, null, null, null))
                         .number();
-        return new IssueRef(repository + "#" + number);
+        return seen(repository + "#" + number);
     }
 
     /** The account the fake makes every issue and comment as; the fake has no route for it. */

@@ -332,13 +332,19 @@ The administration service writes with the token, each write sent once; a write 
 
 ### Issues and project boards on GitHub
 
-The issues service (the contract `Issues 2.2`, of commands and views) reads and writes GitHub's issues and
+The issues service (the contract `Issues 3.0`, of commands and views) reads and writes GitHub's issues and
 the boards of its projects (Projects, the second version), with the token lent for each call. Its functions are
 `read`, `unlisted`, `comments`, `labels`, `execute` and `attachments`; `read` answers the views `Schema`, `WholeBoard`,
 `Reload`, `Issues` and `ChangedSince`. The adapter knows nothing of the planner's stories or stages: it answers GitHub's issues as the
 interface's plain issues, and a field's options in GitHub's own words.
 
-- **A reference** is `<owner>/<repository>#<number>`. **A board** is a project's address,
+- **An issue's names** on a board of `acme`, for issue 502 of `acme/app`: its `ref` is `app#502`, its `sortKey`
+  `app#0000000502`, its `shortName` `#502` and its `mention` `acme/app#502`. A repository's name is in lower case in
+  all of them. An issue of another owner keeps the owner in `ref` and `sortKey`, such as `other/repo#12`; so does one
+  whose repository's name does not start with a letter or a digit or holds two dots in a row, such as
+  `acme/.github#3`. A name in any other form, `acme/app#502` among them, is no issue. Inside, and in its copies on
+  disk, the adapter keeps GitHub's full name.
+- **A board** is a project's address,
   `https://github.com/orgs/<org>/projects/<number>`; a scope is a repository's address. Every issue is made the same
   way whichever view read it, so its version is the same in every view. A version covers the issue's content alone,
   its own parts and its board fields, never GitHub's update time: a comment moves that time but no time of the board,

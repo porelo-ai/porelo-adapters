@@ -325,7 +325,7 @@ class GitHubBoardScaleTest {
             final ScaleRig.Poll answer = poll.get();
             final long charged = write.step().elapsedMillis();
             final int requests = write.step().requests();
-            final @Nullable String shown = shownStatus(answer, issue.ref().value());
+            final @Nullable String shown = shownStatus(answer, ScaleRig.full(issue.ref()));
             rig.target(
                     "write, elapsed ms",
                     "under " + ONE_MOVE_MILLIS,
@@ -420,13 +420,16 @@ class GitHubBoardScaleTest {
                     made.isEmpty()
                             ? null
                             : answer.issues().stream()
-                                    .filter(issue -> issue.ref().value().equals(made.getFirst()))
+                                    .filter(
+                                            issue ->
+                                                    ScaleRig.full(issue.ref())
+                                                            .equals(made.getFirst()))
                                     .findFirst()
                                     .orElse(null);
             final List<String> children =
                     shown == null
                             ? List.of()
-                            : shown.children().stream().map(IssueRef::value).toList();
+                            : shown.children().stream().map(ScaleRig::full).toList();
             final List<String> parts = made.size() < 6 ? List.of("all five") : made.subList(1, 6);
             rig.target(
                     "forty moves, elapsed ms",
@@ -600,7 +603,7 @@ class GitHubBoardScaleTest {
                             .anyMatch(kind -> kind.endsWith("fault CUT"));
             final var poll = rig.measure("poll after the cut write", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
-            final @Nullable String shown = shownStatus(answer, issue.ref().value());
+            final @Nullable String shown = shownStatus(answer, ScaleRig.full(issue.ref()));
             final boolean told = outcome.equals("Done") || outcome.equals("Unknown");
             rig.target("the cut met the write's mutation", "yes", write.step().kinds(), cut);
             rig.target("the write's outcome", "Done or Unknown", outcome, told);
@@ -670,7 +673,7 @@ class GitHubBoardScaleTest {
                                             Duration.ofMinutes(5)));
             final List<String> outcomes = outcomes(write.get());
             final var poll = rig.measure("poll after the write", () -> rig.poll(held));
-            final @Nullable String shown = shownStatus(poll.get(), issue.ref().value());
+            final @Nullable String shown = shownStatus(poll.get(), ScaleRig.full(issue.ref()));
             final ScaleRig.Step step = write.step();
             rig.target("the write's outcome", "Done", outcomes, outcomes.equals(List.of("Done")));
             rig.target("writes sent", "1", step.writes(), step.writes() == 1);
@@ -821,7 +824,7 @@ class GitHubBoardScaleTest {
             final String outcome = outcome(write);
             final ScaleRig.Step step = write.step();
             final var poll = rig.measure("poll after the settled write", () -> rig.poll(held));
-            final @Nullable String shown = shownStatus(poll.get(), issue.ref().value());
+            final @Nullable String shown = shownStatus(poll.get(), ScaleRig.full(issue.ref()));
             rig.target("the write's outcome", "Done", outcome, outcome.equals("Done"));
             rig.target("reads of the issue", "1", step.issueReads(), step.issueReads() == 1);
             rig.target(
@@ -928,7 +931,7 @@ class GitHubBoardScaleTest {
             final var poll = rig.measure("poll after a transfer", () -> rig.poll(held));
             final ScaleRig.Poll answer = poll.get();
             final List<String> changed =
-                    answer.issues().stream().map(i -> i.ref().value()).toList();
+                    answer.issues().stream().map(i -> ScaleRig.full(i.ref())).toList();
             rig.target("new reference answered changed", moved, changed, changed.contains(moved));
             rig.target(
                     "old reference answered gone",
@@ -1283,7 +1286,7 @@ class GitHubBoardScaleTest {
         rig.target(
                 "issues answered that changed at the move",
                 "the moved one, in Dropped",
-                changed.stream().map(i -> i.ref().value() + " " + i.column()).toList(),
+                changed.stream().map(i -> ScaleRig.full(i.ref()) + " " + i.column()).toList(),
                 changed.size() == 1 && "Dropped".equals(changed.getFirst().column()));
         rig.target(
                 "requests", String.valueOf(requests), step.requests(), step.requests() == requests);
@@ -1298,7 +1301,7 @@ class GitHubBoardScaleTest {
                 .as(
                         "the statuses of the issues answered that changed at the move: target"
                                 + " the one moved, in Dropped; were %s",
-                        changed.stream().map(issue -> issue.ref().value()).toList())
+                        changed.stream().map(issue -> ScaleRig.full(issue.ref())).toList())
                 .containsExactly("Dropped");
         soft.assertThat(step.requests())
                 .as(
@@ -1326,7 +1329,7 @@ class GitHubBoardScaleTest {
     /** The status a poll shows for an issue, or null when it answers no such issue. */
     private static @Nullable String shownStatus(final ScaleRig.Poll poll, final String reference) {
         return poll.issues().stream()
-                .filter(issue -> issue.ref().value().equals(reference))
+                .filter(issue -> ScaleRig.full(issue.ref()).equals(reference))
                 .map(Issue::column)
                 .findFirst()
                 .orElse(null);
@@ -1375,7 +1378,7 @@ class GitHubBoardScaleTest {
                     List.of("story", "part-1", "part-2", "part-3", "part-4", "part-5")) {
                 final @Nullable IssueRef ref = written.created().get(new LocalId(local));
                 if (ref != null) {
-                    made.add(ref.value());
+                    made.add(ScaleRig.full(ref));
                 }
             }
         }

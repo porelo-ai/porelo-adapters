@@ -4,7 +4,7 @@
   "parameters": {
     "board": "{{web}}/{{board}}",
     "refs": [
-      "fixture-org/fixture-repo#1"
+      "{{issue}}"
     ],
     "related": []
   },
@@ -12,10 +12,12 @@
     "answer": {
       "issues": [
         {
-          "asked": "fixture-org/fixture-repo#1",
+          "asked": "{{issue}}",
           "issue": {
-            "ref": "fixture-org/fixture-repo#1",
-            "number": 1,
+            "ref": "{{issue}}",
+            "sortKey": "{{issueSortKey}}",
+            "shortName": "{{issueShortName}}",
+            "mention": "{{issueMention}}",
             "url": "{{web}}/fixture-org/fixture-repo/issues/1",
             "scope": "{{web}}/fixture-org/fixture-repo",
             "version": "{{opaque}}",

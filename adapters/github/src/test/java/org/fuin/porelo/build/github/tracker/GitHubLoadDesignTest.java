@@ -121,8 +121,7 @@ class GitHubLoadDesignTest {
                                 () -> {
                                     scene.tracker.read(new View.WholeBoard());
                                     scene.tracker.read(new View.BoardSchema());
-                                    scene.tracker.read(
-                                            new View.Issues(new IssueRef(REPOSITORY + "#1")));
+                                    scene.tracker.read(new View.Issues(new IssueRef("app#1")));
                                     scene.tracker.read(new View.Unlisted());
                                 }))
                 .as("nothing asked")
@@ -168,13 +167,7 @@ class GitHubLoadDesignTest {
         // Harm: an issue's comments or a repository's labels start the board's whole read.
         final TrackerScene scene = board(copies);
 
-        assertThat(
-                        asked(
-                                scene,
-                                () ->
-                                        scene.tracker.read(
-                                                new View.Comments(
-                                                        new IssueRef(REPOSITORY + "#1")))))
+        assertThat(asked(scene, () -> scene.tracker.read(new View.Comments(new IssueRef("app#1")))))
                 .as("the comments' one page")
                 .isEqualTo(Map.of("issueComments", 1));
         assertThat(

@@ -33,7 +33,7 @@ class SameVersionTest {
     @TempDir Path copies;
 
     private static IssueRef ref(final int number) {
-        return new IssueRef(REPOSITORY + "#" + number);
+        return new IssueRef("app#" + number);
     }
 
     private static Version versionOf(final List<Issue> issues, final int number) {
@@ -233,7 +233,7 @@ class SameVersionTest {
         scene.projects.byNumber.put("porelo-ai/other#7", read);
         scene.projects.onBoard.put(TrackerScene.PROJECT_ID + " " + outside.id, read);
         scene.tracker.read(new View.WholeBoard(), Progress.NONE);
-        final IssueRef seven = new IssueRef("porelo-ai/other#7");
+        final IssueRef seven = new IssueRef("other#7");
         final Issue answered =
                 scene.tracker.read(new View.Issues(seven)).issue(seven).orElseThrow();
 
@@ -314,7 +314,7 @@ class SameVersionTest {
     @Test
     void aNamedIssueTheCacheDoesNotHoldIsAnsweredArchivedOnlyWhenGitHubHoldsAnArchivedItem() {
         // Harm: the same mistake for a closed issue of a repository the board no longer shows.
-        final IssueRef foreign = new IssueRef("porelo-ai/other#3");
+        final IssueRef foreign = new IssueRef("other#3");
         final List<Issue> answered = new java.util.ArrayList<>();
         for (final boolean archived : List.of(true, false)) {
             final TrackerScene scene = new TrackerScene(copies.resolve("foreign-" + archived));

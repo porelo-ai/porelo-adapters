@@ -150,7 +150,7 @@ jobs:
                           "build": ("Build", "4.0", {"read-status", "read-log"}),
                           "directory": ("Directory", "2.1", {"profile", "keys", "membership", "reach", "reachable", "installation", "revision", "host-keys"}),
                           "admin": ("Admin", "2.0", {"deploy-keys", "repository-create"}),
-                          "issues": ("Issues", "2.2", {"read", "labels", "unlisted", "comments", "execute", "attachments"}),
+                          "issues": ("Issues", "3.0", {"read", "labels", "unlisted", "comments", "execute", "attachments"}),
                           "git": {"https://<host>/", "ssh://git@<host>/", "https://github.com/", "ssh://git@github.com/"},
                           "keySettingsPage": "settings/keys",
                           "displayName": "GitHub",

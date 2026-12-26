@@ -27,15 +27,15 @@ public final class IssuesProtocol {
     public static final int MAX_CURSOR_CHARACTERS = 256;
 
     private static final java.util.regex.Pattern REFERENCE =
-            java.util.regex.Pattern.compile("[A-Za-z0-9_./#:-]{1,64}");
+            java.util.regex.Pattern.compile("[^\\s\\p{Z}\\p{Cntrl}:@,]{1,200}");
 
     private IssuesProtocol() {
         throw new UnsupportedOperationException("Constants");
     }
 
     /**
-     * Returns a reference as the contract takes it: 1 to 64 characters of letters, digits and
-     * {@code -_./#:}, never parsed.
+     * Returns a reference as the contract takes it: 1 to 200 characters, none of them white space,
+     * a control character or one of {@code :@,}; never parsed.
      *
      * @param reference The tracker's own text for one issue.
      * @return It.
@@ -44,7 +44,7 @@ public final class IssuesProtocol {
     public static String reference(final String reference) {
         if (!isReference(reference)) {
             throw new IllegalArgumentException(
-                    "An issue's reference is 1 to 64 letters, digits and -_./#:");
+                    "An issue's reference is 1 to 200 characters without white space or :@,");
         }
         return reference;
     }

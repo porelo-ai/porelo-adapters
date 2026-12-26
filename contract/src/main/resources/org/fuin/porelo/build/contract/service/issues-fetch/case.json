@@ -3,7 +3,7 @@
   "method": "Fetch",
   "parameters": {
     "board": "{{web}}/{{board}}",
-    "issue": "fixture-org/fixture-repo#1",
+    "issue": "{{issue}}",
     "url": "{{web}}/{{attachment}}",
     "into": "/{{file}}"
   },

@@ -167,8 +167,8 @@ class GitHubTraceTest {
         final BoardContent before = tracker.read(new View.WholeBoard());
         final Issue issue =
                 before.issues().stream().filter(Issue::onBoard).findFirst().orElseThrow();
-        Edits.title(board, issue.ref().value(), "planted-title");
-        Edits.comment(board, issue.ref().value(), "planted-comment");
+        Edits.title(board, ORG + "/" + issue.ref().value(), "planted-title");
+        Edits.comment(board, ORG + "/" + issue.ref().value(), "planted-comment");
         tracker.read(new View.Reload());
         tracker.read(new View.Comments(issue.ref()));
         tracker.execute(

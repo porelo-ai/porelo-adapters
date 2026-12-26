@@ -40,6 +40,9 @@ No case names a forge, and no file of the suite changes for a new one. The adapt
 | `{{api}}` | the path of the forge's API, which is no instance's address | `sign-in-refused` |
 | `{{members}}`, `{{administration}}`, `{{contents}}`, `{{workflows}}` | the forge's own name of each permission | `reach`, `reach-missing` |
 | `{{board}}` | the path of a board's address | all of the issues service |
+| `{{issue}}`, `{{otherIssue}}` | the `ref` of the scene's first and second issue, the id people of the tracker see | all of the issues service that name an issue |
+| `{{missingIssue}}` | a `ref` in the tracker's own form that no issue has | `issues-named-missing` |
+| `{{issueSortKey}}`, `{{issueShortName}}`, `{{issueMention}}`, and the same of `{{otherIssue}}` | the issue's other three names | all of the issues service that answer an issue |
 | `{{comment}}` | the comment's address for a person | `issues-comments` |
 | `{{file}}` | the path of a file without its leading `/`: the one to attach, holding `content`, or the one to fetch into | `issues-attach`, `issues-fetch` |
 | `{{attachment}}` | the path of an attachment's address | `issues-fetch`; `issues-attach`, outcome `attached` |
@@ -67,10 +70,22 @@ Where the contract allows more than one outcome, the case lists them by name and
 | `post-lines` | `written`; `one-line`: `NotInProfile` naming the region, nothing written |
 
 The suite fails a case for a value or an outcome that is missing, for one the case does not ask for, for a value
-that is a placeholder itself, and for one sent as part of an address that is no path. `{{web}}`, `{{token}}`, `{{uuid}}`, `{{changes}}`, `{{opaque}}` and `{{message}}` are the
+that is a placeholder itself, for one sent as part of an address that is no path, and for one sent alone, such as an
+issue's `ref`, that is no name. `{{web}}`, `{{token}}`, `{{uuid}}`, `{{changes}}`, `{{opaque}}` and `{{message}}` are the
 suite's own: the instance's address, the token, an identity, a change token of 1 to 64 letters, digits, `-` and
 `_`, a version or token a caller only sends
 back, and a message that carries no secret.
+
+### The four names of an issue
+
+An adapter gives each issue four names, and only `ref` is ever sent back to it:
+
+| Name | What the adapter puts there | On GitHub, for issue 502 of `acme/app` | For an issue whose key is its id |
+|---|---|---|---|
+| `ref` | the id people see, unique, the same in every answer; a name in any other form is no issue | `app#502` | `NOMBA-502` |
+| `sortKey` | a text that sorts the issues as people expect when compared character by character, so a number has leading zeros | `app#0000000502` | `NOMBA-0000000502` |
+| `shortName` | the shortest form people use inside the project | `#502` | `NOMBA-502` |
+| `mention` | how a commit message names the issue so that the tracker links it | `acme/app#502` | `NOMBA-502` |
 
 ## How a case runs
 

@@ -161,6 +161,7 @@ final class Attachments {
      * @param issue The issue whose body links it.
      * @param address Its address.
      * @param into The file to make.
+     * @param shown The issue's name for the caller.
      * @param held Whether the cached body of the issue links the address, so that a body of
      *     GitHub's without it lags.
      * @return What was written.
@@ -169,8 +170,9 @@ final class Attachments {
             final IssueRef issue,
             final URI address,
             final Path into,
+            final String shown,
             final Predicate<String> held) {
-        final AttachmentLink link = AttachmentLink.of(address).orElseThrow(() -> notLinked(issue));
+        final AttachmentLink link = AttachmentLink.of(address).orElseThrow(() -> notLinked(shown));
         final References.Issue where = References.issue(issue.value());
         final Instant until = pace.now().plus(Cache.WRITE_WINDOW);
         boolean asked = false;
@@ -196,7 +198,7 @@ final class Attachments {
             if (!held.test(address.toString())
                     || !pace.now().isBefore(until)
                     || !pace.pause(call)) {
-                throw linked ? notShown(issue) : notLinked(issue);
+                throw linked ? notShown(shown) : notLinked(shown);
             }
         }
     }
@@ -309,22 +311,21 @@ final class Attachments {
         }
     }
 
-    private static TrackerException notLinked(final IssueRef issue) {
+    private static TrackerException notLinked(final String issue) {
         return new TrackerException(
                 new Failure.NotFound(
-                        "attachment",
-                        "The body of " + issue.value() + " links no such attachment"));
+                        "attachment", "The body of " + issue + " links no such attachment"));
     }
 
     /**
      * GitHub gives an address to download only for a link its page shows as a picture or player.
      */
-    private static TrackerException notShown(final IssueRef issue) {
+    private static TrackerException notShown(final String issue) {
         return new TrackerException(
                 new Failure.NotFound(
                         "attachment",
                         "The body of "
-                                + issue.value()
+                                + issue
                                 + " links the attachment, but GitHub's page does not show it there,"
                                 + " so it cannot be fetched; a video's link must stand alone in its"
                                 + " paragraph, an image's must be an image link"));

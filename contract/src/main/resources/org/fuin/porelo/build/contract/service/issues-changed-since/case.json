@@ -9,8 +9,10 @@
     "answer": {
       "changed": [
         {
-          "ref": "fixture-org/fixture-repo#1",
-          "number": 1,
+          "ref": "{{issue}}",
+          "sortKey": "{{issueSortKey}}",
+          "shortName": "{{issueShortName}}",
+          "mention": "{{issueMention}}",
           "url": "{{web}}/fixture-org/fixture-repo/issues/1",
           "scope": "{{web}}/fixture-org/fixture-repo",
           "version": "{{opaque}}",
@@ -49,8 +51,10 @@
           }
         },
         {
-          "ref": "fixture-org/fixture-repo#2",
-          "number": 2,
+          "ref": "{{otherIssue}}",
+          "sortKey": "{{otherIssueSortKey}}",
+          "shortName": "{{otherIssueShortName}}",
+          "mention": "{{otherIssueMention}}",
           "url": "{{web}}/fixture-org/fixture-repo/issues/2",
           "scope": "{{web}}/fixture-org/fixture-repo",
           "version": "{{opaque}}",

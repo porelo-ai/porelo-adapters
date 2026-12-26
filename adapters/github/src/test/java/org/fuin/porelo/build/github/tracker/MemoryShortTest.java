@@ -233,7 +233,7 @@ class MemoryShortTest {
                                     List.of(
                                             new Command.MoveTo(
                                                     new CommandId("c"),
-                                                    new IssueRef(TrackerScene.REPOSITORY + "#1"),
+                                                    new IssueRef("app#1"),
                                                     "Done")))),
                     Duration.ofMinutes(5));
         } catch (final OutOfMemoryError e) {

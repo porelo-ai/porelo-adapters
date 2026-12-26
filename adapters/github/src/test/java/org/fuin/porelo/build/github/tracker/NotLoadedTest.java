@@ -64,8 +64,7 @@ class NotLoadedTest {
         // Harm: a read answers from a board the adapter never read, or reads it whole unasked.
         final TrackerScene scene = board(copies);
         refusedAsNotLoaded(scene, () -> scene.tracker.read(new View.BoardSchema()));
-        refusedAsNotLoaded(
-                scene, () -> scene.tracker.read(new View.Issues(new IssueRef(REPOSITORY + "#1"))));
+        refusedAsNotLoaded(scene, () -> scene.tracker.read(new View.Issues(new IssueRef("app#1"))));
         refusedAsNotLoaded(scene, () -> scene.tracker.read(new View.Unlisted()));
     }
 
@@ -82,7 +81,7 @@ class NotLoadedTest {
                                         List.of(
                                                 new Command.MoveTo(
                                                         new CommandId("c"),
-                                                        new IssueRef(REPOSITORY + "#1"),
+                                                        new IssueRef("app#1"),
                                                         "Done")))),
                         java.time.Duration.ofMinutes(5));
 

@@ -794,6 +794,21 @@ class IssuesWireTest {
         assertThatThrownBy(() -> issue(issue))
                 .as("a reference beyond the contract's characters")
                 .isInstanceOf(BuildReaderException.class);
+        for (final Map.Entry<String, List<String>> bad :
+                Map.of(
+                                "ref", List.of("app:1", "app@1", "a,b", "x".repeat(201)),
+                                "sortKey", List.of("", "\u00e4", "x".repeat(201)),
+                                "shortName", List.of("", "two\nlines", "x".repeat(201)),
+                                "mention", List.of("", "a b", "-a", "a..b", "x".repeat(201)))
+                        .entrySet()) {
+            for (final String text : bad.getValue()) {
+                final Map<String, Object> named = struct(IssuesWire.issue(IssuesExamples.FULL));
+                named.put(bad.getKey(), text);
+                assertThatThrownBy(() -> issue(named))
+                        .as("the %s '%s'", bad.getKey(), text)
+                        .isInstanceOf(BuildReaderException.class);
+            }
+        }
         final Map<String, Object> updated = struct(IssuesWire.issue(IssuesExamples.FULL));
         updated.put("updated", "yesterday");
         assertThatThrownBy(() -> issue(updated))
@@ -946,7 +961,9 @@ class IssuesWireTest {
         final Issue bad =
                 new Issue(
                         new IssueRef("a b"),
-                        odd.number(),
+                        odd.sortKey(),
+                        odd.shortName(),
+                        odd.mention(),
                         odd.url(),
                         odd.scope(),
                         odd.version(),

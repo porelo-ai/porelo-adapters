@@ -161,7 +161,7 @@ class WriteMarksTest {
     }
 
     private static IssueRef ref(final int number) {
-        return new IssueRef(TrackerScene.REPOSITORY + "#" + number);
+        return new IssueRef("app#" + number);
     }
 
     private static org.fuin.porelo.issues.api.command.Batch batch(final Command... commands) {

@@ -262,6 +262,53 @@ class SameVersionTest {
                 .isInstanceOf(BatchResult.Written.class);
     }
 
+    @Test
+    void anIssueOutsideWithAClosedSubIssueThatIsNoItemHasOneVersionFromAReadByNameAndAWrite() {
+        // Harm: a parent read by name names a closed sub-issue the cache leaves out, and every
+        // links save guarded on its sub-issues is refused as changed elsewhere.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new Built(4), TrackerScene.option("F_status", "Todo"));
+        final Built done = new Built(3);
+        done.state = "CLOSED";
+        scene.offBoard(done);
+        final Built outside = new Built(7);
+        outside.repository = "porelo-ai/other";
+        outside.children = List.of(TrackerScene.ref(3));
+        final GitHubGraphQl.IssueOnBoard read =
+                new GitHubGraphQl.IssueOnBoard(
+                        outside.issue(), null, List.of(), TrackerScene.END, 0, false);
+        scene.projects.byNumber.put("porelo-ai/other#7", read);
+        scene.projects.onBoard.put(TrackerScene.PROJECT_ID + " " + outside.id, read);
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final IssueRef seven = new IssueRef("other#7");
+        final Issue answered =
+                scene.tracker.read(new View.Issues(seven)).issue(seven).orElseThrow();
+
+        final List<BatchResult> written =
+                scene.tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("b"),
+                                        List.of(
+                                                Expectation.unchanged(
+                                                        seven,
+                                                        answered.version(),
+                                                        Part.Own.CHILDREN)),
+                                        List.of(
+                                                new Command.SetBlockers(
+                                                        new CommandId("s"),
+                                                        seven,
+                                                        new Members.Changed<IssueId>(
+                                                                List.of(ref(4)), List.of()))))),
+                        java.time.Duration.ofMinutes(5));
+
+        assertThat(answered.children()).as("the closed sub-issue that is no item").isEmpty();
+        assertThat(written)
+                .as("the check reads the parent at the version a read by name gave")
+                .singleElement()
+                .isInstanceOf(BatchResult.Written.class);
+    }
+
     /** Shows a closed issue of a board repository, its item archived or removed. */
     private static TrackerScene withClosed(final Path copies, final boolean archived) {
         final TrackerScene scene = new TrackerScene(copies);

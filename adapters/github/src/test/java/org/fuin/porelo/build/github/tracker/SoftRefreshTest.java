@@ -95,7 +95,11 @@ class SoftRefreshTest {
                                                         .count())));
         return new GitHubGraphQl.Look(
                 projectTime,
-                scene.projects.items.get(TrackerScene.ORG + "/1").size(),
+                // GitHub's count leaves archived items out.
+                (int)
+                        scene.projects.items.get(TrackerScene.ORG + "/1").stream()
+                                .filter(each -> !each.archived())
+                                .count(),
                 scene.projects.projects.get(TrackerScene.ORG + "/1").fields(),
                 false,
                 marks,
@@ -750,5 +754,78 @@ class SoftRefreshTest {
                 .extracting(org.fuin.porelo.issues.api.model.IssueRef::value)
                 .containsExactly("app#2");
         assertThat(refs(changes)).as("the item under its new reference").contains("lib#9");
+    }
+
+    @Test
+    void anItemArchivedTheDayTheFilterAsksForIsNoItemThoughAnotherCameInItsPlace() {
+        // Harm: an archived issue stays on the planner's board, since GitHub's count is the same
+        // and the filter names it among the day's items.
+        final TrackerScene scene = scene();
+        final ChangeToken token = whole(scene);
+        setStatus(scene, item, "Todo");
+        final List<GitHubGraphQl.ProjectItem> items =
+                scene.projects.items.get(TrackerScene.ORG + "/1");
+        final GitHubGraphQl.ProjectItem was =
+                items.stream().filter(i -> i.id().equals("ITEM_I_1")).findFirst().orElseThrow();
+        items.set(
+                items.indexOf(was),
+                new GitHubGraphQl.ProjectItem(
+                        was.id(),
+                        true,
+                        was.updatedAt(),
+                        was.issue(),
+                        was.values(),
+                        was.valuesPage(),
+                        was.valueCount()));
+        scene.projects.onBoard.put(
+                TrackerScene.PROJECT_ID + " " + item.id,
+                new GitHubGraphQl.IssueOnBoard(
+                        item.issue(), was.id(), was.values(), TrackerScene.END, 1, true));
+        final TrackerScene.Built added = new TrackerScene.Built(4);
+        scene.onBoard(added, TrackerScene.option("F_status", "Todo"));
+        scene.projects.openIds.get(TrackerScene.REPOSITORY).add("I_4");
+        scene.projects.itemTimes.put("ITEM_I_4", SET_AT);
+        scene.projects.itemUpdatedAt.put("ITEM_I_4", SET_AT);
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(changes.changed())
+                .as("the archived one as no item, the added one as an item")
+                .extracting(i -> i.ref().value(), i -> i.onBoard())
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("app#1", false),
+                        org.assertj.core.groups.Tuple.tuple("app#4", true));
+        assertThat(walks(scene)).as("no walk of every item's time").isEmpty();
+    }
+
+    @Test
+    void moreThanAHundredNewerItemsAreReadByIdInSeveralRequestsAndAllLand() {
+        // Harm: a hundred and more items moved at once are refused by GitHub as one read, or
+        // those past the first hundred keep their old column.
+        final TrackerScene scene = scene();
+        final List<TrackerScene.Built> many = new ArrayList<>();
+        for (int number = 10; number < 130; number++) {
+            final TrackerScene.Built built = new TrackerScene.Built(number);
+            many.add(built);
+            scene.onBoard(built, TrackerScene.option("F_status", "Todo"));
+            scene.projects.itemTimes.put("ITEM_" + built.id, Instant.parse("2026-12-09T10:00:00Z"));
+        }
+        final ChangeToken token = whole(scene);
+        many.forEach(built -> setStatus(scene, built, "Done"));
+
+        final Changes changes = poll(scene, token);
+
+        assertThat(changes.changed()).as("every newer item").hasSize(120);
+        assertThat(changes.changed())
+                .as("each in its new column")
+                .allMatch(i -> "Done".equals(i.column()));
+        assertThat(scene.projects.reads("issueBoard"))
+                .as("two reads by id, none of more than a hundred")
+                .hasSize(2)
+                .allSatisfy(
+                        read ->
+                                assertThat((List<?>) read.arguments().get(0))
+                                        .hasSizeLessThanOrEqualTo(100));
+        assertThat(walks(scene)).as("no walk of every item's time").isEmpty();
     }
 }

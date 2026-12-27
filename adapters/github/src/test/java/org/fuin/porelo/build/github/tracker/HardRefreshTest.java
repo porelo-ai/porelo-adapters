@@ -27,6 +27,7 @@ import org.fuin.porelo.forge.github.model.Issue;
 import org.fuin.porelo.forge.github.model.IssueDependenciesSummary;
 import org.fuin.porelo.forge.github.model.IssuePullRequest;
 import org.fuin.porelo.forge.github.model.SimpleUser;
+import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.issues.api.Progress;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
@@ -1111,5 +1112,74 @@ class HardRefreshTest {
                     .isNotEmpty()
                     .allSatisfy(call -> assertThat(call.arguments().get(3)).isEqualTo(100));
         }
+    }
+
+    @Test
+    void aLaneThatPassesTheCallsDeadlineEndsTheRefreshUnreachableAndLeavesTheCacheAsItWas() {
+        // Harm: a refresh out of time takes the board without the lists it never read, and every
+        // issue off the board is gone.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.onBoard(new TrackerScene.Built(1));
+        scene.offBoard(new TrackerScene.Built(2));
+        final Instant begun = Instant.now();
+        final Instant deadline = begun.plus(java.time.Duration.ofMinutes(5));
+        final AtomicReference<Instant> now = new AtomicReference<>(begun);
+        final Cache cache = new Cache(Cached.State.empty(), java.time.Clock.systemUTC());
+        refresh(scene, cache, now, deadline);
+        final Cached.State before = cache.state();
+        assertThat(before.issues()).as("the issue on the board and the one off it").hasSize(2);
+        final int lists = scene.rest.calls("issues").size();
+        // The range's read takes until past the deadline; the list it names is then not begun.
+        scene.projects.beforeAnswer =
+                call -> {
+                    if (call.method().equals("projectItemValues")) {
+                        now.set(deadline.plusSeconds(1));
+                    }
+                };
+
+        assertThatThrownBy(() -> refresh(scene, cache, now, deadline))
+                .as("the refresh whose time ran out while a lane read")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused ->
+                                assertThat(refused.reason())
+                                        .isEqualTo(ForgeIssuesRefused.Reason.UNREACHABLE));
+        assertThat(scene.rest.calls("issues")).as("the list never begun").hasSize(lists);
+        assertThat(cache.state()).as("what the cache holds").isEqualTo(before);
+    }
+
+    private static void refresh(
+            final TrackerScene scene,
+            final Cache cache,
+            final AtomicReference<Instant> now,
+            final Instant deadline) {
+        HardRefresh.run(
+                new org.fuin.porelo.build.github.issues.IssueCall(
+                        TrackerScene.WEB, TrackerScene.TOKEN, scene.rest, scene.projects, deadline),
+                new org.fuin.porelo.build.github.issues.Pace(
+                        telling(now), org.fuin.porelo.wire.LimitFactors.DEFAULT),
+                org.fuin.porelo.build.github.issues.References.project(TrackerScene.BOARD.value()),
+                cache,
+                read -> {});
+    }
+
+    /** {@return a clock that tells the time held} */
+    private static java.time.Clock telling(final AtomicReference<Instant> now) {
+        return new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(final java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
     }
 }

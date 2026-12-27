@@ -1171,6 +1171,7 @@ class BoardEventsTest {
         assertThat(walked())
                 .as("item pages read by the filter")
                 .isLessThanOrEqualTo(onBoard ? 2 : 0);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         // At most the commented issue is read by name, which proves its version stands.
         assertThat(polled.getOrDefault(BY_NUMBER, 0) + polled.getOrDefault(BY_ID, 0))
                 .as("issues read by name")
@@ -1213,6 +1214,7 @@ class BoardEventsTest {
         assertThat(walked())
                 .as("item pages read by the filter after the restart")
                 .isLessThanOrEqualTo(2);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
         // Every poll reads the board's fields once, a restarted adapter's first poll too.
         assertThat(kinds().getOrDefault(FIELDS_READ, 0))
@@ -1418,6 +1420,7 @@ class BoardEventsTest {
         assertThat(walked())
                 .as("item pages read by the filter after both writes")
                 .isLessThanOrEqualTo(2);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
         assertThat(pagesAnew())
                 .as("REST item pages answered anew: at most the one holding the moved issue")
@@ -1453,6 +1456,7 @@ class BoardEventsTest {
                 .containsExactly(seen(added));
         // An add moves the project and the new item: the filter finds it, asked at most twice.
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
     }
 
@@ -1473,6 +1477,7 @@ class BoardEventsTest {
                 .as("pages of the repository's list since its newest time")
                 .isEqualTo(1);
         assertThat(walked()).as("item pages read by the filter").isBetween(1, 2);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         assertThat(kinds().getOrDefault(ITEM_PAGES, 0)).as("no item page with values").isZero();
     }
 
@@ -2387,6 +2392,7 @@ class BoardEventsTest {
                 .as("repository lists read once the board settled: only those written")
                 .isSubsetOf(written);
         assertThat(walked()).as("filter pages read once the board settled").isLessThanOrEqualTo(1);
+        assertThat(wholePages).as("pages of every item's time").hasValue(0);
         assertThat(pagesAnew()).as("REST item pages read once the board settled").isZero();
         assertThat(total())
                 .as("requests of the poll once the board settled")

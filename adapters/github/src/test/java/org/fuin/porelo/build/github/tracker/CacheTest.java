@@ -18,6 +18,8 @@ import org.fuin.porelo.issues.api.view.IssueSet;
 import org.fuin.porelo.issues.api.view.Related;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The cache's times and answers: a change that enters the cache after an answer is never lost to
@@ -926,5 +928,120 @@ class CacheTest {
         assertThat(cache.childrenOf("B"))
                 .as("a child given its parent after an answer is found as its child")
                 .containsExactly("C");
+    }
+
+    /** An issue at a time, with a parent and blockers. */
+    private static Cached.Issue linked(
+            final Cached.Issue issue,
+            final String updatedAt,
+            final @Nullable String parent,
+            final List<String> blockedBy) {
+        return new Cached.Issue(
+                issue.id(),
+                issue.repository(),
+                issue.number(),
+                issue.databaseId(),
+                issue.url(),
+                issue.title(),
+                issue.body(),
+                issue.state(),
+                issue.stateReason(),
+                issue.type(),
+                issue.labels(),
+                issue.assignees(),
+                issue.author(),
+                issue.authorStanding(),
+                updatedAt,
+                issue.createdAt(),
+                issue.closedAt(),
+                issue.comments(),
+                issue.own(),
+                parent,
+                blockedBy,
+                issue.children(),
+                issue.subIssues(),
+                issue.blockers(),
+                issue.outside(),
+                issue.at());
+    }
+
+    /** A cache holding the issues given, A and those named being items. */
+    private static Cache holding(
+            final Clock clock, final List<Cached.Issue> issues, final List<String> items) {
+        final Cache cache = new Cache(Cached.State.empty(), clock);
+        cache.hardRefresh(
+                "P1",
+                "2026-12-09T10:00:00Z",
+                FIELDS,
+                List.of(),
+                List.of(new Cached.Repository("acme/app", 2, "2026-12-09T10:00:00Z")),
+                issues,
+                items.stream().map(id -> item(id, "Todo")).toList());
+        return cache;
+    }
+
+    private static Issue told(final Changes changes, final String ref) {
+        return changes.changed().stream()
+                .filter(each -> each.ref().value().equals(ref))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(ref + " not told in " + changes.changed()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aClosedSubIssueWhoseItemComesBackIsToldWithItsParent(final boolean archived) {
+        // Harm: a story shows without a sub-issue that is on the board again, and a save of its
+        // sub-issues then drops it.
+        final Clock clock = new Clock();
+        final Cached.Issue child =
+                linked(issue("C", 3, "closed"), "2026-12-09T10:00:00Z", "A", List.of());
+        final Cache cache =
+                holding(clock, List.of(issue("A", 1, "open"), child), List.of("A", "C"));
+        final Cached.Item live = item("C", "Todo");
+        if (archived) {
+            cache.putItem(new Cached.Item(live.id(), "C", true, live.updatedAt(), live.values()));
+        } else {
+            cache.dropItem("C");
+        }
+        final BoardContent without = cache.board();
+        clock.millis.addAndGet(10);
+
+        cache.putItem(
+                new Cached.Item(live.id(), "C", false, "2026-12-09T12:00:00Z", live.values()));
+
+        assertThat(without.issues().getFirst().children())
+                .as("the parent's sub-issues while the closed one is no item")
+                .isEmpty();
+        assertThat(told(cache.changedSince(without.token()), "acme/app#1").children())
+                .as("the parent's sub-issues once the item is back")
+                .containsExactly(new IssueRef("acme/app#3"));
+    }
+
+    @Test
+    void anIssueBlockedByOneThatClosesWhileItIsNoItemIsToldWithoutIt() {
+        // Harm: an issue goes on showing as blocked by an issue that is done.
+        final Clock clock = new Clock();
+        final Cache cache =
+                holding(
+                        clock,
+                        List.of(
+                                linked(
+                                        issue("A", 1, "open"),
+                                        "2026-12-09T10:00:00Z",
+                                        null,
+                                        List.of("B")),
+                                issue("B", 2, "open")),
+                        List.of("A"));
+        final BoardContent before = cache.board();
+        clock.millis.addAndGet(10);
+
+        cache.put(linked(issue("B", 2, "closed"), "2026-12-09T12:00:00Z", null, List.of()), null);
+
+        assertThat(before.issues().getFirst().blockedBy())
+                .as("the blockers while the other is open")
+                .containsExactly(new IssueRef("acme/app#2"));
+        assertThat(told(cache.changedSince(before.token()), "acme/app#1").blockedBy())
+                .as("the blockers once the other is closed and no item")
+                .isEmpty();
     }
 }

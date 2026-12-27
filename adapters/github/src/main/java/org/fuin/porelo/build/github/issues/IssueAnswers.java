@@ -20,6 +20,7 @@ import org.fuin.porelo.forge.github.model.IssueFieldValue;
 import org.fuin.porelo.forge.github.model.SimpleUser;
 import org.fuin.porelo.issues.api.BoardField;
 import org.fuin.porelo.issues.api.TrackerIssue;
+import org.fuin.porelo.issues.api.model.Field;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -219,10 +220,14 @@ final class IssueAnswers {
         }
         final Map<String, String> fields = new LinkedHashMap<>(values);
         final Map<String, String> own = new LinkedHashMap<>();
+        final Map<String, Field.Kind> kinds = new LinkedHashMap<>();
         if (rest != null) {
             own.putAll(rest.fields());
         } else {
-            issue.fieldOptions().forEach(option -> own.put(option.field(), option.option()));
+            for (final GitHubGraphQl.IssueFieldOption option : issue.fieldOptions()) {
+                own.put(option.field(), option.option());
+                kinds.put(option.field(), Field.Kind.SELECT);
+            }
         }
         own.forEach(
                 (name, text) -> {
@@ -262,6 +267,7 @@ final class IssueAnswers {
                 whole.labels(),
                 rest != null ? rest.assignees() : List.copyOf(issue.assignees()),
                 fields,
+                kinds,
                 whole.parent(),
                 children,
                 blockedBy,

@@ -1,0 +1,2 @@
+title: "A choice of an organization's field, such as Priority, has the same kind and so the same version from every read, so a write guarding that field is no longer refused as changed elsewhere."
+type: fixed

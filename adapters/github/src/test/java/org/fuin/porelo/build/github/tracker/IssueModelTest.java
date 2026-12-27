@@ -43,6 +43,7 @@ class IssueModelTest {
                 List.of("bug"),
                 List.of("ann"),
                 fields,
+                Map.of(),
                 null,
                 List.of(),
                 List.of(),

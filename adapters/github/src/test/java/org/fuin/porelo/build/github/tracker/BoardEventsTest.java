@@ -59,6 +59,7 @@ import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
 import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.command.Expectation;
 import org.fuin.porelo.issues.api.command.Members;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
@@ -71,6 +72,7 @@ import org.fuin.porelo.issues.api.model.IssueId;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.model.LocalId;
+import org.fuin.porelo.issues.api.model.Part;
 import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
@@ -1514,6 +1516,41 @@ class BoardEventsTest {
         assertThat(told(second, made).title())
                 .as("the title changed at GitHub")
                 .isEqualTo("Titled at GitHub");
+    }
+
+    @Test
+    void anIssueMadeWithAPriorityAndThenReadByNameIsWrittenWithItsPriorityGuarded() {
+        // Harm: a second save of an issue just made is refused as changed elsewhere on its
+        // Priority, though nobody touched it.
+        final BoardContent whole = whole();
+        final IssueRef made = madeWithPriority(whole, openOnBoard(whole, 0).scope().value());
+
+        final Issue named = tracker.read(new View.Issues(made)).issue(made).orElseThrow();
+        poll(whole.token());
+        final Issue held = cached(made).orElseThrow();
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("second"),
+                                        List.of(
+                                                Expectation.unchanged(
+                                                        made,
+                                                        named.version(),
+                                                        new Part.BoardField(
+                                                                new FieldName("Priority")))),
+                                        List.of(
+                                                new Command.SetTitle(
+                                                        new CommandId("t"), made, "Made anew")))),
+                        Duration.ofMinutes(5));
+
+        assertThat(named.fields())
+                .as("the fields read by name")
+                .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
+        assertThat(named.version()).as("one version in both").isEqualTo(held.version());
+        assertThat(commands(written))
+                .as("the write guarding Priority")
+                .allMatch(each -> each instanceof CommandResult.Done);
     }
 
     @Test

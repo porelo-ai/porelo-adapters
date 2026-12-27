@@ -70,7 +70,11 @@ final class IssueModel {
             if (name.equals(board.column())) {
                 column = value.getValue();
             } else {
-                fields.put(name, typed(name, value.getValue(), board.kinds().get(name)));
+                // The issue's own field says its kind, whatever definitions were read before.
+                final Field.@Nullable Kind own = read.fieldKinds().get(value.getKey());
+                fields.put(
+                        name,
+                        typed(name, value.getValue(), own != null ? own : board.kinds().get(name)));
             }
         }
         final Map<FieldName, Instant> set = new LinkedHashMap<>();

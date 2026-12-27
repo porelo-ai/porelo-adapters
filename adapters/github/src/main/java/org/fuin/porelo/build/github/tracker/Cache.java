@@ -17,6 +17,7 @@ import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.issues.api.BoardField;
 import org.fuin.porelo.issues.api.TrackerIssue;
 import org.fuin.porelo.issues.api.model.ChangeToken;
+import org.fuin.porelo.issues.api.model.Field;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.model.Schema;
@@ -677,6 +678,7 @@ final class Cache {
                 read.labels(),
                 read.assignees(),
                 read.fields(),
+                read.fieldKinds(),
                 read.parent(),
                 children,
                 blockedBy,
@@ -2039,6 +2041,7 @@ final class Cache {
     private TrackerIssue tracked(final Cached.Issue issue, final Cached.@Nullable Item item) {
         final Map<String, String> values = new LinkedHashMap<>();
         final Map<String, String> set = new LinkedHashMap<>();
+        final Map<String, Field.Kind> kinds = new LinkedHashMap<>();
         if (item != null) {
             final Map<String, Cached.Field> byId = fieldsById();
             for (final Cached.Value value : item.values()) {
@@ -2057,6 +2060,10 @@ final class Cache {
             final @Nullable String text = own.text();
             if (text != null && !"MULTI_SELECT".equals(own.dataType())) {
                 values.put(own.name(), text);
+                final BoardField.@Nullable Kind kind = kind(own.dataType());
+                if (kind != null) {
+                    kinds.put(own.name(), Schemas.kind(kind));
+                }
                 // The issue's own value stands for the board's, so the board's time is not its.
                 set.remove(own.name());
             }
@@ -2108,6 +2115,7 @@ final class Cache {
                 issue.labels(),
                 issue.assignees(),
                 values,
+                kinds,
                 parent == null ? null : parent.reference(),
                 children,
                 blockedBy,

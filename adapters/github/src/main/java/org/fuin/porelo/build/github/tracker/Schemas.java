@@ -209,7 +209,8 @@ final class Schemas {
         return seen.stream().map(ScopeRef::new).toList();
     }
 
-    private static Field.Kind kind(final BoardField.Kind kind) {
+    /** {@return the interface's kind of a board field's} */
+    static Field.Kind kind(final BoardField.Kind kind) {
         return switch (kind) {
             case TEXT -> Field.Kind.TEXT;
             case NUMBER -> Field.Kind.NUMBER;

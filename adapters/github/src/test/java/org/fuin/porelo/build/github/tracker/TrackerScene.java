@@ -344,6 +344,9 @@ final class TrackerScene {
         /** The organization's issue field values the issue holds, as GitHub's REST lists them. */
         List<org.fuin.porelo.forge.github.model.IssueFieldValue> own = List.of();
 
+        /** The options of those that are selects, as GitHub's GraphQL reads show them. */
+        List<GitHubGraphQl.IssueFieldOption> options = List.of();
+
         Built(final int number) {
             this.id = "I_" + number;
             this.number = number;
@@ -373,7 +376,7 @@ final class TrackerScene {
                     END,
                     type,
                     null,
-                    List.of(),
+                    options,
                     labels.size(),
                     assignees,
                     "alice",

@@ -2,6 +2,7 @@ package org.fuin.porelo.issues.api;
 
 import java.util.List;
 import java.util.Map;
+import org.fuin.porelo.issues.api.model.Field;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -17,6 +18,8 @@ import org.jspecify.annotations.Nullable;
  * @param labels Its labels, in the tracker's order.
  * @param assignees The logins it is assigned to, in the tracker's order.
  * @param fields Its other values by their name at the tracker or on the board, each as text.
+ * @param fieldKinds The kinds of those of them that are the issue's own and not a board's, by the
+ *     same name; one left out is of the kind the board's field has.
  * @param parent The reference of the issue it is a sub-issue of; {@code null} for none.
  * @param children The references of its sub-issues, in the tracker's order.
  * @param blockedBy The references of the issues it waits for.
@@ -46,6 +49,7 @@ public record TrackerIssue(
         List<String> labels,
         List<String> assignees,
         Map<String, String> fields,
+        Map<String, Field.Kind> fieldKinds,
         @Nullable String parent,
         List<String> children,
         List<String> blockedBy,
@@ -87,6 +91,7 @@ public record TrackerIssue(
      * @param labels The labels.
      * @param assignees The assignees.
      * @param fields The fields.
+     * @param fieldKinds The kinds of the issue's own fields.
      * @param parent The parent, or {@code null}.
      * @param children The children.
      * @param blockedBy The issues it waits for.
@@ -117,6 +122,7 @@ public record TrackerIssue(
         labels = Answers.list(labels, "labels");
         assignees = Answers.list(assignees, "assignees");
         fields = Map.copyOf(fields);
+        fieldKinds = Map.copyOf(fieldKinds);
         children = Answers.list(children, "children");
         blockedBy = Answers.list(blockedBy, "blockedBy");
     }

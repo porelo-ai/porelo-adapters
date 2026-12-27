@@ -5,8 +5,11 @@ import static org.fuin.porelo.build.github.tracker.TrackerScene.REPOSITORY;
 
 import java.nio.file.Path;
 import java.util.List;
+import org.fuin.porelo.build.github.Models;
 import org.fuin.porelo.build.github.tracker.TrackerScene.Built;
 import org.fuin.porelo.forge.github.GitHubGraphQl;
+import org.fuin.porelo.forge.github.model.IssueFieldValue;
+import org.fuin.porelo.forge.github.model.IssueFieldValueSingleSelectOption;
 import org.fuin.porelo.issues.api.Progress;
 import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
@@ -15,6 +18,8 @@ import org.fuin.porelo.issues.api.command.Expectation;
 import org.fuin.porelo.issues.api.command.Members;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.FieldValue;
 import org.fuin.porelo.issues.api.model.Issue;
 import org.fuin.porelo.issues.api.model.IssueId;
 import org.fuin.porelo.issues.api.model.IssueRef;
@@ -307,6 +312,106 @@ class SameVersionTest {
                 .as("the check reads the parent at the version a read by name gave")
                 .singleElement()
                 .isInstanceOf(BatchResult.Written.class);
+    }
+
+    private static final FieldName PRIORITY = new FieldName("Priority");
+
+    /** An issue holding the organization's Priority High, as REST and GraphQL each show it. */
+    private static Built withPriority(final int number) {
+        final Built built = new Built(number);
+        built.own =
+                List.of(
+                        Models.of(
+                                IssueFieldValue.class,
+                                "issueFieldId",
+                                31L,
+                                "issueFieldName",
+                                "Priority",
+                                "dataType",
+                                IssueFieldValue.DataTypeEnum.SINGLE_SELECT,
+                                "value",
+                                "High",
+                                "singleSelectOption",
+                                Models.of(
+                                        IssueFieldValueSingleSelectOption.class,
+                                        "id",
+                                        2L,
+                                        "name",
+                                        "High")));
+        built.options = List.of(new GitHubGraphQl.IssueFieldOption("Priority", "High"));
+        return built;
+    }
+
+    @Test
+    void anOrganizationsPriorityHasOneKindFromAReadFromGitHubAndFromTheCache() {
+        // Harm: a write guarding Priority with the version a read by name gave is refused as
+        // changed elsewhere, though nobody changed it.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.rest.issueFieldsHeld.add(IssueCases.priority());
+        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        scene.onBoard(withPriority(7), TrackerScene.option("F_status", "Todo"));
+
+        final Issue named = scene.tracker.read(new View.Issues(ref(7))).issue(ref(7)).orElseThrow();
+        scene.tracker.read(new View.Reload());
+        final Issue held =
+                scene.tracker.read(new View.WholeBoard()).issues().stream()
+                        .filter(issue -> issue.ref().equals(ref(7)))
+                        .findFirst()
+                        .orElseThrow();
+        final List<BatchResult> written = guardingPriority(scene, named);
+
+        assertThat(named.fields().get(PRIORITY))
+                .as("Priority as read from GitHub")
+                .isEqualTo(new FieldValue.Option("High"));
+        assertThat(held.fields().get(PRIORITY))
+                .as("Priority as the cache answers it")
+                .isEqualTo(new FieldValue.Option("High"));
+        assertThat(named.version()).as("one version in both").isEqualTo(held.version());
+        assertThat(written)
+                .as("a write guarding Priority with the version of the read by name")
+                .singleElement()
+                .isInstanceOf(BatchResult.Written.class);
+    }
+
+    @Test
+    void anOrganizationsPriorityKeepsItsKindOnAnIssueWhoseClosedLinksAreLeftOut() {
+        // Harm: an issue made anew without its closed sub-issue or blocker loses the kind of its
+        // Priority again, and a write guarding it is refused.
+        final TrackerScene scene = new TrackerScene(copies);
+        scene.rest.issueFieldsHeld.add(IssueCases.priority());
+        scene.onBoard(new Built(1), TrackerScene.option("F_status", "Todo"));
+        final Built done = new Built(3);
+        done.state = "CLOSED";
+        scene.offBoard(done);
+        scene.tracker.read(new View.WholeBoard(), Progress.NONE);
+        final Built waiting = withPriority(7);
+        waiting.blockedBy = List.of(TrackerScene.ref(3));
+        scene.onBoard(waiting, TrackerScene.option("F_status", "Todo"));
+
+        final Issue named = scene.tracker.read(new View.Issues(ref(7))).issue(ref(7)).orElseThrow();
+
+        assertThat(named.blockedBy()).as("the closed blocker that is no item").isEmpty();
+        assertThat(named.fields().get(PRIORITY))
+                .as("Priority as read from GitHub")
+                .isEqualTo(new FieldValue.Option("High"));
+    }
+
+    /** Moves an issue, expecting its Priority as the version given with it has it. */
+    private static List<BatchResult> guardingPriority(final TrackerScene scene, final Issue seen) {
+        return scene.tracker.execute(
+                List.of(
+                        new Batch(
+                                new BatchId("b"),
+                                List.of(
+                                        Expectation.unchanged(
+                                                seen.ref(),
+                                                seen.version(),
+                                                new Part.BoardField(PRIORITY))),
+                                List.of(
+                                        new Command.SetTitle(
+                                                new CommandId("s"), seen.ref(), "Read it anew")))),
+                java.time.Duration.ofMinutes(5));
     }
 
     /** Shows a closed issue of a board repository, its item archived or removed. */

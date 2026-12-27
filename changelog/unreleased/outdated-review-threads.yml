@@ -1,0 +1,2 @@
+title: "The GitHub adapter carries a pull request's review threads whose lines changed since they were written, with their replies, marked outdated with their original lines and commit, instead of leaving them out."
+type: changed

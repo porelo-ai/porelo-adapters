@@ -94,6 +94,21 @@ class ReviewPageTest {
     }
 
     @Test
+    void aThreadThatBecomesOutdatedBeforeTheCursorKeepsEveryLaterPagePartial() {
+        // Harm: a walk ends complete with one thread marked outdated in one part and as said of
+        // today's lines in the other.
+        final List<ObjectNode> results = copies(250, "short");
+        final ReviewPage.Page first = page(results, true, null);
+        ((ObjectNode) results.get(3).get("properties")).put("porelo/outdated", true);
+
+        final ReviewPage.Page second = page(results, true, first.cursor());
+        final ReviewPage.Page third = page(results, true, second.cursor());
+
+        assertThat(List.of(completeness(second), completeness(third)))
+                .containsExactly("partial", "partial");
+    }
+
+    @Test
     void aPageStopsBeforeOneMebibyte() {
         final List<ObjectNode> results = copies(100, "{{".repeat(8_000));
 
@@ -155,6 +170,7 @@ class ReviewPageTest {
                                 new ProfileResult.Comment(
                                         1, "x", 7, "fixture-reviewer", Instant.EPOCH),
                                 new ProfileResult.Anchor("doc/a.md", 1, 2, "new"),
+                                null,
                                 "1",
                                 false,
                                 false));

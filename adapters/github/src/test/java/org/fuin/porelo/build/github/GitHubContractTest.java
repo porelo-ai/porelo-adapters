@@ -63,6 +63,7 @@ class GitHubContractTest extends AdapterContract {
                     "pull-request-origin",
                     "reply",
                     "reply-lost-answer",
+                    "reply-outdated",
                     "reply-unknown-thread",
                     "resolve-already-resolved",
                     "resolve-lost-answer",
@@ -169,6 +170,7 @@ class GitHubContractTest extends AdapterContract {
             case "reachable", "reachable-search" -> ServiceValues.NONE.outcome("named");
             case "comments-span" -> PULLS.outcome("lines");
             case "comments-outside-profile" -> PULLS.outcome("left-out");
+            case "comments-outdated" -> PULLS.outcome("marked");
             case "post-lines" -> PULLS.outcome("written");
             case "sign-in", "sign-in-no-client" ->
                     ServiceValues.of(Map.of("authorization", "login/device/code", "scopes", ""))

@@ -71,7 +71,13 @@ class ProfileResultTest {
     void aCommentBecomesAResultWithItsThreadAndAccount() {
         final var result =
                 ProfileResult.of(
-                        HOST, comment("Use it.", "fixture-reviewer"), ANCHOR, "77", true, true);
+                        HOST,
+                        comment("Use it.", "fixture-reviewer"),
+                        ANCHOR,
+                        null,
+                        "77",
+                        true,
+                        true);
 
         assertThat(result).as("the profile carries it").isNotNull();
         assertThat(result.get("guid").asText())
@@ -92,7 +98,13 @@ class ProfileResultTest {
     void aCommentWhoseTextOrAuthorCannotBeShownIsNoResult() {
         assertThat(
                         ProfileResult.of(
-                                HOST, comment(" ", "fixture-reviewer"), ANCHOR, "77", false, false))
+                                HOST,
+                                comment(" ", "fixture-reviewer"),
+                                ANCHOR,
+                                null,
+                                "77",
+                                false,
+                                false))
                 .as("a blank text")
                 .isNull();
         assertThat(
@@ -100,6 +112,7 @@ class ProfileResultTest {
                                 HOST,
                                 comment("Use it.", "a" + TestSupport.OVERRIDE + "b"),
                                 ANCHOR,
+                                null,
                                 "77",
                                 false,
                                 false))

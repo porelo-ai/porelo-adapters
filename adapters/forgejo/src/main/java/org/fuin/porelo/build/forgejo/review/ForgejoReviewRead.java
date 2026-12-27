@@ -150,6 +150,8 @@ public final class ForgejoReviewRead {
                         user.login(),
                         createdAt.toInstant()),
                 anchor,
+                // Forgejo's API does not say that a thread is outdated.
+                null,
                 threadId,
                 resolved,
                 reply);

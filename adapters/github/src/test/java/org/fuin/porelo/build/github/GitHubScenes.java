@@ -571,6 +571,7 @@ public final class GitHubScenes {
                 conversation.strands.add(
                         Conversations.strand("PRRT_file", false, "README.md", "RIGHT", file));
             }
+            case "comments-outdated", "reply-outdated" -> conversation.outdate("PRRT_1");
             case "post-lost-answer" ->
                     rest.failing.put(
                             "createReviewComment",

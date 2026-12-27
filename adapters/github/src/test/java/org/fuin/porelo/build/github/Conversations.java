@@ -18,6 +18,9 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Conversations {
 
+    /** The commit every comment here was written against. */
+    public static final String WRITTEN_AT = "1c5a9f0e2b7d4c6a8e3f5b1d9c7a2e4f6b8d0a13";
+
     /** One line comment, as both interfaces name it. */
     public static final class Note {
         /** Its REST id. */
@@ -31,6 +34,15 @@ public final class Conversations {
 
         /** The span's last line, or {@code null} when GitHub places it on none. */
         public @Nullable Integer line;
+
+        /** The first line it was written on, or {@code null} for the one GitHub places it on. */
+        public @Nullable Integer originalStartLine;
+
+        /** The last line it was written on, or {@code null} for the one GitHub places it on. */
+        public @Nullable Integer originalLine;
+
+        /** The commit it was written against. */
+        public @Nullable String originalCommit = WRITTEN_AT;
 
         /** {@code LEFT} or {@code RIGHT}. */
         public @Nullable String side;
@@ -73,11 +85,13 @@ public final class Conversations {
                     "startLine",
                     startLine,
                     "originalStartLine",
-                    startLine,
+                    originalStartLine == null ? startLine : originalStartLine,
                     "line",
                     line,
                     "originalLine",
-                    line,
+                    originalLine == null ? line : originalLine,
+                    "originalCommitId",
+                    originalCommit,
                     "side",
                     side == null ? null : PullRequestReviewComment.SideEnum.valueOf(side),
                     "startSide",
@@ -216,6 +230,23 @@ public final class Conversations {
      */
     public Strand strand(final String id) {
         return strands.stream().filter(s -> s.id.equals(id)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Makes a later push change a thread's lines: GitHub marks it outdated and places its comments
+     * on no line, and they keep the lines they were written on.
+     *
+     * @param id The thread's node id.
+     */
+    public void outdate(final String id) {
+        final Strand strand = strand(id);
+        strand.outdated = true;
+        for (final Note note : strand.notes) {
+            note.originalStartLine = note.startLine;
+            note.originalLine = note.line;
+            note.startLine = null;
+            note.line = null;
+        }
     }
 
     /** Returns the line comments as the REST interface lists them. */

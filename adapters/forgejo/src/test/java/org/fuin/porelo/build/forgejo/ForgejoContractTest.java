@@ -64,6 +64,7 @@ class ForgejoContractTest extends AdapterContract {
                     "pull-request-origin",
                     "reply",
                     "reply-lost-answer",
+                    "reply-outdated",
                     "reply-unknown-thread",
                     "resolve-already-resolved",
                     "resolve-lost-answer",
@@ -151,6 +152,8 @@ class ForgejoContractTest extends AdapterContract {
             case "reachable", "reachable-search" -> ServiceValues.NONE.outcome("absent");
             case "comments-span" -> PULLS.outcome("last-line");
             case "comments-outside-profile" -> PULLS.outcome("held");
+            // Forgejo's conversion marks no thread outdated.
+            case "comments-outdated" -> PULLS.outcome("unmarked");
             case "post-lines" -> PULLS.outcome("one-line");
             case "sign-in", "sign-in-no-client" ->
                     ServiceValues.of(

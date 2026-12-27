@@ -172,12 +172,12 @@ class GitHubReviewTest {
     }
 
     @Test
-    void anOutdatedThreadIsLeftOutWithoutMakingThePagePartial() {
-        conversation.strand("PRRT_1").outdated = true;
+    void anOutdatedThreadIsOnThePageAndThePageComplete() {
+        conversation.outdate("PRRT_1");
 
         final ConversationPage page = reader().comments(ACCESS, PULL, null);
 
-        assertThat(results(page)).hasSize(3);
+        assertThat(results(page)).hasSize(5);
         assertThat(completeness(page)).isEqualTo("complete");
     }
 

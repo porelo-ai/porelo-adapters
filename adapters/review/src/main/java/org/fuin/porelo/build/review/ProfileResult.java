@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,7 +25,13 @@ public final class ProfileResult {
     /** A line region spans at most this many lines. */
     public static final int REGION_LIMIT = 100;
 
+    /** A full commit ID, as the profile takes it. */
+    private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
+
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
+
+    /** The property of a result whose lines changed since it was written. */
+    static final String OUTDATED = "porelo/outdated";
 
     private ProfileResult() {}
 
@@ -83,7 +90,9 @@ public final class ProfileResult {
      *
      * @param forgeHost The forge's web host, which the result's {@code guid} is made from.
      * @param comment The comment.
-     * @param anchor Where its thread stands.
+     * @param anchor Where its thread stands; for an outdated thread, where it was written.
+     * @param writtenOn The commit an outdated thread was written on, which its lines are counted
+     *     in, or {@code null} when the thread is not outdated.
      * @param threadId The thread's ID, its root comment's.
      * @param resolved Whether the forge shows the thread resolved.
      * @param reply Whether the comment answers the thread's root.
@@ -93,12 +102,16 @@ public final class ProfileResult {
             String forgeHost,
             Comment comment,
             Anchor anchor,
+            @Nullable String writtenOn,
             String threadId,
             boolean resolved,
             boolean reply) {
         final String text = message(comment.body());
         final String name = comment.accountName();
         if (text == null || comment.accountId() < 1 || name == null || !isName(name)) {
+            return null;
+        }
+        if (writtenOn != null && !COMMIT.matcher(writtenOn).matches()) {
             return null;
         }
         final ObjectNode result = NODES.objectNode();
@@ -118,6 +131,10 @@ public final class ProfileResult {
             properties.put("porelo/replyTo", threadId);
         }
         properties.put("porelo/threadState", resolved ? "resolved" : "open");
+        if (writtenOn != null) {
+            properties.put(OUTDATED, true);
+            properties.put("porelo/originalRevisionId", writtenOn);
+        }
         properties.put("porelo/sourceKind", "forge-account");
         properties.put("porelo/forgeAccountId", Long.toString(comment.accountId()));
         properties.put("porelo/forgeAccountName", name);

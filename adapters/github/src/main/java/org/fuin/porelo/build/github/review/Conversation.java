@@ -16,8 +16,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Converts a pull request's line comments and their replies, as GitHub answers them, to results of
  * Porelo's review profile 2. A thread is named by its root comment's REST ID; each comment and each
- * reply is a result of its own, produced by the GitHub account that wrote it. A thread GitHub no
- * longer places on lines, and a file comment, are left out, as the profile has no anchor for them;
+ * reply is a result of its own, produced by the GitHub account that wrote it. An outdated thread,
+ * whose lines changed since it was written, is marked so on every item and stands on the lines and
+ * commit its root was written on. A file comment is left out, as the profile has no anchor for it;
  * so is a comment of the reading account's own review not yet submitted. A comment the profile
  * cannot carry is held: counted, left out, and the read is not complete.
  */
@@ -101,7 +102,7 @@ public final class Conversation {
                     seen.add(id);
                 }
             }
-            if (comments.isEmpty() || leftOut(thread, comments.get(0))) {
+            if (comments.isEmpty() || file(comments.get(0))) {
                 continue;
             }
             final List<ObjectNode> converted = thread(forgeHost, thread, comments);
@@ -109,7 +110,7 @@ public final class Conversation {
             results.addAll(converted);
         }
         for (final PullRequestReviewComment comment : answers.comments()) {
-            if (!seen.contains(comment.id()) && comment.line() != null && !file(comment)) {
+            if (!seen.contains(comment.id()) && !file(comment)) {
                 held++;
             }
         }
@@ -124,11 +125,6 @@ public final class Conversation {
         return "PENDING".equals(comment.state());
     }
 
-    /** A thread the profile has no anchor for: one GitHub no longer places, or on a file. */
-    private static boolean leftOut(Thread thread, PullRequestReviewComment root) {
-        return Boolean.TRUE.equals(thread.thread().isOutdated()) || file(root);
-    }
-
     private static boolean file(PullRequestReviewComment comment) {
         return comment.subjectType() == PullRequestReviewComment.SubjectTypeEnum.FILE;
     }
@@ -137,10 +133,13 @@ public final class Conversation {
     private static List<ObjectNode> thread(
             String forgeHost, Thread thread, List<PullRequestReviewComment> comments) {
         final PullRequestReviewComment root = comments.get(0);
-        final ProfileResult.Anchor anchor = root.inReplyToId() == null ? anchor(root) : null;
+        final boolean outdated = Boolean.TRUE.equals(thread.thread().isOutdated());
+        final ProfileResult.Anchor anchor =
+                root.inReplyToId() == null ? anchor(root, outdated) : null;
         if (anchor == null) {
             return List.of();
         }
+        final String writtenOn = outdated ? root.originalCommitId() : null;
         final String threadId = Long.toString(root.id());
         final boolean resolved = Boolean.TRUE.equals(thread.thread().isResolved());
         final List<ObjectNode> out = new ArrayList<>();
@@ -149,7 +148,8 @@ public final class Conversation {
             if (reply && !Long.valueOf(root.id()).equals(comment.inReplyToId())) {
                 continue;
             }
-            final ObjectNode result = result(forgeHost, comment, anchor, threadId, resolved, reply);
+            final ObjectNode result =
+                    result(forgeHost, comment, anchor, writtenOn, threadId, resolved, reply);
             if (result == null) {
                 if (!reply) {
                     return List.of();
@@ -165,6 +165,7 @@ public final class Conversation {
             String forgeHost,
             PullRequestReviewComment comment,
             ProfileResult.Anchor anchor,
+            @Nullable String writtenOn,
             String threadId,
             boolean resolved,
             boolean reply) {
@@ -181,28 +182,34 @@ public final class Conversation {
                         user.login(),
                         comment.createdAt().toInstant()),
                 anchor,
+                writtenOn,
                 threadId,
                 resolved,
                 reply);
     }
 
-    /** Where a thread stands, or {@code null} when the profile has no anchor for its lines. */
-    private static ProfileResult.@Nullable Anchor anchor(PullRequestReviewComment root) {
-        final Integer line = root.line();
+    /**
+     * Where a thread stands, or for an outdated one where it was written, and {@code null} when the
+     * profile has no anchor for its lines.
+     */
+    private static ProfileResult.@Nullable Anchor anchor(
+            PullRequestReviewComment root, boolean outdated) {
+        final Integer line = outdated ? root.originalLine() : root.line();
+        final Integer startLine = outdated ? root.originalStartLine() : root.startLine();
         final PullRequestReviewComment.SideEnum side = root.side();
         if (line == null || side == null) {
             return null;
         }
         // A span starting on the other side has no one side the profile could name.
         final PullRequestReviewComment.StartSideEnum startSide = root.startSide();
-        if (root.startLine() != null
+        if (startLine != null
                 && startSide != null
                 && !startSide.getValue().equals(side.getValue())) {
             return null;
         }
         return ProfileResult.Anchor.of(
                 root.path(),
-                root.startLine() == null ? line : root.startLine(),
+                startLine == null ? line : startLine,
                 line,
                 side != PullRequestReviewComment.SideEnum.LEFT);
     }

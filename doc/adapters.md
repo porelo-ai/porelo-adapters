@@ -272,8 +272,13 @@ What it never does and what it leaves out:
 
 - **Resolving is the only state of a thread it changes**: it never approves, requests changes, reopens a thread or
   merges; `approve` and `merge` are answered `NotSupported`.
-- **Left out, with the page saying `partial`**: what profile 2 cannot carry, namely a comment on a file or an
-  outdated line, a span over 100 lines, a text over 8192 bytes or with a character the profile refuses.
+- **An outdated thread**, one whose lines changed since it was written, is carried with its replies and its resolved
+  state, each result marked `porelo/outdated`. Its lines and `porelo/originalRevisionId` are the ones its first comment
+  was written on, never today's. A reply to it goes into the thread like any other.
+- **Left out, the page still `complete`**: a comment on a whole file, which profile 2 has no place for.
+- **Held, with the page saying `partial`**: every other comment that cannot be carried whole, such as a span over 100
+  lines, a text over 8192 bytes or with a character the profile refuses, an outdated thread without usable original
+  lines or commit, or a comment GitHub lists that no thread names.
 - **Refused with `NotInProfile` before any call**: a submission asking for what GitHub cannot write, such as a
   general comment, and one that names threads to resolve or carries a judgment. A thread is resolved only when
   Porelo asks for that thread, and a judgment never reaches GitHub.

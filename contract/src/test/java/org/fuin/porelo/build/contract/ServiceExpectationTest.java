@@ -41,7 +41,7 @@ class ServiceExpectationTest {
         }
         assertThat(pages)
                 .as("every conversation case supplies a checked expected page")
-                .isEqualTo(9);
+                .isEqualTo(11);
     }
 
     @Test

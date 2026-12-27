@@ -63,6 +63,7 @@ Where the contract allows more than one outcome, the case lists them by name and
 | `reachable`, `reachable-search` | `named`: an empty repository has a default branch; `absent`: it has none |
 | `comments-span` | `lines`: a thread over several lines keeps them; `last-line`: the forge holds the last alone |
 | `comments-outside-profile` | `left-out`: a comment on a whole file is left out and the page is complete; `held`: the page is partial |
+| `comments-outdated` | `marked`: the thread is marked outdated, with the commit it was written against; `unmarked`: the forge marks none |
 | `reply-unknown-thread` | `sent`: the forge refuses the reply; `looked-up`: the adapter finds no such thread and sends none |
 | `issues-schema` | `priority`: the board has a field for the priority; `no-priority`: it has none |
 | `issues-attach` | `attached`; `unsupported`: `NotSupported` naming `attachments`, nothing sent, for an instance that takes none |
@@ -192,11 +193,12 @@ The cases for a pull request's threads. The scene holds two threads: comments 10
 | `comments-held-bidi`, `comments-held-zero-width` | comment 202 with a character that hides text: held back, the page partial |
 | `comments-cut-off` | more than one call reads, the page partial |
 | `comments-outside-profile` | beside them a comment on a whole file |
+| `comments-outdated` | the first thread outdated, where the forge says so, its lines changed since it was written |
 | `post-line`, `post-mention` | a new thread on line 10 written once, answered with its id 4467633645 |
 | `post-lines` | a new thread on lines 10 to 12 |
 | `post-suggestion`, `post-bidi`, `post-zero-width`, `post-general`, `post-file`, `post-other-pull-request` | nothing: `NotInProfile`, no write |
 | `post-lost-answer` | the write's answer lost, `WriteOutcomeUnknown` |
-| `reply`, `reply-unknown-thread`, `reply-lost-answer` | a reply to thread 101 written once; a thread the forge does not know, `NoSuchThread`; the answer lost, `WriteOutcomeUnknown` |
+| `reply`, `reply-outdated`, `reply-unknown-thread`, `reply-lost-answer` | a reply to thread 101 written once, the thread outdated in the second; a thread the forge does not know, `NoSuchThread`; the answer lost, `WriteOutcomeUnknown` |
 | `resolve-open`, `resolve-already-resolved` | thread 201 open, resolved with one write; resolved already, no write |
 | `resolve-unknown-complete`, `resolve-unknown-partial`, `resolve-lost-answer` | a thread not there; one that cannot be told from a cut read; the write's answer lost |
 | `token-refused`, `token-error` | the client's refused credential; a failure whose words carry the token, which no answer repeats |

@@ -18,10 +18,10 @@ import org.jspecify.annotations.Nullable;
  * {@link #BYTE_LIMIT} bytes of UTF-8 per document, and at least one result while any are left.
  *
  * <p>A page's cursor is the index of its first result in the whole conversation, read anew each
- * call, and a digest of the guids before it. When the conversation read anew no longer has those
- * results before the index, a result was dropped, added or moved between two pages: that page and
- * every later one of the same walk say {@code partial}, so the walk never ends complete after
- * skipping or repeating a result.
+ * call, and a digest of the results before it, their guids and which are outdated. When the
+ * conversation read anew no longer has those results before the index, a result was dropped, added,
+ * moved or became outdated between two pages: that page and every later one of the same walk say
+ * {@code partial}, so the walk never ends complete after skipping or repeating a result.
  */
 public final class ReviewPage {
 
@@ -146,7 +146,10 @@ public final class ReviewPage {
         }
     }
 
-    /** The first 16 hex digits of SHA-256 over the guids of the first {@code count} results. */
+    /**
+     * The first 16 hex digits of SHA-256 over the guids of the first {@code count} results, each
+     * outdated one marked.
+     */
     private static String digest(List<ObjectNode> results, int count) {
         final MessageDigest sha;
         try {
@@ -156,6 +159,9 @@ public final class ReviewPage {
         }
         for (int i = 0; i < count; i++) {
             sha.update(results.get(i).path("guid").asText().getBytes(StandardCharsets.UTF_8));
+            if (results.get(i).path("properties").path(ProfileResult.OUTDATED).asBoolean()) {
+                sha.update((byte) '!');
+            }
             sha.update((byte) '\n');
         }
         return HexFormat.of().formatHex(sha.digest(), 0, 8);

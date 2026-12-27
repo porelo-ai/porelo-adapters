@@ -286,7 +286,7 @@ final class CacheParts {
         return fields;
     }
 
-    private static List<Cached.Own> own(
+    static List<Cached.Own> own(
             final @Nullable List<IssueFieldValue> values, final List<Cached.Field> definitions) {
         final List<Cached.Own> own = new ArrayList<>();
         if (values == null) {

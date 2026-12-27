@@ -1,0 +1,2 @@
+title: "An issue made with an organization field's value, such as Priority, is kept in the cache with that value, so the next change to it is not refused as made by somebody else."
+type: fixed

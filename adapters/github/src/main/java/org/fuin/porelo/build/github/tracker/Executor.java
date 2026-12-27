@@ -29,6 +29,7 @@ import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.fuin.porelo.forge.github.model.IssueComment;
 import org.fuin.porelo.forge.github.model.IssuesCreateLabelRequest;
 import org.fuin.porelo.forge.github.model.IssuesCreateRequest;
+import org.fuin.porelo.forge.github.model.IssuesUpdate200Response;
 import org.fuin.porelo.forge.github.model.IssuesUpdateCommentRequest;
 import org.fuin.porelo.forge.github.model.IssuesUpdateLabelRequest;
 import org.fuin.porelo.forge.github.model.IssuesUpdateRequest;
@@ -1656,25 +1657,31 @@ final class Executor {
                             own.isEmpty() ? null : ownValues(entry.getKey(), issue, own);
                     final IssuesUpdateRequest request =
                             request(state, reason, labels, assignees, type, values);
-                    pace.write(
-                            call,
-                            () ->
-                                    pace.writing(call, 1)
-                                            .rest()
-                                            .updateIssue(
-                                                    call.token(),
-                                                    issue.owner(),
-                                                    issue.repository(),
-                                                    issue.number(),
-                                                    request),
-                            false);
+                    final IssuesUpdate200Response answer =
+                            pace.write(
+                                    call,
+                                    () ->
+                                            pace.writing(call, 1)
+                                                    .rest()
+                                                    .updateIssue(
+                                                            call.token(),
+                                                            issue.owner(),
+                                                            issue.repository(),
+                                                            issue.number(),
+                                                            request),
+                                    false);
                     result = Outcomes.Result.saved(null);
                     restSaved.put(
                             entry.getKey(),
                             new RestPart(
                                     live.getFirst().job(), state, reason, labels, assignees, type));
                     if (!own.isEmpty() && !ownLaid.containsKey(entry.getKey())) {
-                        ownSet.add(entry.getKey());
+                        final @Nullable List<Cached.Own> answered = answered(issue, answer);
+                        if (answered == null) {
+                            ownSet.add(entry.getKey());
+                        } else {
+                            ownLaid.put(entry.getKey(), answered);
+                        }
                     }
                 } catch (final RuntimeException e) {
                     result =
@@ -1960,6 +1967,22 @@ final class Executor {
                                                     issue.repository(),
                                                     issue.number())),
                     own);
+        }
+
+        /**
+         * {@return the organization's field values an update's answer shows; null when it shows
+         * none} An issue made in this run enters the cache with them: without them each right read
+         * of the same second would count as one that lags behind the write.
+         */
+        private @Nullable List<Cached.Own> answered(
+                final References.Issue issue, final IssuesUpdate200Response answer) {
+            final @Nullable Cache held = cache;
+            if (held == null || !issue.owner().equals(owner)) {
+                return null;
+            }
+            final List<Cached.Own> own =
+                    CacheParts.own(answer.issueFieldValues(), held.issueFields());
+            return own.isEmpty() ? null : own;
         }
 
         /** {@return a value as an organization issue field's update takes it; null for none} */

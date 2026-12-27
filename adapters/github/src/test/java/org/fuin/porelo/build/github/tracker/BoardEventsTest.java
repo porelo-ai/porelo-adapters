@@ -1554,6 +1554,18 @@ class BoardEventsTest {
     }
 
     @Test
+    void theCacheHoldsThePriorityOfAnIssueMadeWithItBeforeAnyRead() {
+        // Harm: the cache keeps the issue as written without its Priority, takes each right read
+        // of the same second for one that lags, and refuses the next write as a conflict.
+        final BoardContent whole = whole();
+        final IssueRef made = madeWithPriority(whole, openOnBoard(whole, 0).scope().value());
+
+        assertThat(cached(made).orElseThrow().fields())
+                .as("the fields the cache holds right after the write")
+                .containsEntry(new FieldName("Priority"), new FieldValue.Option("High"));
+    }
+
+    @Test
     void aCacheFileThatLacksARepositoryOfTheBoardMendsItselfAtItsFirstRefresh() {
         // Harm: a cache written before stays wrong for good after the adapter was updated.
         final BoardContent whole = wholeWithout(thirdRepository());

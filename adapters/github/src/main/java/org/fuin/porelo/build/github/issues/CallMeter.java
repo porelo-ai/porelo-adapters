@@ -12,7 +12,6 @@ import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.Delivery;
 import org.fuin.porelo.forge.github.Exchange;
 import org.fuin.porelo.forge.github.GitHubException;
-import org.fuin.porelo.forge.github.GitHubGraphQl;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -113,9 +112,7 @@ public final class CallMeter {
 
     /** {@return whether an answer names a part GitHub may or may not have saved} */
     private static boolean unknown(final @Nullable Object answer) {
-        final @Nullable Object parts =
-                answer instanceof GitHubGraphQl.Written written ? written.batch() : answer;
-        return parts instanceof Batch<?> batch
+        return Pace.parts(answer) instanceof Batch<?> batch
                 && batch.outcomes().stream().anyMatch(Batch.Outcome::isUnknown);
     }
 

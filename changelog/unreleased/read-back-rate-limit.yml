@@ -1,0 +1,2 @@
+title: "After GitHub refuses a write that reads its items back for its rate, or answers that no requests are left, the GitHub adapter sends nothing more with that token until the wait GitHub gave is over."
+type: fixed

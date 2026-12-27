@@ -648,7 +648,8 @@ public class Pace {
      * holds for the wait it names, as a refusal of a whole request does. An answer to a request
      * begun before the latest hold is older than it and ends no hold.
      */
-    private void answered(final Limit limit, final @Nullable Object answer, final long began) {
+    private void answered(final Limit limit, final @Nullable Object given, final long began) {
+        final @Nullable Object answer = parts(given);
         synchronized (shared) {
             if (answer instanceof Batch<?> batch && batch.rateLimited()) {
                 spent(limit, batch.delay());
@@ -689,6 +690,11 @@ public class Pace {
             }
             limit.heldUntil = null;
         }
+    }
+
+    /** {@return the batch in the answer of a write that reads back; any other answer as it is} */
+    static @Nullable Object parts(final @Nullable Object answer) {
+        return answer instanceof GitHubGraphQl.Written written ? written.batch() : answer;
     }
 
     /** Answers the GraphQL cost a read's answer carries, or null for an answer of none. */

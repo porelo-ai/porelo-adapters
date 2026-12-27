@@ -728,6 +728,43 @@ class PaceTest {
     }
 
     @Test
+    void aReadBackBatchWithAPartRefusedForTheRateHoldsEveryRequestItsSecondsRoundedUp() {
+        // Harm: the next request sent at once into the limit a write that reads back was refused
+        // for, which lengthens GitHub's own hold.
+        final GitHubGraphQl.Written refused =
+                new GitHubGraphQl.Written(
+                        new Batch<>(
+                                List.of(
+                                        Batch.Outcome.<GitHubGraphQl.ProjectItem>rateLimited(
+                                                "API rate limit exceeded")),
+                                null,
+                                Duration.ofMillis(1500)),
+                        null);
+
+        assertThat(pace.write(call, () -> refused, false))
+                .as("the batch answered as GitHub gave it")
+                .isSameAs(refused);
+        assertRateLimited(() -> pace.read(call, sending), 2);
+        assertThat(sent).as("no request while the batch's wait lasts").isEmpty();
+    }
+
+    @Test
+    void aReadBackBatchAnsweredWithNoRequestsLeftHoldsUntilGitHubsWindowStartsAnew() {
+        // Harm: the next request sent into a limit a write's answer already said is spent.
+        final GitHubGraphQl.Written last =
+                new GitHubGraphQl.Written(
+                        new Batch<>(
+                                List.of(Batch.Outcome.savedWithout()),
+                                new RateLimit(5000L, 0L, NOW.plusSeconds(600), null),
+                                Duration.ofSeconds(1)),
+                        null);
+        pace.write(call, () -> last, false);
+
+        assertRateLimited(() -> pace.read(call, sending), 600);
+        assertThat(sent).as("no request sent").isEmpty();
+    }
+
+    @Test
     void aSpentLimitOfOneTokenHoldsNeitherAnotherTokenNorAnotherInstance() {
         // Harm: one person's spent limit refusing every other token, and every other GitHub.
         assertRateLimited(

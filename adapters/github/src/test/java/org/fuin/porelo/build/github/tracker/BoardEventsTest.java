@@ -333,11 +333,26 @@ class BoardEventsTest {
         settle();
         github.clearServed();
         github.faults().next(1, "GraphQL mutation", Fault.RATE_LIMIT);
-        tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
+        final List<BatchResult> first =
+                tracker.execute(move(issue, otherColumn(whole, issue)), Duration.ofMinutes(5));
         github.faults().clear();
 
         assertEveryAnswerCounted(writeLine(), "200 x" + (total() - 1) + ", 403 x1");
 
+        assertThat(first)
+                .as("the write GitHub refused")
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        BatchResult.NotWritten.class,
+                        not ->
+                                assertThat(not.why())
+                                        .isInstanceOfSatisfying(
+                                                Failure.RateLimited.class,
+                                                limited ->
+                                                        Edits.advance(
+                                                                board,
+                                                                limited.retryAfter()
+                                                                        .plusSeconds(1))));
         logged.clear();
         github.clearServed();
         github.faults().next(1, LOOK_ALL, Fault.RATE_LIMIT);

@@ -11,9 +11,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * How a whole board's answer grows with the board: linear in its issues, and an issue that did not
- * change costs next to nothing to answer again. Allocated bytes and CPU time of the answering
- * thread, which are steady enough to judge a factor by; each bound lies far from both a linear and
- * a quadratic cost.
+ * change costs next to nothing to answer again. Judged by the allocated bytes and the CPU time of
+ * the answering thread. A loaded machine moves the CPU time, so its bound leaves room for that.
  */
 class CacheGrowthTest {
 
@@ -177,6 +176,8 @@ class CacheGrowthTest {
                                 + " sixteen times of a scan of all issues for each (2000: %d ms,"
                                 + " 8000: %d ms)",
                         small / 1_000_000, large / 1_000_000)
-                .isLessThan(5.0);
+                // With four busy threads per processor, linear measured up to 6.45 and a scan of
+                // all issues for each 8.6 and more.
+                .isLessThan(7.5);
     }
 }

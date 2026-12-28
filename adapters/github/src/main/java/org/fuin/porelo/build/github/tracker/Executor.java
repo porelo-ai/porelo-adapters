@@ -980,7 +980,7 @@ final class Executor {
                                                                 null,
                                                                 create.type(),
                                                                 null)),
-                                true);
+                                1);
                 wrote = true;
                 return took(job, create, repository, answer);
             } catch (final RuntimeException e) {
@@ -1669,7 +1669,7 @@ final class Executor {
                                                             issue.repository(),
                                                             issue.number(),
                                                             request),
-                                    false);
+                                    0);
                     result = Outcomes.Result.saved(null);
                     restSaved.put(
                             entry.getKey(),
@@ -2003,8 +2003,7 @@ final class Executor {
                 final List<GitHubGraphQl.ItemChange> asked,
                 final boolean creates) {
             if (creates) {
-                return SideBySideChanges.send(
-                        call, pace, fields.projectId(), issues, asked, creates);
+                return SideBySideChanges.send(call, pace, fields.projectId(), issues, asked);
             }
             return SideBySideChanges.sendReadBack(call, pace, fields.projectId(), issues, asked)
                     .sent();
@@ -2057,7 +2056,7 @@ final class Executor {
                                                             label.label().name(),
                                                             label.label().color(),
                                                             label.label().description())),
-                            false);
+                            0);
                     return Outcomes.Result.saved(null);
                 }
                 case Command.UpdateLabel label -> {
@@ -2078,7 +2077,7 @@ final class Executor {
                                                             label.edit().color(),
                                                             label.edit().description(),
                                                             null)),
-                            false);
+                            0);
                     return Outcomes.Result.saved(null);
                 }
                 case Command.DeleteLabel label -> {
@@ -2093,7 +2092,7 @@ final class Executor {
                                                 call.token(), at.owner(), at.name(), label.name());
                                 return Boolean.TRUE;
                             },
-                            false);
+                            0);
                     return Outcomes.Result.saved(null);
                 }
                 default -> throw new IllegalStateException("No REST write for " + job.command);
@@ -2113,7 +2112,7 @@ final class Executor {
                                             issue.repository(),
                                             issue.number(),
                                             new IssuesUpdateCommentRequest(comment.text())),
-                    true);
+                    1);
         }
 
         private References.Issue commented(final Job job, final Command.AddComment comment) {

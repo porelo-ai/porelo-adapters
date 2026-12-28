@@ -80,7 +80,23 @@ public final class SideBySideChanges {
     public record ReadBack(List<Sent> sent, @Nullable Instant projectUpdatedAt) {}
 
     /** The changes of one part, by their place in the list given. */
-    private record Part(List<Integer> places) {}
+    private record Part(List<Integer> places) {
+
+        /**
+         * Its changes in requests of at most {@link #MOST_CHANGES}, in order, so that each takes
+         * its turn for the comments it holds. Only changes not read back may hold a comment.
+         */
+        List<Part> requests() {
+            final List<Part> requests = new ArrayList<>();
+            for (int from = 0; from < places.size(); from += MOST_CHANGES) {
+                requests.add(
+                        new Part(
+                                places.subList(
+                                        from, Math.min(from + MOST_CHANGES, places.size()))));
+            }
+            return requests;
+        }
+    }
 
     /**
      * Sends the changes.
@@ -91,7 +107,6 @@ public final class SideBySideChanges {
      * @param issues For each change, the issue it belongs to; changes of one issue keep their
      *     order.
      * @param changes The changes, no two of one target.
-     * @param creates Whether any of them creates content, which GitHub spaces apart.
      * @return One entry per change, in the order given.
      */
     public static List<Sent> send(
@@ -99,9 +114,8 @@ public final class SideBySideChanges {
             final Pace pace,
             final String projectId,
             final List<String> issues,
-            final List<GitHubGraphQl.ItemChange> changes,
-            final boolean creates) {
-        return send(call, pace, projectId, issues, changes, creates, false).sent();
+            final List<GitHubGraphQl.ItemChange> changes) {
+        return send(call, pace, projectId, issues, changes, false).sent();
     }
 
     /**
@@ -122,7 +136,7 @@ public final class SideBySideChanges {
             final String projectId,
             final List<String> issues,
             final List<GitHubGraphQl.ItemChange> changes) {
-        return send(call, pace, projectId, issues, changes, false, true);
+        return send(call, pace, projectId, issues, changes, true);
     }
 
     private static ReadBack send(
@@ -131,7 +145,6 @@ public final class SideBySideChanges {
             final String projectId,
             final List<String> issues,
             final List<GitHubGraphQl.ItemChange> changes,
-            final boolean creates,
             final boolean readBack) {
         if (issues.size() != changes.size()) {
             throw new IllegalArgumentException("one issue per change");
@@ -148,8 +161,8 @@ public final class SideBySideChanges {
                 parts.add(new Part(List.copyOf(open)));
                 open = new ArrayList<>();
             }
-            // An issue of more changes than a part holds goes alone; the client sends its
-            // mutations one after the other, in order.
+            // An issue of more changes than a part holds goes alone, its requests one after the
+            // other, in order.
             open.addAll(own);
         }
         if (!open.isEmpty()) {
@@ -162,9 +175,18 @@ public final class SideBySideChanges {
         final Runnable worker =
                 () -> {
                     for (Part part = waiting.poll(); part != null; part = waiting.poll()) {
-                        sendOne(
-                                call, pace, projectId, changes, creates, readBack, part, stop, sent,
-                                latest);
+                        boolean unsent = false;
+                        for (final Part request : readBack ? List.of(part) : part.requests()) {
+                            if (unsent) {
+                                // A change never lands before one of its issue that did not go.
+                                notSent(request, sent);
+                                continue;
+                            }
+                            sendOne(
+                                    call, pace, projectId, changes, readBack, request, stop, sent,
+                                    latest);
+                            unsent = request.places().stream().anyMatch(at -> isNotSent(sent[at]));
+                        }
                     }
                 };
         // Each worker counts its answers' bytes on the call's own meter, whichever thread it runs
@@ -193,27 +215,40 @@ public final class SideBySideChanges {
         return new ReadBack(List.copyOf(answer), latest.get());
     }
 
+    private static void notSent(final Part part, final Sent[] sent) {
+        for (final int at : part.places()) {
+            sent[at] = new Sent(Batch.Outcome.notSent(STOPPED), null, null);
+        }
+    }
+
+    private static boolean isNotSent(final Sent one) {
+        final Batch.@Nullable Outcome<String> outcome = one.outcome();
+        return outcome != null && outcome.isNotSent();
+    }
+
     private static void sendOne(
             final IssueCall call,
             final Pace pace,
             final String projectId,
             final List<GitHubGraphQl.ItemChange> changes,
-            final boolean creates,
             final boolean readBack,
             final Part part,
             final AtomicBoolean stop,
             final Sent[] sent,
             final AtomicReference<@Nullable Instant> latest) {
         if (stop.get()) {
-            for (final int at : part.places()) {
-                sent[at] = new Sent(Batch.Outcome.notSent(STOPPED), null, null);
-            }
+            notSent(part, sent);
             return;
         }
         final List<GitHubGraphQl.ItemChange> asked = new ArrayList<>();
         for (final int at : part.places()) {
             asked.add(changes.get(at));
         }
+        final int comments =
+                (int)
+                        asked.stream()
+                                .filter(GitHubGraphQl.ItemChange.Comment.class::isInstance)
+                                .count();
         final Batch<String> answer;
         final List<GitHubGraphQl.@Nullable ProjectItem> items = new ArrayList<>();
         // An issue of more changes than a request takes goes in several, one after the other.
@@ -231,7 +266,7 @@ public final class SideBySideChanges {
                                                         call.token(),
                                                         projectId,
                                                         List.copyOf(asked)),
-                                creates);
+                                comments);
                 final @Nullable Instant at = written.projectUpdatedAt();
                 if (at != null) {
                     latest.accumulateAndGet(
@@ -249,7 +284,7 @@ public final class SideBySideChanges {
                                                         call.token(),
                                                         projectId,
                                                         List.copyOf(asked)),
-                                creates);
+                                comments);
             }
         } catch (final RuntimeException e) {
             if (stops(e)) {

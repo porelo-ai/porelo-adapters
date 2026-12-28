@@ -175,7 +175,7 @@ class PaceTest {
 
         clock.pass(Duration.ofSeconds(20));
         assertRateLimited(() -> pace.read(call, sending), 100);
-        assertRateLimited(() -> pace.write(call, sending, false), 100);
+        assertRateLimited(() -> pace.write(call, sending, 0), 100);
         assertThat(sent).as("no request while the limit is spent").isEmpty();
 
         clock.pass(Duration.ofSeconds(100));
@@ -415,7 +415,7 @@ class PaceTest {
         // Harm: writes sent faster than GitHub's secondary limit takes, refused as sent too
         // quickly, or a single move kept waiting.
         for (int write = 0; write < 8; write++) {
-            pace.write(call, sending, false);
+            pace.write(call, sending, 0);
         }
 
         assertThat(sent)
@@ -440,8 +440,8 @@ class PaceTest {
         // both.
         final IssueCall other = call(WEB, "token-a", NOW.plus(Duration.ofDays(1)));
         for (int write = 0; write < 5; write++) {
-            pace.write(call, sending, false);
-            pace.withLimits(LimitFactors.DEFAULT).write(other, sending, false);
+            pace.write(call, sending, 0);
+            pace.withLimits(LimitFactors.DEFAULT).write(other, sending, 0);
         }
 
         assertThat(sent.stream().filter(NOW::equals).count())
@@ -456,14 +456,14 @@ class PaceTest {
     void theBurstFillsAgainWhileThePaceStandsIdle() {
         // Harm: a pace that never forgets its last writes, keeping every later move waiting.
         for (int write = 0; write < 8; write++) {
-            pace.write(call, sending, false);
+            pace.write(call, sending, 0);
         }
         clock.pass(Duration.ofMinutes(1));
         final Instant idle = clock.instant();
         sent.clear();
 
         for (int write = 0; write < 5; write++) {
-            pace.write(call, sending, false);
+            pace.write(call, sending, 0);
         }
 
         assertThat(sent).as("five at once again").containsOnly(idle);
@@ -476,7 +476,7 @@ class PaceTest {
         final Pace unspaced = new Pace(clock, LimitFactors.DEFAULT, clock::pass, Duration.ZERO);
 
         for (int write = 0; write < 200; write++) {
-            unspaced.write(call, sending, true);
+            unspaced.write(call, sending, 1);
         }
 
         assertThat(sent).as("every create sent").hasSize(200);
@@ -495,19 +495,105 @@ class PaceTest {
                 .isEqualTo(NOW.plus(Pace.CREATE_WINDOW));
     }
 
+    /** Creates contents one by one, far enough apart that the minute's window never holds one. */
+    private void createSpaced(final Pace paced, final int contents) {
+        for (int one = 0; one < contents; one++) {
+            paced.write(call, sending, 1);
+            clock.pass(Duration.ofSeconds(1));
+        }
+    }
+
+    /** {@return a call of the same token with the time a real issues call has} */
+    private IssueCall soon() {
+        return until(clock.instant().plus(Duration.ofSeconds(300)));
+    }
+
+    @Test
+    void contentPastFiveHundredInAnHourIsAnsweredRateLimitedWithItsWaitAndTheLimitsName() {
+        // Harm: content created past GitHub's 500 an hour, for which it may block the account; or
+        // a turn an hour away told as an unreachable GitHub, which is asked again at once.
+        createSpaced(pace, 500);
+        sent.clear();
+
+        assertRateLimited(() -> pace.write(soon(), sending, 1), 3100);
+        assertThatThrownBy(() -> pace.write(soon(), sending, 1))
+                .as("the limit that holds it")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> assertThat(refused.detail()).as("the words").contains("500"));
+        assertThat(sent).as("nothing sent").isEmpty();
+
+        pace.read(call, sending);
+        pace.write(soon(), sending, 0);
+        pace.write(call(WEB, "token-b", soon().deadline()), sending, 1);
+        assertThat(sent).as("a read, another write and another token go on").hasSize(3);
+    }
+
+    @Test
+    void contentCreatedMoreThanAnHourAgoCountsNoMore() {
+        // Harm: a token held for content GitHub has long forgotten.
+        createSpaced(pace, 500);
+        clock.pass(Duration.between(clock.instant(), NOW.plus(Duration.ofMinutes(61))));
+        sent.clear();
+
+        pace.write(soon(), sending, 1);
+
+        assertThat(sent).as("sent at once").containsExactly(NOW.plus(Duration.ofMinutes(61)));
+    }
+
+    @Test
+    void aRequestWithSeveralCommentsTakesAPlaceForEachOfThem() {
+        // Harm: eight comments of one request counted as one, so an hour takes far over 500.
+        createSpaced(pace, 493);
+        sent.clear();
+
+        assertRateLimited(() -> pace.write(soon(), sending, 8), 3107);
+        assertThat(sent).as("the request with eight is not sent").isEmpty();
+
+        pace.write(soon(), sending, 1);
+        assertThat(sent).as("a single one still has room").hasSize(1);
+    }
+
+    @Test
+    void aRequestStoppedWhileItWaitedGivesItsPlacesBack() {
+        // Harm: comments never sent counted for an hour, so content is held while GitHub has room.
+        final AtomicInteger waits = new AtomicInteger();
+        final Pace stopped =
+                new Pace(
+                        clock,
+                        LimitFactors.DEFAULT,
+                        wait -> {
+                            waits.incrementAndGet();
+                            throw new InterruptedException("stopped");
+                        });
+        createSpaced(stopped, 493);
+        clock.pass(Duration.between(clock.instant(), NOW.plusSeconds(3540)));
+        sent.clear();
+
+        assertUnreachable(() -> stopped.write(soon(), sending, 8));
+        assertThat(Thread.interrupted()).as("the interrupt is told on").isTrue();
+        assertThat(waits).as("it was stopped in its wait").hasValue(1);
+        for (int one = 0; one < 5; one++) {
+            stopped.write(soon(), sending, 1);
+            clock.pass(Duration.ofSeconds(1));
+        }
+
+        assertThat(sent).as("the places it took are free again").hasSize(5);
+    }
+
     @Test
     void aTurnAtOrAfterTheCallsDeadlineIsAnsweredUnreachableUnsent() {
         // Harm: a write sent after the call gave up, which Porelo then sends again: twice.
         for (int write = 0; write < 5; write++) {
-            pace.write(call, sending, false);
+            pace.write(call, sending, 0);
         }
         sent.clear();
 
-        assertUnreachable(() -> pace.write(until(NOW.plusMillis(500)), sending, false));
+        assertUnreachable(() -> pace.write(until(NOW.plusMillis(500)), sending, 0));
         assertThat(sent).as("the write never sent").isEmpty();
         assertThat(clock.instant()).as("no wait taken for it").isEqualTo(NOW);
 
-        pace.write(call, sending, false);
+        pace.write(call, sending, 0);
         assertThat(sent).as("the refused turn was not taken").containsExactly(NOW.plusSeconds(1));
     }
 
@@ -517,10 +603,15 @@ class PaceTest {
         final Pace quick =
                 new Pace(clock, LimitFactors.parse("retries=0.5"), clock::pass, Duration.ZERO);
         for (int write = 0; write < Pace.CREATES; write++) {
-            quick.write(call, sending, true);
+            quick.write(call, sending, 1);
         }
 
-        assertRateLimited(() -> quick.write(call, sending, true), 60);
+        assertRateLimited(() -> quick.write(call, sending, 1), 60);
+        assertThatThrownBy(() -> quick.write(call, sending, 1))
+                .as("the limit that holds it")
+                .isInstanceOfSatisfying(
+                        ForgeIssuesRefused.class,
+                        refused -> assertThat(refused.detail()).as("the words").contains("80"));
         assertThat(sent).as("only the first eighty sent").hasSize(Pace.CREATES);
     }
 
@@ -572,7 +663,7 @@ class PaceTest {
 
         try (Span ofTheCall = telemetry.span("call").start()) {
             assertRateLimited(() -> telling.read(call, sending), 20);
-            assertRateLimited(() -> telling.write(call, sending, false), 20);
+            assertRateLimited(() -> telling.write(call, sending, 0), 20);
         }
 
         assertThat(sent).as("requests sent while the hold runs").isEmpty();
@@ -624,7 +715,7 @@ class PaceTest {
                         told.add(Http.BEFORE.get());
                         return "answered";
                     },
-                    false);
+                    0);
         }
 
         assertThat(told.subList(0, Pace.BURST))
@@ -650,7 +741,7 @@ class PaceTest {
                                             tries.incrementAndGet();
                                             throw failure;
                                         },
-                                        true))
+                                        1))
                 .as("GitHub's failure, as the client threw it")
                 .isSameAs(failure);
         assertThat(tries).as("sent once").hasValue(1);
@@ -660,11 +751,11 @@ class PaceTest {
     void aCreateRefusedForTheRateHoldsEveryRequestAndCreatesAWholeWindow() {
         // Harm: content sent again into GitHub's count of content the pace never saw.
         assertRateLimited(
-                () -> pace.write(call, failing(rateLimited(Duration.ofSeconds(30))), true), 30);
+                () -> pace.write(call, failing(rateLimited(Duration.ofSeconds(30))), 1), 30);
         assertRateLimited(() -> pace.read(call, sending), 30);
 
         clock.pass(Duration.ofSeconds(30));
-        pace.write(call, sending, true);
+        pace.write(call, sending, 1);
 
         assertThat(sent)
                 .as("the create waits a whole window from the refusal")
@@ -689,11 +780,11 @@ class PaceTest {
                         });
         held.set(waiting);
         for (int write = 0; write < Pace.BURST; write++) {
-            waiting.write(call, sending, false);
+            waiting.write(call, sending, 0);
         }
         sent.clear();
 
-        assertRateLimited(() -> waiting.write(call, sending, false), 29);
+        assertRateLimited(() -> waiting.write(call, sending, 0), 29);
         assertThat(sent).as("the write that waited is never sent").isEmpty();
     }
 
@@ -706,7 +797,7 @@ class PaceTest {
                         null,
                         Duration.ofMillis(1500));
 
-        assertThat(pace.write(call, () -> refused, false))
+        assertThat(pace.write(call, () -> refused, 0))
                 .as("the batch answered as GitHub gave it")
                 .isSameAs(refused);
         assertRateLimited(() -> pace.read(call, sending), 2);
@@ -721,7 +812,7 @@ class PaceTest {
                         List.of(Batch.Outcome.of("made")),
                         new RateLimit(5000L, 0L, NOW.plusSeconds(600), null),
                         Duration.ofSeconds(1));
-        pace.write(call, () -> last, false);
+        pace.write(call, () -> last, 0);
 
         assertRateLimited(() -> pace.read(call, sending), 600);
         assertThat(sent).as("no request sent").isEmpty();
@@ -741,7 +832,7 @@ class PaceTest {
                                 Duration.ofMillis(1500)),
                         null);
 
-        assertThat(pace.write(call, () -> refused, false))
+        assertThat(pace.write(call, () -> refused, 0))
                 .as("the batch answered as GitHub gave it")
                 .isSameAs(refused);
         assertRateLimited(() -> pace.read(call, sending), 2);
@@ -758,7 +849,7 @@ class PaceTest {
                                 new RateLimit(5000L, 0L, NOW.plusSeconds(600), null),
                                 Duration.ofSeconds(1)),
                         null);
-        pace.write(call, () -> last, false);
+        pace.write(call, () -> last, 0);
 
         assertRateLimited(() -> pace.read(call, sending), 600);
         assertThat(sent).as("no request sent").isEmpty();
@@ -812,15 +903,15 @@ class PaceTest {
         final List<Duration> waits = new ArrayList<>();
         final Pace waiting = new Pace(clock, LimitFactors.DEFAULT, waits::add);
         assertRateLimited(
-                () -> waiting.write(call, failing(rateLimited(Duration.ofSeconds(30))), true), 30);
+                () -> waiting.write(call, failing(rateLimited(Duration.ofSeconds(30))), 1), 30);
         clock.pass(Duration.ofSeconds(30));
-        waiting.write(call, sending, true);
+        waiting.write(call, sending, 1);
         assertThat(waits)
                 .as("the create waits for the end of its window")
                 .containsExactly(Duration.ofSeconds(30));
         waits.clear();
 
-        waiting.write(call, sending, false);
+        waiting.write(call, sending, 0);
 
         assertThat(waits).as("the ordinary write goes at once").isEmpty();
     }
@@ -832,18 +923,18 @@ class PaceTest {
                 new Pace(clock, LimitFactors.DEFAULT, wait -> clock.pass(wait.plusSeconds(1)));
         final IssueCall brief = until(NOW.plusMillis(1500));
         for (int write = 0; write < Pace.BURST; write++) {
-            oversleeping.write(brief, sending, false);
+            oversleeping.write(brief, sending, 0);
         }
         sent.clear();
 
-        assertUnreachable(() -> oversleeping.write(brief, sending, false));
+        assertUnreachable(() -> oversleeping.write(brief, sending, 0));
         assertThat(sent).as("the write that overslept is never sent").isEmpty();
     }
 
     @Test
     void aWriteOfACallWhoseDeadlinePassedIsUnreachableUnsent() {
         // Harm: a write sent for a call nobody waits for any more.
-        assertUnreachable(() -> pace.write(until(NOW), sending, false));
+        assertUnreachable(() -> pace.write(until(NOW), sending, 0));
         assertThat(sent).as("never sent").isEmpty();
     }
 

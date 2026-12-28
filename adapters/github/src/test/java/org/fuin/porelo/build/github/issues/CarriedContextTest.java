@@ -127,10 +127,7 @@ class CarriedContextTest {
         }
 
         final String context =
-                within(
-                        () ->
-                                SideBySideChanges.send(
-                                        call, pace, PROJECT_ID, issues, changes, false));
+                within(() -> SideBySideChanges.send(call, pace, PROJECT_ID, issues, changes));
 
         assertThat(seen).as("the five mutations").hasSize(5).containsOnly(context);
     }

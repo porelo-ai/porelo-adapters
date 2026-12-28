@@ -130,7 +130,7 @@ final class Attachments {
                                                         type,
                                                         sending.content(),
                                                         sending.length()),
-                                true)
+                                1)
                         .url();
             } catch (final GitHubException e) {
                 if (e.kind() == FailureKind.REFUSED) {

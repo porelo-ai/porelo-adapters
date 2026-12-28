@@ -564,9 +564,12 @@ most 1024 replies, one call at a time per line; while the tracker works the adap
 at least every 10 seconds, so a read or batch of any length never waits longer than that for a reply. A result too
 large for one reply is sent without its issues, then with its failures' words cut; a reply never holds the lent
 token. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
-with GitHub's wait before asking anything, and it spaces the issues and comments it creates as GitHub asks of content
-writes. The token never follows a redirect: GitHub's clients refuse an HTTP client that follows one, so the token
-never leaves GitHub. No token appears in a log line or a failure.
+with GitHub's wait before asking anything, and it spaces the content it creates as GitHub asks: at most 80 in any
+minute and at most 500 in any hour for each token at each instance. An issue, a comment and an uploaded attachment
+count, each comment of a request that carries several; GitHub publishes no list of what it counts. A write that would
+wait too long for room is not sent and answered `RateLimited` with the wait and the limit that set it. The token never
+follows a redirect: GitHub's clients refuse an HTTP client that follows one, so the token never leaves GitHub. No
+token appears in a log line or a failure.
 
 Each call of `execute` on a board writes one log line, `github write:`, with the board's address, its counts of
 batches and commands, the milliseconds it waited for the board, looked for changes, wrote (`paced` is the part it held

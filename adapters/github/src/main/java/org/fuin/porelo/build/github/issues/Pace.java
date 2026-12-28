@@ -38,11 +38,12 @@ import org.jspecify.annotations.Nullable;
  * the issues service goes through it.
  *
  * <p>The first {@link #BURST} writes go at once, each later one {@link #SPACING} after the last,
- * the burst filling again by one for each spacing the pace stands idle; the writes that create
- * content stay at most {@link #CREATES} in any {@link #CREATE_WINDOW}. A write is sent once: one
- * whose turn comes later than {@link #MOST_WAIT} allows answers RateLimited unsent, and one whose
- * turn comes at or after the call's deadline answers Unreachable unsent. The lock covers only what
- * the pace keeps, never a request to GitHub.
+ * the burst filling again by one for each spacing the pace stands idle; the contents the writes
+ * create stay at most {@link #CREATES} in any {@link #CREATE_WINDOW} and at most {@link
+ * #CREATES_PER_HOUR} in any {@link #CREATE_HOUR}. A write is sent once: one whose turn comes later
+ * than {@link #MOST_WAIT} allows answers RateLimited unsent, and one whose turn comes at or after
+ * the call's deadline answers Unreachable unsent. The lock covers only what the pace keeps, never a
+ * request to GitHub.
  *
  * <p>A token is known to the pace only by its salted hash, the salt drawn anew in each process, so
  * what the pace keeps never holds a token.
@@ -64,11 +65,23 @@ public class Pace {
     /** The least time between two later writes. */
     static final Duration SPACING = Duration.ofSeconds(1);
 
-    /** The most writes creating content GitHub takes in any {@link #CREATE_WINDOW}. */
+    /** The most contents GitHub takes in any {@link #CREATE_WINDOW}. */
     static final int CREATES = 80;
 
     /** The sliding time GitHub counts the content created in. */
     static final Duration CREATE_WINDOW = Duration.ofSeconds(60);
+
+    /** The most contents GitHub takes in any {@link #CREATE_HOUR}. */
+    static final int CREATES_PER_HOUR = 500;
+
+    /** The longer sliding time GitHub counts the content created in. */
+    static final Duration CREATE_HOUR = Duration.ofHours(1);
+
+    private static final String MINUTE_SPENT =
+            "Not sent: GitHub takes at most 80 new issues, comments and attachments a minute.";
+
+    private static final String HOUR_SPENT =
+            "Not sent: GitHub takes at most 500 new issues, comments and attachments an hour.";
 
     /** The longest a write waits for its turn, before the factor {@code retries}. */
     static final Duration MOST_WAIT = Duration.ofSeconds(60);
@@ -135,7 +148,9 @@ public class Pace {
         /** The turn the next write takes once the burst is spent, or null before the first. */
         private @Nullable Instant next;
 
-        /** When each write creating content within the last window went or goes, in order. */
+        /**
+         * When each content created within the last hour went or goes, one entry each, in order.
+         */
         private final Deque<Instant> created = new ArrayDeque<>();
 
         /** Until when no write creating content goes, after GitHub refused one for its rate. */
@@ -496,7 +511,8 @@ public class Pace {
      *
      * @param call The call, whose instance and token the pace is kept for.
      * @param write The request.
-     * @param creates Whether it creates content (an issue, a comment), which GitHub spaces apart.
+     * @param creates How many contents it creates (an issue, a comment, an attachment), which
+     *     GitHub counts, at most {@link #CREATES}; 0 for none.
      * @param <T> What it answers.
      * @return Its answer.
      * @throws ForgeIssuesRefused RateLimited, the write unsent, while GitHub's limit is known spent
@@ -506,11 +522,15 @@ public class Pace {
      *     stopped while it waited.
      * @throws GitHubException Any other failure of GitHub's, as the client threw it.
      */
-    public <T> T write(final IssueCall call, final Supplier<T> write, final boolean creates) {
+    public <T> T write(final IssueCall call, final Supplier<T> write, final int creates) {
+        if (creates > CREATES) {
+            throw new IllegalArgumentException(creates + " contents never find room in one minute");
+        }
         final Instant deadline = call.deadline();
         final Limit limit;
         final long began;
         final Duration wait;
+        final Turn own;
         synchronized (shared) {
             limit = limit(key(call.web(), call.token()));
             final Duration held = heldFor(limit);
@@ -524,50 +544,35 @@ public class Pace {
             if (turn.isBefore(now)) {
                 turn = now;
             }
-            final Instant at = creates ? createTurn(limit, now, turn) : turn;
-            wait = Duration.between(now, at);
-            if (!at.isBefore(deadline)) {
+            own = creates > 0 ? createTurn(limit, now, turn, creates) : new Turn(turn, null);
+            wait = Duration.between(now, own.at());
+            // Before the deadline: a turn past both is told with its wait, never as Unreachable,
+            // which is asked again at once.
+            if (wait.compareTo(mostWait) > 0) {
+                throw rateLimited(wait, own.words());
+            }
+            if (!own.at().isBefore(deadline)) {
                 // Sleeping past the call's time would send a write nobody waits for any more.
                 throw IssueCall.unreachable();
             }
-            if (wait.compareTo(mostWait) > 0) {
-                throw rateLimited(wait);
-            }
             // The create window delays this write alone, never the turns of the others.
             limit.next = due.plus(shared.spacing);
-            if (creates) {
-                limit.created.addLast(at);
+            for (int content = 0; content < creates; content++) {
+                limit.created.addLast(own.at());
             }
             began = limit.holds;
         }
-        if (wait.isPositive()) {
-            try {
-                shared.sleeper.sleep(wait);
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                final ForgeIssuesRefused stopped = IssueCall.unreachable();
-                stopped.initCause(e);
-                throw stopped;
-            }
-            call.meter().paced(wait);
-            synchronized (shared) {
-                // A hold set while this write slept covers it as well.
-                final Duration held = heldFor(limit);
-                if (held != null) {
-                    throw held(held);
-                }
-                if (!shared.clock.instant().isBefore(deadline)) {
-                    throw IssueCall.unreachable();
-                }
-            }
-        }
         final boolean probe;
-        synchronized (shared) {
-            final Duration held = heldFor(limit);
-            if (held != null) {
-                throw held(held);
+        try {
+            probe = reached(call, limit, wait);
+        } catch (final ForgeIssuesRefused e) {
+            // Never sent, so GitHub counts nothing of it.
+            synchronized (shared) {
+                for (int content = 0; content < creates; content++) {
+                    limit.created.removeLastOccurrence(own.at());
+                }
             }
-            probe = admit(limit, null);
+            throw e;
         }
         final T answer;
         try {
@@ -583,7 +588,7 @@ public class Pace {
                                             write));
         } catch (final GitHubException e) {
             call.meter().answered(null);
-            throw limited(limit, e, creates, began);
+            throw limited(limit, e, creates > 0, began);
         } finally {
             settle(limit, probe);
         }
@@ -591,6 +596,34 @@ public class Pace {
         call.meter().answered(answer);
         answered(limit, answer, began);
         return answer;
+    }
+
+    /**
+     * Waits for a write's turn, and answers whether the write is the one request after a hold. A
+     * hold set while it slept covers it as well.
+     */
+    private boolean reached(final IssueCall call, final Limit limit, final Duration wait) {
+        if (wait.isPositive()) {
+            try {
+                shared.sleeper.sleep(wait);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                final ForgeIssuesRefused stopped = IssueCall.unreachable();
+                stopped.initCause(e);
+                throw stopped;
+            }
+            call.meter().paced(wait);
+        }
+        synchronized (shared) {
+            final Duration held = heldFor(limit);
+            if (held != null) {
+                throw held(held);
+            }
+            if (wait.isPositive() && !shared.clock.instant().isBefore(call.deadline())) {
+                throw IssueCall.unreachable();
+            }
+            return admit(limit, null);
+        }
     }
 
     /** Answers the key of a token at an instance: never the token, only its salted hash. */
@@ -611,11 +644,21 @@ public class Pace {
     }
 
     /**
-     * The moment the next write creating content goes, from its turn on: the first at which those
-     * counted in the window before it leave room, never before a hold after a refusal ends.
+     * When a write goes.
+     *
+     * @param at The moment.
+     * @param words The limit on created content that set it, or null when none did.
      */
-    private static Instant createTurn(final Limit limit, final Instant now, final Instant turn) {
-        final Instant forgotten = now.minus(CREATE_WINDOW);
+    private record Turn(Instant at, @Nullable String words) {}
+
+    /**
+     * The turn of the next write creating content, from its turn among all writes on: the first
+     * moment at which both windows leave room for all it creates, never before a hold after a
+     * refusal ends.
+     */
+    private static Turn createTurn(
+            final Limit limit, final Instant now, final Instant turn, final int creates) {
+        final Instant forgotten = now.minus(CREATE_HOUR);
         limit.created.removeIf(sent -> !sent.isAfter(forgotten));
         Instant at = turn;
         final Instant held = limit.createsHeld;
@@ -625,20 +668,35 @@ public class Pace {
         if (!limit.created.isEmpty() && limit.created.getLast().isAfter(at)) {
             at = limit.created.getLast();
         }
+        @Nullable String words = null;
         while (true) {
-            final Instant from = at.minus(CREATE_WINDOW);
-            final List<Instant> counted = new ArrayList<>();
-            for (final Instant sent : limit.created) {
-                if (sent.isAfter(from) && !sent.isAfter(at)) {
-                    counted.add(sent);
-                }
+            final Instant minute = room(limit.created, at, creates, CREATES, CREATE_WINDOW);
+            final Instant hour =
+                    room(limit.created, minute, creates, CREATES_PER_HOUR, CREATE_HOUR);
+            if (hour.equals(at)) {
+                return new Turn(at, words);
             }
-            final int over = counted.size() + 1 - CREATES;
-            if (over <= 0) {
-                return at;
-            }
-            at = counted.get(over - 1).plus(CREATE_WINDOW);
+            words = hour.isAfter(minute) ? HOUR_SPENT : MINUTE_SPENT;
+            at = hour;
         }
+    }
+
+    /** The first moment from one on at which a window has room for more contents. */
+    private static Instant room(
+            final Deque<Instant> created,
+            final Instant at,
+            final int creates,
+            final int most,
+            final Duration window) {
+        final Instant from = at.minus(window);
+        final List<Instant> counted = new ArrayList<>();
+        for (final Instant sent : created) {
+            if (sent.isAfter(from) && !sent.isAfter(at)) {
+                counted.add(sent);
+            }
+        }
+        final int over = counted.size() + creates - most;
+        return over <= 0 ? at : counted.get(over - 1).plus(window);
     }
 
     /**

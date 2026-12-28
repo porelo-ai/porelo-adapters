@@ -62,6 +62,9 @@ import org.jspecify.annotations.Nullable;
  */
 public final class ForgejoReviewReader implements ReviewReader {
 
+    /** The status of a request Forgejo read and finds invalid. */
+    private static final int UNPROCESSABLE = 422;
+
     /** At most this many reviews per page Forgejo is asked for. */
     static final int PER_PAGE = 50;
 
@@ -470,11 +473,26 @@ public final class ForgejoReviewReader implements ReviewReader {
             return ForgejoReviewWrite.send(
                     client, access.token(), at.owner(), at.repo(), at.number(), call);
         } catch (ForgejoException ex) {
+            if (ex.kind() == FailureKind.REFUSED) {
+                throw notTaken(ex, call);
+            }
             throw refused(ex, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         } catch (IllegalStateException ex) {
             // The comment was written; only its id is unknown, so the write must not be repeated.
             throw new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN);
         }
+    }
+
+    /**
+     * A comment Forgejo refused, which it does only before it writes one: named, so that the person
+     * can change it or release it again. The lines are the reason where Forgejo finds the comment
+     * itself invalid, since it limits how many one may span.
+     */
+    private static ForgeReviewRefused notTaken(
+            ForgejoException refusal, ForgejoReviewWrite.Call call) {
+        final boolean lines = call.onSeveralLines() && refusal.status() == UNPROCESSABLE;
+        return ForgeReviewRefused.notInProfile(
+                lines ? "runs[0].results[0].region" : "runs[0].results[0]");
     }
 
     private static ReviewFacts facts(Forgejo client, String token, Address at) {

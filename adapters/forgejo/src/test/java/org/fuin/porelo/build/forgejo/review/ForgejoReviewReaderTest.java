@@ -386,14 +386,45 @@ class ForgejoReviewReaderTest {
                         });
     }
 
-    @Test
-    void aCallForgejoRefusesForItsOwnReasonDoesNotBlameTheTokenNorRepeatItsWords() {
-        // A working token must not be replaced for a refusal of the call, such as an archived
-        // repository's.
-        forge.createdReview(new FakeForgejo.Failure(FailureKind.REFUSED));
+    @ParameterizedTest
+    @ValueSource(ints = {403, 413, 422, 423})
+    void aCommentForgejoRefusesIsNamedAsNotWrittenAndDoesNotBlameTheToken(final int status) {
+        // Answered as a failure, it would count as perhaps written and could not be released again;
+        // blamed on the token, a working one would be replaced for nothing.
+        forge.createdReview(ForgejoException.refused(status, "no, " + TOKEN));
+        assertNotInProfile(submission().toString(), "runs[0].results[0]");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"422,runs[0].results[0].region", "403,runs[0].results[0]"})
+    void onlyLinesForgejoFindsInvalidAreNamedAsTheReason(final int status, final String field) {
+        forge.version(make(ServerVersion.class, "version", "17.0.0"))
+                .createdReview(ForgejoException.refused(status, "no"));
+        assertNotInProfile(onSeveralLines(), field);
+    }
+
+    private void assertNotInProfile(final String document, final String field) {
+        assertThatThrownBy(() -> reader(forge).post(ACCESS, PULL, document, true))
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e -> {
+                            assertThat(e.reason())
+                                    .isEqualTo(ForgeReviewRefused.Reason.NOT_IN_PROFILE);
+                            assertThat(e.field()).isEqualTo(field);
+                            assertThat(String.valueOf(e.getMessage()).contains(TOKEN)).isFalse();
+                        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {500, 502})
+    void aCommentForgejoFailedOnMayStandAndIsNeverNamedAsRefused(final int status) {
+        forge.createdReview(ForgejoException.refused(status, "no"));
         assertThatThrownBy(() -> reader(forge).post(ACCESS, PULL, submission().toString(), true))
-                .isInstanceOf(IllegalStateException.class)
-                .satisfies(e -> assertThat(e.getMessage().contains(TOKEN)).isFalse());
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e ->
+                                assertThat(e.reason())
+                                        .isNotEqualTo(ForgeReviewRefused.Reason.NOT_IN_PROFILE));
     }
 
     @Test

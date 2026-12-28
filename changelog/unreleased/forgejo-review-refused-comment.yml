@@ -1,0 +1,2 @@
+title: A review comment Forgejo refuses, such as one on more lines than the instance allows, is answered as refused with nothing written, so that it can be changed or released again, instead of as a failure that may have written it.
+type: fixed

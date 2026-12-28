@@ -662,7 +662,8 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
   several lines needs Forgejo 16 or later, since an older one takes it and silently keeps its first line alone; the
   adapter asks the instance's version before it writes one, and only then. A version it cannot get for now, such as
   from an instance that does not answer, is answered as that failure, since asking again may do. Forgejo itself limits
-  how many lines a comment spans, by default to 50; a longer one it refuses is a failure with nothing written.
+  how many lines a comment spans, by default to 50. A comment Forgejo refuses, which it does only before it writes
+  one, is `NotInProfile`: naming the region for more lines than it allows, and the result for any other reason.
 
 - **A repository's pull requests** (function `list`), a pull request closed without merging (function `close`) and a
   repository forked (function `fork`), as on GitHub [above](#a-pull-requests-review-on-github): the cursor is the

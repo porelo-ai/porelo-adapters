@@ -45,6 +45,7 @@ import org.fuin.porelo.forge.github.fake.FakeGitHub;
 import org.fuin.porelo.forge.github.fake.Served;
 import org.fuin.porelo.forge.http.Http;
 import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.forge.http.Retry;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.IssueTracker;
 import org.fuin.porelo.issues.api.model.BoardRef;
@@ -54,6 +55,7 @@ import org.fuin.porelo.issues.api.model.IssueRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 
@@ -426,6 +428,7 @@ final class ScaleRig implements AutoCloseable {
         // The fake's answers carry the board's clock in their Date, as GitHub's carry GitHub's.
         final HttpClient http =
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        final Retry again = ReadTries.of(LimitFactors.DEFAULT, Telemetry.off());
         final GitHub rest =
                 counted(
                         GitHub.class,
@@ -435,6 +438,7 @@ final class ScaleRig implements AutoCloseable {
                                         new Http(http, HttpObserver.NONE),
                                         Strictness.LENIENT)
                                 .withListener(CallMeter::heard)
+                                .withRetry(again)
                                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final GitHubProjects projects =
                 counted(
@@ -444,6 +448,7 @@ final class ScaleRig implements AutoCloseable {
                                         new Http(http, HttpObserver.NONE),
                                         Strictness.LENIENT)
                                 .withListener(CallMeter::heard)
+                                .withRetry(again)
                                 .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES));
         final IssueCall.Maker calls =
                 new IssueCall.Maker(

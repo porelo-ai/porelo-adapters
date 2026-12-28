@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 import org.fuin.porelo.build.http.Transport;
-import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -75,7 +75,7 @@ class ForgejoAnswerBoundTest {
     }
 
     private final ForgejoReader.Clients clients =
-            ForgejoReader.Clients.overNetwork(LimitFactors.DEFAULT, HttpObserver.NONE);
+            ForgejoReader.Clients.overNetwork(LimitFactors.DEFAULT, Telemetry.off());
 
     @Test
     void theApiClientRefusesAnAnswerOverTheBound() {

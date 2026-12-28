@@ -40,6 +40,13 @@
             <artifactId>porelo-contracts-http</artifactId>
         </dependency>
 
+        <!-- The retry the forge clients are made with. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-http</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+        </dependency>
+
         <!-- What each adapter's main opens to record what it does. -->
         <dependency>
             <groupId>org.fuin.porelo</groupId>

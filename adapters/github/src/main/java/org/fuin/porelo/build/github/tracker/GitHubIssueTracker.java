@@ -19,6 +19,7 @@ import org.fuin.porelo.build.github.issues.IssueCall;
 import org.fuin.porelo.build.github.issues.IssueNames;
 import org.fuin.porelo.build.github.issues.Pace;
 import org.fuin.porelo.build.github.issues.ProjectFieldsRead;
+import org.fuin.porelo.build.github.issues.ReadTries;
 import org.fuin.porelo.build.github.issues.References;
 import org.fuin.porelo.build.github.review.GitHubInstance;
 import org.fuin.porelo.build.github.review.GitHubReview;
@@ -30,6 +31,7 @@ import org.fuin.porelo.forge.github.GitHubProjects;
 import org.fuin.porelo.forge.github.Strictness;
 import org.fuin.porelo.forge.http.Http;
 import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.forge.http.Retry;
 import org.fuin.porelo.issues.api.Access;
 import org.fuin.porelo.issues.api.CommentPage;
 import org.fuin.porelo.issues.api.Failure;
@@ -52,6 +54,7 @@ import org.fuin.porelo.issues.api.model.Label;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.jspecify.annotations.Nullable;
@@ -144,13 +147,16 @@ public final class GitHubIssueTracker implements IssueTracker {
             final Supplier<String> token,
             final BoardRef board) {
         final Http unobserved = new Http(http, HttpObserver.NONE);
+        final Retry again = ReadTries.of(LimitFactors.DEFAULT, Telemetry.off());
         final GitHub rest =
                 new GitHubClient(apiBase, webBase, unobserved, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
+                        .withRetry(again)
                         .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
         final GitHubProjects projects =
                 new GitHubGraphQl(apiBase, unobserved, Strictness.LENIENT)
                         .withListener(CallMeter::heard)
+                        .withRetry(again)
                         .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
         final Clock clock = Clock.systemUTC();
         final Pace pace = new Pace(clock, LimitFactors.DEFAULT);

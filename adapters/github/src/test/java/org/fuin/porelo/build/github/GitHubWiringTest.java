@@ -15,7 +15,7 @@ import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.contracts.adapter.issues.IssuesContract;
-import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
@@ -32,7 +32,7 @@ class GitHubWiringTest {
 
     private final GitHubReader shipped =
             new GitHubReader(
-                    limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                    limits -> GitHubClients.overNetwork(limits, Telemetry.off()),
                     Clock.systemUTC(),
                     LimitFactors.DEFAULT);
 
@@ -40,7 +40,7 @@ class GitHubWiringTest {
     void aBuildReadOfAClosedPortIsUnreachable() {
         final GitHubReader reader =
                 new GitHubReader(
-                        limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                        limits -> GitHubClients.overNetwork(limits, Telemetry.off()),
                         Clock.systemUTC(),
                         LimitFactors.DEFAULT);
 
@@ -65,7 +65,7 @@ class GitHubWiringTest {
     void anApiAddressTheClientDoesNotTakeIsRefusedBeforeAnyRequest() {
         final GitHubReader reader =
                 new GitHubReader(
-                        limits -> GitHubClients.overNetwork(limits, HttpObserver.NONE),
+                        limits -> GitHubClients.overNetwork(limits, Telemetry.off()),
                         Clock.systemUTC(),
                         LimitFactors.DEFAULT);
 

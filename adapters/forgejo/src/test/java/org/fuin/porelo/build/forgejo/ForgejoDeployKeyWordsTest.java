@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Map;
 import org.fuin.porelo.build.api.ForgeAccess;
-import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
@@ -58,7 +57,7 @@ class ForgejoDeployKeyWordsTest {
             final String web = "http://127.0.0.1:" + forge.getAddress().getPort() + "/";
             final ForgejoReader reader =
                     new ForgejoReader(
-                            limits -> ForgejoReader.Clients.overNetwork(limits, HttpObserver.NONE),
+                            limits -> ForgejoReader.Clients.overNetwork(limits, telemetry),
                             Clock.systemUTC(),
                             LimitFactors.DEFAULT,
                             telemetry);

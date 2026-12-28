@@ -315,9 +315,7 @@ public final class GitHubReader
                 (telemetry, limits) -> {
                     final GitHubReader reader =
                             new GitHubReader(
-                                    factors ->
-                                            GitHubClients.overNetwork(
-                                                    factors, telemetry.observer()),
+                                    factors -> GitHubClients.overNetwork(factors, telemetry),
                                     Clock.systemUTC(),
                                     limits,
                                     telemetry);

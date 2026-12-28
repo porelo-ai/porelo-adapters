@@ -12,6 +12,7 @@ import org.fuin.porelo.forge.github.Conditional;
 import org.fuin.porelo.forge.github.Delivery;
 import org.fuin.porelo.forge.github.Exchange;
 import org.fuin.porelo.forge.github.GitHubException;
+import org.fuin.porelo.forge.http.Retry;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -46,9 +47,15 @@ public final class CallMeter {
     private final ThreadLocal<Integer> heardHere = ThreadLocal.withInitial(() -> 0);
 
     /**
+     * The failure counted last on the current thread: it is thrown on when the wait after its try
+     * is cut short, and through each request it stands inside of, and is still one request.
+     */
+    private final ThreadLocal<@Nullable Exception> countedHere = new ThreadLocal<>();
+
+    /**
      * Counts one request and what its answer says of its cost.
      *
-     * @param answer The answer, or null for a request that failed.
+     * @param answer The answer.
      */
     void answered(final @Nullable Object answer) {
         requests.incrementAndGet();
@@ -58,6 +65,23 @@ public final class CallMeter {
         final var cost = Pace.cost(answer);
         if (cost != null) {
             points.addAndGet(cost.cost());
+        }
+    }
+
+    /**
+     * Counts one request that failed, once however often the same failure comes by, and as {@link
+     * #NO_ANSWER} when it was sent and got none.
+     *
+     * @param failure What was thrown.
+     */
+    void failed(final Exception failure) {
+        if (countedHere.get() == failure) {
+            return;
+        }
+        countedHere.set(failure);
+        requests.incrementAndGet();
+        if (failure instanceof GitHubException e && e.delivery() == Delivery.SENT_UNANSWERED) {
+            statuses.merge(NO_ANSWER, 1, Integer::sum);
         }
     }
 
@@ -83,10 +107,11 @@ public final class CallMeter {
     }
 
     /**
-     * Sends one request of the call with this meter told of its answers; one that was sent and got
-     * no answer at all is counted as {@link #NO_ANSWER}. The client splits the changes of one issue
-     * that pass one request's most into several, each of whose answers counts; one of those that
-     * got none after another was answered is not counted.
+     * Sends one request of the call with this meter told of its answers. The client splits the
+     * changes of one issue that pass one request's most into several, each of whose answers counts;
+     * one of those that got none is named in the client's answer instead of thrown, and is counted
+     * as {@link #NO_ANSWER} only when no other was answered. The caller tells {@link #failed} what
+     * is thrown.
      *
      * @param request The request.
      * @param <T> What it answers.
@@ -94,20 +119,11 @@ public final class CallMeter {
      */
     <T> T sending(final Supplier<T> request) {
         final int before = heardHere.get();
-        boolean unanswered = false;
-        try {
-            final T answer = during(request);
-            // The client names the parts of a write it got no answer to instead of throwing.
-            unanswered = unknown(answer);
-            return answer;
-        } catch (final GitHubException e) {
-            unanswered = e.delivery() == Delivery.SENT_UNANSWERED;
-            throw e;
-        } finally {
-            if (unanswered && heardHere.get() == before) {
-                statuses.merge(NO_ANSWER, 1, Integer::sum);
-            }
+        final T answer = during(request);
+        if (unknown(answer) && heardHere.get() == before) {
+            statuses.merge(NO_ANSWER, 1, Integer::sum);
         }
+        return answer;
     }
 
     /** {@return whether an answer names a part GitHub may or may not have saved} */
@@ -146,6 +162,19 @@ public final class CallMeter {
             meter.bytes.addAndGet(exchange.bytes());
             meter.statuses.merge(exchange.status(), 1, Integer::sum);
             meter.heardHere.set(meter.heardHere.get() + 1);
+        }
+    }
+
+    /**
+     * Counts a try of a read that failed and is followed by another, for the call the current
+     * thread serves; its answer, if it had one, was heard already.
+     *
+     * @param failed The try.
+     */
+    public static void failedTry(final Retry.FailedTry failed) {
+        final @Nullable CallMeter meter = CURRENT.get();
+        if (meter != null) {
+            meter.failed(failed.failure());
         }
     }
 

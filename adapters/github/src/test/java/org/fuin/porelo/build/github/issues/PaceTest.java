@@ -2,11 +2,7 @@ package org.fuin.porelo.build.github.issues;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
 
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -615,42 +611,6 @@ class PaceTest {
         assertThat(sent).as("only the first eighty sent").hasSize(Pace.CREATES);
     }
 
-    @Test
-    void theLineOfAReadAskedAgainLeavesTheMachineWithoutGitHubsWords() {
-        // Harm: a failure that quotes an issue is exported with the log.
-        final ByteArrayOutputStream printed = new ByteArrayOutputStream();
-        final TelemetryInMemory telemetry =
-                TelemetryInMemory.service(
-                        "test",
-                        "1",
-                        Map.of(),
-                        new PrintStream(printed, true, StandardCharsets.UTF_8));
-        final Pace telling = new Pace(clock, LimitFactors.DEFAULT, clock::pass, telemetry);
-        final AtomicInteger tries = new AtomicInteger();
-
-        telling.read(
-                call,
-                () -> {
-                    if (tries.getAndIncrement() == 0) {
-                        throw GitHubException.of(FailureKind.UNAVAILABLE, "planted title", null);
-                    }
-                    return "answered";
-                });
-
-        assertThat(printed.toString(StandardCharsets.UTF_8).lines())
-                .as("the line for this machine")
-                .singleElement()
-                .asString()
-                .contains("planted title", "asked again in 2000 ms");
-        assertThat(telemetry.lines())
-                .as("the line that may leave it")
-                .extracting(TelemetryInMemory.ExportedLine::text)
-                .singleElement()
-                .asString()
-                .contains("GitHub gave no answer", "asked again in 2000 ms")
-                .doesNotContain("planted");
-    }
-
     /** Harm: a call that asked nothing for an hour's hold shows no reason why. */
     @Test
     void aRequestHeldBackIsToldOnTheSpanOfItsCallWithTheTimeLeft() {
@@ -679,29 +639,23 @@ class PaceTest {
                         Map.of("porelo.http.retry_after_seconds", 20L));
     }
 
-    /** Harm: a slow call shows no wait of the adapter's own, so GitHub is blamed for it. */
     @Test
-    void aReadSentAgainIsToldItsTryAndThePauseBeforeIt() {
-        final List<Before> told = new ArrayList<>();
+    void aReadGitHubGivesNoAnswerToIsSentOnce() {
+        // Harm: the client repeats a read already, so a second loop here multiplies its tries.
+        final AtomicInteger tries = new AtomicInteger();
 
-        pace.read(
-                call,
-                () -> {
-                    told.add(Http.BEFORE.get());
-                    if (told.size() < 3) {
-                        throw GitHubException.of(FailureKind.UNAVAILABLE, "no answer", null);
-                    }
-                    return "answered";
-                });
+        assertThatThrownBy(
+                        () ->
+                                pace.read(
+                                        call,
+                                        () -> {
+                                            tries.incrementAndGet();
+                                            throw GitHubException.of(
+                                                    FailureKind.UNAVAILABLE, "no answer", null);
+                                        }))
+                .isInstanceOf(GitHubException.class);
 
-        assertThat(told)
-                .as("the try and the pause of each of the three")
-                .extracting(Before::attempt, Before::held, Before::queued)
-                .containsExactly(
-                        tuple(1, Duration.ZERO, Duration.ZERO),
-                        tuple(2, Duration.ofSeconds(2), Duration.ZERO),
-                        tuple(3, Duration.ofSeconds(8), Duration.ZERO));
-        assertThat(Http.BEFORE.isBound()).as("nothing left for the next request").isFalse();
+        assertThat(tries).as("the reads the pace sent").hasValue(1);
     }
 
     /** Harm: a write that waited for its turn reads as one GitHub was slow to answer. */

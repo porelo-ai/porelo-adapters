@@ -58,9 +58,7 @@ class ForgejoTraceTest {
         try (BuildServer server =
                 new BuildServer(
                         new ForgejoReader(
-                                limits ->
-                                        ForgejoReader.Clients.overNetwork(
-                                                limits, telemetry.observer()),
+                                limits -> ForgejoReader.Clients.overNetwork(limits, telemetry),
                                 Clock.systemUTC(),
                                 LimitFactors.DEFAULT),
                         directory.resolve("s").resolve("f.sock"),

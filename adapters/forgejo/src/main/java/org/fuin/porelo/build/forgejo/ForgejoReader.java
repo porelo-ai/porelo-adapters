@@ -30,6 +30,7 @@ import org.fuin.porelo.build.forgejo.review.ForgejoPullRequests;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
 import org.fuin.porelo.build.http.AdapterRecording;
 import org.fuin.porelo.build.http.FailureLog;
+import org.fuin.porelo.build.http.ReadsAgain;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
@@ -39,8 +40,9 @@ import org.fuin.porelo.build.review.PullRequestCalls;
 import org.fuin.porelo.build.review.PullRequestsServing;
 import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
+import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.http.Http;
-import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.forge.http.Retry;
 import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
@@ -154,25 +156,36 @@ public final class ForgejoReader
         /**
          * Returns the clients that reach Forgejo over the network through one transport.
          *
-         * @param limits The time factors, whose {@code services} scales the connect bound.
-         * @param observer Told of each request.
+         * @param limits The time factors, whose {@code services} scales the connect bound and whose
+         *     {@code retries} the waits before a read is sent again.
+         * @param telemetry Told of each request, and of each failed try of a read.
          * @return They.
          */
-        static Clients overNetwork(final LimitFactors limits, final HttpObserver observer) {
-            final Http http = new Http(Transport.trusting(limits), observer);
+        static Clients overNetwork(final LimitFactors limits, final Telemetry telemetry) {
+            final Http http = new Http(Transport.trusting(limits), telemetry.observer());
+            final Retry again =
+                    ReadsAgain.of(limits, telemetry, "Forgejo", Clients::kind, failed -> {});
             return new Clients() {
                 @Override
                 public Forgejo api(final String api) {
                     return ForgejoClient.forApi(URI.create(api), http)
+                            .withRetry(again)
                             .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
                 }
 
                 @Override
                 public Forgejo web(final String web) {
                     return ForgejoClient.forWeb(URI.create(web), http)
+                            .withRetry(again)
                             .withMostAnswerBytes(Transport.MOST_ANSWER_BYTES);
                 }
             };
+        }
+
+        private static String kind(final Exception failure) {
+            return failure instanceof ForgejoException e
+                    ? e.kind() + ", status " + e.status()
+                    : failure.getClass().getName();
         }
     }
 
@@ -281,8 +294,7 @@ public final class ForgejoReader
                 (telemetry, limits) ->
                         new BuildAdapter(
                                 new ForgejoReader(
-                                        factors ->
-                                                Clients.overNetwork(factors, telemetry.observer()),
+                                        factors -> Clients.overNetwork(factors, telemetry),
                                         Clock.systemUTC(),
                                         limits,
                                         telemetry),

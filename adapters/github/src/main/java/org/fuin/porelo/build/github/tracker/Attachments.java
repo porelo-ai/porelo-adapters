@@ -215,7 +215,7 @@ final class Attachments {
             final DownloadedAttachment answer;
             try {
                 answer =
-                        pace.once(
+                        pace.read(
                                 call,
                                 () ->
                                         call.rest()

@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Map;
 import org.fuin.porelo.build.api.ForgeAccess;
-import org.fuin.porelo.forge.http.HttpObserver;
 import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
@@ -60,8 +59,7 @@ class GitHubDeployKeyWordsTest {
                     new GitHubReader(
                             limits ->
                                     new LoopbackClients(
-                                            GitHubClients.overNetwork(limits, HttpObserver.NONE),
-                                            web),
+                                            GitHubClients.overNetwork(limits, telemetry), web),
                             Clock.systemUTC(),
                             LimitFactors.DEFAULT,
                             telemetry);

@@ -143,6 +143,7 @@ class ModuleRelationsTest {
                                 "porelo-wire",
                                 "porelo-wire-adapter",
                                 "porelo-contracts-http",
+                                "porelo-forge-http",
                                 "porelo-telemetry")),
                 new Module("adapters/review", "porelo-adapter-review", Set.of("porelo-build-api")),
                 new Module(

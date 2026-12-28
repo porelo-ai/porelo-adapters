@@ -467,8 +467,12 @@ included, so a caller that asks `WholeBoard` and then `Schema` reads the project
 started anew answers `WholeBoard` from its file without a request. GitHub is asked only by the soft refresh, which
 runs for `ChangedSince` and as one quick check before a batch is executed.
 
-A read GitHub gives no answer to, or answers with a server error, is sent again twice, 2 s and then 8 s later, as long as the
-call's deadline allows, and each time is logged in one line with GitHub's words; a refusal for the rate is never sent again early, and a write is never sent again blind.
+The forge client alone sends a read again, for every service of both adapters: one whose connection was lost or that was
+answered with a server error is tried at most four times, 1 s, 2 s and 4 s apart, as long as the call's deadline
+allows, and each failed try that is followed by another is logged in one line with the forge's words and counted among
+the call's requests. A wait the forge names is kept when it is longer, up to 60 s. A read that ran into its time limit, a
+query GitHub found too costly and a refusal for the rate are not sent again by the client, a download never is, and a
+write is never sent again blind.
 
 #### The soft refresh
 

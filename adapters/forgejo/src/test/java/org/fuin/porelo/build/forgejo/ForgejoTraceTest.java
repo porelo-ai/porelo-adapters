@@ -7,23 +7,25 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
-import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 import org.fuin.porelo.build.api.BuildServer;
+import org.fuin.porelo.contracts.http.CallFailedException;
+import org.fuin.porelo.contracts.http.HttpClient;
+import org.fuin.porelo.contracts.http.Limits;
 import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The trace of a caller goes on through the served Forgejo adapter to its request at Forgejo. */
+@Timeout(120)
 class ForgejoTraceTest {
 
     private static final String TOKEN = "planted-token-0123456789";
@@ -37,7 +39,7 @@ class ForgejoTraceTest {
     /** Harm: a slow or refused request at Forgejo cannot be found from the call that made it. */
     @Test
     void theRequestOfACallStandsUnderItInTheCallersTraceWithoutTheTokenOrForgejosWords()
-            throws IOException {
+            throws IOException, CallFailedException {
         final TelemetryInMemory telemetry =
                 TelemetryInMemory.service("porelo-adapter-forgejo", "1", Map.of(), System.err);
         final HttpServer forgejo =
@@ -70,7 +72,7 @@ class ForgejoTraceTest {
             forgejo.stop(0);
         }
 
-        final List<TelemetryInMemory.FinishedSpan> spans = telemetry.spans();
+        final List<TelemetryInMemory.FinishedSpan> spans = spansOf(telemetry);
         assertThat(spans)
                 .as("the request, which ends first, and the call")
                 .extracting(
@@ -88,22 +90,43 @@ class ForgejoTraceTest {
                 .doesNotContain("planted");
     }
 
-    private static void ask(final Path socket, final String body) throws IOException {
-        final String request =
-                "POST /Review/Account HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
-                        + "Content-Type: application/json\r\nAccept: application/json\r\n"
-                        + ("traceparent: 00-" + TRACE + "-" + CALLER + "-01\r\n")
-                        + ("Content-Length: " + body.length() + "\r\n\r\n" + body);
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(socket));
-            final ByteBuffer bytes = ByteBuffer.wrap(request.getBytes(StandardCharsets.UTF_8));
-            while (bytes.hasRemaining()) {
-                channel.write(bytes);
+    /**
+     * Calls through the client Porelo itself uses: it takes the answer by its length. A read that
+     * waits for the connection's end may wait for ever on Windows.
+     */
+    private static void ask(final Path socket, final String body) throws CallFailedException {
+        try (HttpClient client =
+                HttpClient.of(new HttpClient.Settings(socket, Duration.ofSeconds(20), null))) {
+            final HttpClient.PlainAnswer answer =
+                    client.plain(
+                            new HttpClient.PlainRequest(
+                                    "POST",
+                                    "/Review/Account",
+                                    List.of(
+                                            new HttpClient.Header(
+                                                    "Content-Type", "application/json"),
+                                            new HttpClient.Header("Accept", "application/json"),
+                                            new HttpClient.Header(
+                                                    "traceparent",
+                                                    "00-" + TRACE + "-" + CALLER + "-01")),
+                                    body.getBytes(StandardCharsets.UTF_8)),
+                            Limits.within(Duration.ofSeconds(20)));
+            assertThat(answer.status()).as("the adapter's answer, an error").isNotEqualTo(200);
+        }
+    }
+
+    /**
+     * {@return the spans, once the call's own has ended, which is only after its answer went out}
+     */
+    private static List<TelemetryInMemory.FinishedSpan> spansOf(final TelemetryInMemory telemetry) {
+        final long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (true) {
+            final List<TelemetryInMemory.FinishedSpan> spans = telemetry.spans();
+            if (spans.stream().anyMatch(each -> each.kind() == TelemetryInMemory.Kind.SERVER)) {
+                return spans;
             }
-            final byte[] answer = Channels.newInputStream(channel).readAllBytes();
-            assertThat(new String(answer, StandardCharsets.UTF_8))
-                    .as("the adapter's answer")
-                    .startsWith("HTTP/1.1 ");
+            assertThat(System.nanoTime()).as("time to wait for the call's end").isLessThan(until);
+            LockSupport.parkNanos(Duration.ofMillis(10).toNanos());
         }
     }
 }

@@ -263,7 +263,7 @@ jobs:
                     - system: Windows
                       runner: windows-2025
         runs-on: ${{ github.server_url == 'https://github.com' && matrix.runner || 'ubuntu-24.04' }}
-        timeout-minutes: 75
+        timeout-minutes: 30
         env:
             PUBLISH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main' }}
             PYTHONUTF8: '1'

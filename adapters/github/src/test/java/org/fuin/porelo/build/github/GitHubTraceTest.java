@@ -50,9 +50,11 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The trace of a caller goes on through the served GitHub adapter to every request at GitHub. */
+@Timeout(120)
 class GitHubTraceTest {
 
     private static final String ORG = "fake-org";

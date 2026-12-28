@@ -1,0 +1,2 @@
+title: A review comment on several lines is written to Forgejo 16 and later as it is and read back with all its lines, and is still refused, with nothing written, where Forgejo is older or gives no version.
+type: fixed

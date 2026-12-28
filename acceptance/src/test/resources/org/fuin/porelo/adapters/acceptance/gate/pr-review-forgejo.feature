@@ -5,8 +5,8 @@ Feature: A task's runs at a pull request on Forgejo, each answer released before
     adapter, the pull request is in a scratch repository the scenario makes under the test owner and removes
     at its end, and the test identity's token is the person's credential of the instance, for review and for git, which never reaches the
     task. The test's own calls to Forgejo, the answers in the thread among them, go from the host the suite runs
-    on, with the same identity. Forgejo has no reply in a thread, no comment on several lines and no suggestion: every
-    word there is a single-line comment, and a thread is the comments on one path and line. Selected only by its tag;
+    on, with the same identity. Forgejo has no reply in a thread and no suggestion: every
+    word there is a comment on the same line, and a thread is the comments on one path and lines. Selected only by its tag;
     it fails, never skips, when its variables are missing.
 
     Scenario: a reviewer comments on Forgejo, and answers the test identity twice, each answer released before it goes out

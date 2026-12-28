@@ -188,8 +188,8 @@ public final class ForgejoReviewSteps {
 
     /**
      * Has the stub agent comment on one line in its next run, committed to the pull request's head
-     * on Forgejo: Forgejo has no reply in a thread, no comment on several lines and no suggestion,
-     * so the reviewer's every word there, its answers too, is a comment on the same line.
+     * on Forgejo: Forgejo has no reply in a thread and no suggestion, so the reviewer's every word
+     * there, its answers too, is a comment on the same line.
      *
      * @param text What the comment says.
      * @throws IOException If Forgejo cannot be reached.

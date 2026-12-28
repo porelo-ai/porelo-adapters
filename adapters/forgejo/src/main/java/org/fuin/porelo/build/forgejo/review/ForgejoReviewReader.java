@@ -54,11 +54,11 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Answers Porelo's review contract for Forgejo: a pull request's facts, the open one of a branch,
- * opening one, its conversation as profile 2 pages and one released result written as a single-line
- * comment. Forgejo has no reply to a review comment and no call to resolve a conversation, so
- * neither function is served. Every call takes the instance's web address and the token lent for
- * it, keeps neither, asks the instance's Forgejo client nothing before its arguments are checked,
- * ends within its own length, judges a failure by the client's kind alone, and reaches no verdict.
+ * opening one, its conversation as profile 2 pages and one released result written as a comment on
+ * lines. Forgejo has no reply to a review comment and no call to resolve a conversation, so neither
+ * function is served. Every call takes the instance's web address and the token lent for it, keeps
+ * neither, asks the instance's Forgejo client nothing before its arguments are checked, ends within
+ * its own length, judges a failure by the client's kind alone, and reaches no verdict.
  */
 public final class ForgejoReviewReader implements ReviewReader {
 
@@ -455,15 +455,20 @@ public final class ForgejoReviewReader implements ReviewReader {
         }
         final String commit =
                 run.path("versionControlProvenance").path(0).path("revisionId").asText();
+        final Forgejo client = within(instance);
         final ForgejoReviewWrite.Call call;
         try {
             call = ForgejoReviewWrite.render(results.get(0), commit);
+            ForgejoReviewWrite.requireLinesKept(client, access.token(), call);
         } catch (ReviewRefusal ex) {
             throw ForgeReviewRefused.notInProfile("runs[0].results[0]." + ex.path());
+        } catch (ForgejoException ex) {
+            // Nothing is written yet, so a lost answer is no write of unknown outcome.
+            throw refused(ex, false, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         }
         try {
             return ForgejoReviewWrite.send(
-                    within(instance), access.token(), at.owner(), at.repo(), at.number(), call);
+                    client, access.token(), at.owner(), at.repo(), at.number(), call);
         } catch (ForgejoException ex) {
             throw refused(ex, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         } catch (IllegalStateException ex) {

@@ -654,11 +654,15 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
   its `ref` is `refs/pull/<n>/head`; opening one, with `from` and a `body`, is described
   [above](#opening-the-tasks-pull-request).
 - **Its conversation, page by page**: each line comment of a submitted review as one result, a comment on the same
-  file, side and line as the thread's first one counted as its reply. A thread is named by its first comment's ID
+  file, side and lines as the thread's first one counted as its reply. A thread is named by its first comment's ID
   and reads resolved when Forgejo shows who resolved it. A pending review is the reading account's own and is left
   out; a comment that names both sides, or neither, is left out and the page says `partial`.
-- **One released single-line comment**, written as one review with exactly one call and never repeated: when
-  Forgejo's answer is lost or cannot be read, the answer is `WriteOutcomeUnknown`, and Porelo decides.
+- **One released comment on one line or several**, written as one review with exactly one call and never repeated: when
+  Forgejo's answer is lost or cannot be read, the answer is `WriteOutcomeUnknown`, and Porelo decides. A comment on
+  several lines needs Forgejo 16 or later, since an older one takes it and silently keeps its first line alone; the
+  adapter asks the instance's version before it writes one, and only then. A version it cannot get for now, such as
+  from an instance that does not answer, is answered as that failure, since asking again may do. Forgejo itself limits
+  how many lines a comment spans, by default to 50; a longer one it refuses is a failure with nothing written.
 
 - **A repository's pull requests** (function `list`), a pull request closed without merging (function `close`) and a
   repository forked (function `fork`), as on GitHub [above](#a-pull-requests-review-on-github): the cursor is the
@@ -674,12 +678,12 @@ Beside the build, the Forgejo adapter serves the same review contract, with what
 
 What Forgejo's API cannot do:
 
-- **It cannot** answer a comment in its thread, comment on several lines at once, propose a change or resolve a
-  conversation.
+- **It cannot** answer a comment in its thread, propose a change or resolve a conversation.
 - **So a reply, a `Post` with `opens` false, is answered `NotSupported` for the function `comment`**, and `Resolve`
   for `thread-resolve`, both without a request.
-- **Refused with `NotInProfile` before any call**: a region over more than one line, a `suggestion`, and a reply
-  document sent with `opens` true, naming `porelo/replyTo`.
+- **Refused with `NotInProfile` before any call**: a `suggestion`, and a reply document sent with `opens` true, naming
+  `porelo/replyTo`. **Refused with it before any write**: a region over more than one line, for a Forgejo below 16 or
+  one that answers no readable version, naming the region.
 
 #### Accounts, keys and repositories on Forgejo
 

@@ -48,7 +48,7 @@ class ForgejoReviewTest {
 
     @Test
     void theStubsCommentOnForgejoIsOneLineWithNoSuggestion() {
-        // Forgejo takes no comment on several lines and no suggestion: either would be refused.
+        // Forgejo takes no suggestion, and several lines only from version 16 on.
         final String file =
                 StubReview.singleLine(
                         "https://127.0.0.1:3443/owner/scratch/pulls/1", "a".repeat(40), "Why?");

@@ -41,6 +41,7 @@ import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.Repository;
+import org.fuin.porelo.forge.forgejo.model.ServerVersion;
 import org.fuin.porelo.forge.forgejo.model.User;
 import org.jspecify.annotations.Nullable;
 
@@ -95,6 +96,7 @@ public final class FakeForgejo implements Forgejo {
         private final Map<String, Object> branches = new HashMap<>();
         private @Nullable Object repository;
         private @Nullable Object user;
+        private @Nullable Object version;
         private final Map<String, Object> repositories = new HashMap<>();
         private @Nullable Object forked;
         private @Nullable Object closed;
@@ -321,6 +323,12 @@ public final class FakeForgejo implements Forgejo {
     /** Answers the next create of a pull request: a {@link PullRequest} or a {@link Failure}. */
     public FakeForgejo created(final Object answer) {
         script.created.add(answer);
+        return this;
+    }
+
+    /** Answers the server's version: a {@link ServerVersion} or a {@link Failure}. */
+    public FakeForgejo version(final Object answer) {
+        script.version = answer;
         return this;
     }
 
@@ -640,6 +648,12 @@ public final class FakeForgejo implements Forgejo {
     }
 
     @Override
+    public ServerVersion version(final String token) {
+        ask("version", token, "", "", "");
+        return answer(token, script.version, ServerVersion.class);
+    }
+
+    @Override
     public PullReview createReview(
             final String token,
             final String owner,
@@ -647,12 +661,16 @@ public final class FakeForgejo implements Forgejo {
             final long index,
             final CreatePullReviewOptions body) {
         for (final CreatePullReviewComment each : body.comments()) {
-            final Long line = each.newPosition();
-            final boolean added = line != null && line > 0;
+            final Long onNew = each.newPosition();
+            final boolean added = onNew != null && onNew > 0;
+            final Long line = added ? onNew : each.oldPosition();
+            final Long extra = each.extraLinesCount();
             FakedCase.wrote(
                     "openThread "
                             + each.path()
-                            + (added ? " new " + line : " old " + each.oldPosition())
+                            + (added ? " new " : " old ")
+                            + line
+                            + (extra == null || extra == 0 ? "" : "-" + (line + extra))
                             + ": "
                             + each.body());
         }

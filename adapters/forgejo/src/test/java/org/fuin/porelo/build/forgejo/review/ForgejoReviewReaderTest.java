@@ -36,10 +36,13 @@ import org.fuin.porelo.forge.forgejo.model.PullRequest;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.Repository;
+import org.fuin.porelo.forge.forgejo.model.ServerVersion;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The review service on a fake Forgejo client: what it asks and what it makes of the answers. */
@@ -270,6 +273,70 @@ class ForgejoReviewReaderTest {
                 .isEqualTo("101");
         assertThat(forge.asked())
                 .containsExactly("createReview 1 on " + HEAD, "reviewComments 1 review 900");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"16.0.0", "17.0.0+gitea-1.22.0"})
+    void severalLinesAreWrittenToAForgejoThatKeepsThem(final String version) {
+        forge.version(make(ServerVersion.class, "version", version))
+                .createdReview(make(PullReview.class, "id", 900L))
+                .reviewComments(900, List.of(make(PullReviewComment.class, "id", 101L)));
+        assertThat(reader(forge).post(ACCESS, PULL, onSeveralLines(), true)).isEqualTo("101");
+        assertThat(forge.asked())
+                .as("the version is asked before the one write")
+                .containsExactly(
+                        "version", "createReview 1 on " + HEAD, "reviewComments 1 review 900");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"15.0.15+gitea-1.22.0", "1.22.0", "", "development", "99999999999.0"})
+    void severalLinesAreNeverWrittenToAForgejoThatMayDropThem(final String version) {
+        forge.version(make(ServerVersion.class, "version", version));
+        assertRegionRefusedUnwritten();
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = FailureKind.class,
+            names = {"MALFORMED", "NOT_FOUND", "REFUSED"})
+    void severalLinesAreNeverWrittenWhereForgejoGivesNoVersion(final FailureKind kind) {
+        forge.version(new FakeForgejo.Failure(kind));
+        assertRegionRefusedUnwritten();
+    }
+
+    private void assertRegionRefusedUnwritten() {
+        assertThatThrownBy(() -> reader(forge).post(ACCESS, PULL, onSeveralLines(), true))
+                .as("a comment cut to its first line would pass for the released one")
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class,
+                        e -> assertThat(e.field()).isEqualTo("runs[0].results[0].region"));
+        assertThat(forge.asked()).as("nothing is written").containsExactly("version");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "UNAVAILABLE,UNREACHABLE",
+        "WRITE_OUTCOME_UNKNOWN,UNREACHABLE",
+        "RATE_LIMITED,RATE_LIMITED",
+        "CREDENTIAL_REFUSED,CREDENTIAL_REFUSED"
+    })
+    void aVersionNotAnsweredForNowRefusesNoLines(
+            final FailureKind kind, final ForgeReviewRefused.Reason reason) {
+        // Named as the lines' fault, a released comment would be given up though a retry sends it.
+        forge.version(new FakeForgejo.Failure(kind));
+        assertThatThrownBy(() -> reader(forge).post(ACCESS, PULL, onSeveralLines(), true))
+                .isInstanceOfSatisfying(
+                        ForgeReviewRefused.class, e -> assertThat(e.reason()).isEqualTo(reason));
+        assertThat(forge.asked()).as("nothing is written").containsExactly("version");
+    }
+
+    private static String onSeveralLines() {
+        final ObjectNode document = submission();
+        ((ObjectNode) result(document).at("/locations/0/physicalLocation/region"))
+                .put("startLine", 10)
+                .put("endLine", 12);
+        return document.toString();
     }
 
     @Test

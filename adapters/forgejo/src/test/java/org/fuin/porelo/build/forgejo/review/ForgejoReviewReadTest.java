@@ -1,6 +1,7 @@
 package org.fuin.porelo.build.forgejo.review;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonSchemaFactory;
@@ -16,6 +17,9 @@ import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
 import org.fuin.porelo.forge.forgejo.model.User;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ForgejoReviewReadTest {
 
@@ -77,6 +81,35 @@ class ForgejoReviewReadTest {
         assertThat(read.results().getFirst().at("/properties/porelo~1createdAt").asText())
                 .as("creation time is UTC with fractions removed")
                 .isEqualTo("2026-10-30T09:14:02Z");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10,0", "0,10"})
+    void aCommentOnSeveralLinesKeepsThemAllAndItsRepliesItsThread(
+            final int position, final int original) {
+        final ForgejoReviewRead.Read read =
+                read(
+                        onLines(101, position, original, 2L),
+                        onLines(102, position, original, 2L),
+                        comment(103, "One line", "a.java", position, original));
+
+        assertThat(read.complete()).as("every comment fits the profile").isTrue();
+        assertThat(read.results())
+                .extracting(
+                        r -> r.at("/properties/porelo~1threadId").asText(),
+                        r -> r.at("/locations/0/physicalLocation/region/startLine").asInt(),
+                        r -> r.at("/locations/0/physicalLocation/region/endLine").asInt())
+                .as("the comment on the first line alone is a thread of its own")
+                .containsExactly(tuple("101", 10, 12), tuple("101", 10, 12), tuple("103", 10, 10));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, ProfileResult.REGION_LIMIT, Long.MAX_VALUE})
+    void aCommentOnLinesTheProfileCannotHoldIsHeldNotCutShort(final long extra) {
+        final ForgejoReviewRead.Read read = read(onLines(101, 10, 0, extra));
+
+        assertThat(read.results()).as("no part of the lines is passed off as all").isEmpty();
+        assertThat(read.complete()).as("the page says that something is missing").isFalse();
     }
 
     @Test
@@ -385,6 +418,27 @@ class ForgejoReviewReadTest {
         return new PullReviewComment(
                 body, "commit", CREATED, null, 0L, null, id, "base", original, path, position, 1L,
                 null, resolver, CREATED, user);
+    }
+
+    private static PullReviewComment onLines(
+            long id, Integer position, Integer original, Long extra) {
+        return new PullReviewComment(
+                "Text",
+                "commit",
+                CREATED,
+                null,
+                extra,
+                null,
+                id,
+                "base",
+                original,
+                "a.java",
+                position,
+                1L,
+                null,
+                null,
+                CREATED,
+                user(71, "author"));
     }
 
     private static User user(long id, String login) {

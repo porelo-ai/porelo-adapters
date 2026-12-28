@@ -11,6 +11,7 @@ import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.ForgejoException;
 import org.fuin.porelo.forge.forgejo.model.PullReview;
 import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
+import org.fuin.porelo.forge.forgejo.model.ServerVersion;
 
 /**
  * What Forgejo holds for the published cases of reading a pull request's threads and opening one:
@@ -41,6 +42,7 @@ final class ForgejoConversation {
                     .createdReview(new FakeForgejo.Failure(FailureKind.WRITE_OUTCOME_UNKNOWN));
         } else if (name.startsWith("post-")) {
             forge.only(ForgejoScenes.REPOSITORY)
+                    .version(make(ServerVersion.class, "version", "17.0.0+gitea-1.22.0"))
                     .createdReview(review(POSTED, "COMMENT"))
                     .reviewComments(
                             POSTED, List.of(comment(4467633645L, "doc/a b.md", 10, 0, false, "")));
@@ -70,9 +72,14 @@ final class ForgejoConversation {
                                 comment(101, gate, 12, 0, false, "Use the constant [here]{0}."),
                                 comment(201, doc, 0, 4, true, "Old line read wrong."),
                                 comment(203, doc, 0, 4, false, "And again.")));
+        final boolean span = name.equals("comments-span");
+        if (span) {
+            first.set(0, onLines(first.getFirst(), 10, 2));
+        }
         if (name.equals("comments-outside-profile")) {
             first.add(comment(301, "README.md", 0, 0, false, "On the file."));
         }
+        final PullReviewComment done = comment(102, gate, 12, 0, false, "Done \\ thanks.");
         final List<PullReview> reviews =
                 new ArrayList<>(List.of(review(1, "COMMENT"), review(2, "COMMENT")));
         forge.only(ForgejoScenes.REPOSITORY)
@@ -82,7 +89,7 @@ final class ForgejoConversation {
                 .reviewComments(
                         2,
                         List.of(
-                                comment(102, gate, 12, 0, false, "Done \\ thanks."),
+                                span ? onLines(done, 10, 2) : done,
                                 comment(202, doc, 0, 4, false, agreed)));
         if (name.equals("comments-pending")) {
             reviews.add(review(3, "PENDING"));
@@ -109,6 +116,27 @@ final class ForgejoConversation {
                 user(3, "fixture-reviewer"),
                 "commitId",
                 ForgejoServiceScenes.HEAD);
+    }
+
+    /** The comment on the new side's lines from a first one on. */
+    private static PullReviewComment onLines(
+            final PullReviewComment comment, final int first, final long extra) {
+        return make(
+                PullReviewComment.class,
+                "id",
+                comment.id(),
+                "path",
+                comment.path(),
+                "position",
+                first,
+                "extraLinesCount",
+                extra,
+                "body",
+                comment.body(),
+                "user",
+                comment.user(),
+                "createdAt",
+                comment.createdAt());
     }
 
     private static PullReviewComment comment(

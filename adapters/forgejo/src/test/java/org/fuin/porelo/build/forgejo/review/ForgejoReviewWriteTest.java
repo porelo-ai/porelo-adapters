@@ -17,6 +17,7 @@ import org.fuin.porelo.forge.forgejo.model.PullReviewComment;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ForgejoReviewWriteTest {
@@ -112,25 +113,20 @@ class ForgejoReviewWriteTest {
         assertThat(client.calls()).as("refusal precedes every request").isEmpty();
     }
 
-    @Test
-    void aMultiLineRegionIsRefusedBeforeAnyClientCall() {
+    @ParameterizedTest
+    @CsvSource({"new,10,0", "old,0,10"})
+    void aRegionOfSeveralLinesNamesItsFirstLineAndHowManyFollow(
+            final String side, final long onNew, final long onOld) {
         final ObjectNode result = comment();
+        ((ObjectNode) result.path("properties")).put("porelo/diffSide", side);
         ((ObjectNode) result.at("/locations/0/physicalLocation/region")).put("endLine", 12);
-        final FakeForgejo client = new FakeForgejo(WEB);
 
-        assertThatThrownBy(() -> send(client, ForgejoReviewWrite.render(result, COMMIT)))
-                .as("a span must not silently become a single-line comment")
-                .isInstanceOfSatisfying(
-                        ReviewRefusal.class,
-                        refusal -> {
-                            assertThat(refusal.reason())
-                                    .as("Forgejo cannot carry a span")
-                                    .isEqualTo(ReviewRefusal.Reason.NOT_SUPPORTED);
-                            assertThat(refusal.path())
-                                    .as("the region needs correction")
-                                    .isEqualTo("region");
-                        });
-        assertThat(client.calls()).as("an unsupported span is never written").isEmpty();
+        final CreatePullReviewComment comment =
+                ForgejoReviewWrite.render(result, COMMIT).review().comments().getFirst();
+
+        assertThat(comment.newPosition()).as("the new side's first line").isEqualTo(onNew);
+        assertThat(comment.oldPosition()).as("the old side's first line").isEqualTo(onOld);
+        assertThat(comment.extraLinesCount()).as("lines 11 and 12 follow").isEqualTo(2L);
     }
 
     @Test

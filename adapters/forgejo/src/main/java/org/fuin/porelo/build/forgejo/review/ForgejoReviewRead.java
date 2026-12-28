@@ -65,7 +65,7 @@ public final class ForgejoReviewRead {
     }
 
     /**
-     * Converts one pull request's reviews, grouping comments by path, side and line.
+     * Converts one pull request's reviews, grouping comments by path, side and lines.
      *
      * @param forgeHost The Forgejo instance's web host, with its port when it has one, which each
      *     result's guid is made from.
@@ -157,7 +157,9 @@ public final class ForgejoReviewRead {
                 reply);
     }
 
-    /** Forgejo names one side: a position above zero the new side's line, else the old side's. */
+    /**
+     * Forgejo names one side: a position above zero the new side's first line, else the old side's.
+     */
     private static ProfileResult.@Nullable Anchor anchorFromPositions(PullReviewComment comment) {
         final Integer position = comment.position();
         final Integer original = comment.originalPosition();
@@ -167,8 +169,12 @@ public final class ForgejoReviewRead {
         if (onNew < 0 || onOld < 0 || (onNew > 0) == (onOld > 0)) {
             return null;
         }
-        return onNew > 0
-                ? ProfileResult.Anchor.of(comment.path(), onNew, onNew, true)
-                : ProfileResult.Anchor.of(comment.path(), onOld, onOld, false);
+        final Long following = comment.extraLinesCount();
+        final long extra = following == null ? 0 : following;
+        if (extra < 0 || extra >= ProfileResult.REGION_LIMIT) {
+            return null;
+        }
+        final int first = onNew > 0 ? onNew : onOld;
+        return ProfileResult.Anchor.of(comment.path(), first, first + (int) extra, onNew > 0);
     }
 }

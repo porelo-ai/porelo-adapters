@@ -150,11 +150,11 @@ class ForgejoContractTest extends AdapterContract {
                     ServiceValues.NONE.outcome("refused");
             // Forgejo says that a repository is empty, and an empty one has no branch.
             case "reachable", "reachable-search" -> ServiceValues.NONE.outcome("absent");
-            case "comments-span" -> PULLS.outcome("last-line");
+            case "comments-span" -> PULLS.outcome("lines");
             case "comments-outside-profile" -> PULLS.outcome("held");
             // Forgejo's conversion marks no thread outdated.
             case "comments-outdated" -> PULLS.outcome("unmarked");
-            case "post-lines" -> PULLS.outcome("one-line");
+            case "post-lines" -> PULLS.outcome("written");
             case "sign-in", "sign-in-no-client" ->
                     ServiceValues.of(
                                     Map.of(

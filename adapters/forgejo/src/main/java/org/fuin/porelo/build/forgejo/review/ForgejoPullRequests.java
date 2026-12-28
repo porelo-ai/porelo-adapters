@@ -278,7 +278,8 @@ public final class ForgejoPullRequests implements PullRequestCalls {
                     ex.kind().name(),
                     ex.delay(),
                     true,
-                    PullRequestsFailure.Kind.NO_SUCH_REPOSITORY);
+                    PullRequestsFailure.Kind.NO_SUCH_REPOSITORY,
+                    ex);
         }
     }
 
@@ -291,7 +292,8 @@ public final class ForgejoPullRequests implements PullRequestCalls {
             if (ex.kind() == FailureKind.NOT_FOUND) {
                 throw new PullRequestsFailure(
                         PullRequestsFailure.Kind.CREDENTIAL_REFUSED,
-                        "Forgejo shows no account for the token");
+                        "Forgejo shows no account for the token",
+                        ex);
             }
             throw ex;
         }
@@ -352,11 +354,11 @@ public final class ForgejoPullRequests implements PullRequestCalls {
     }
 
     /**
-     * Forgejo's failure as the contract names it, judged by its kind alone; no word of Forgejo's,
-     * which may carry the token, is passed on.
+     * Forgejo's failure as the contract names it, judged by its kind alone; Forgejo's words stay in
+     * its cause, for the log.
      */
     private static PullRequestsFailure failure(
             ForgejoException ex, boolean write, PullRequestsFailure.Kind missing) {
-        return PullRequestsFailure.of("Forgejo", ex.kind().name(), ex.delay(), write, missing);
+        return PullRequestsFailure.of("Forgejo", ex.kind().name(), ex.delay(), write, missing, ex);
     }
 }

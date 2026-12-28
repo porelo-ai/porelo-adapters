@@ -25,7 +25,12 @@ class PullRequestsFailureTest {
             final String kind, final boolean write, final PullRequestsFailure.Kind named) {
         final PullRequestsFailure failure =
                 PullRequestsFailure.of(
-                        "Forge", kind, null, write, PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST);
+                        "Forge",
+                        kind,
+                        null,
+                        write,
+                        PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST,
+                        new IllegalStateException("the client's"));
 
         assertThat(failure.kind()).isEqualTo(named);
     }
@@ -38,7 +43,8 @@ class PullRequestsFailureTest {
                                         "NOT_FOUND",
                                         null,
                                         false,
-                                        PullRequestsFailure.Kind.NO_SUCH_REPOSITORY)
+                                        PullRequestsFailure.Kind.NO_SUCH_REPOSITORY,
+                                        new IllegalStateException("the client's"))
                                 .getMessage())
                 .isEqualTo("Forge names no such repository");
         assertThat(
@@ -47,7 +53,8 @@ class PullRequestsFailureTest {
                                         "RATE_LIMITED",
                                         Duration.ofMillis(1001),
                                         false,
-                                        PullRequestsFailure.Kind.NO_SUCH_REPOSITORY)
+                                        PullRequestsFailure.Kind.NO_SUCH_REPOSITORY,
+                                        new IllegalStateException("the client's"))
                                 .retryAfter())
                 .isEqualTo(2);
     }

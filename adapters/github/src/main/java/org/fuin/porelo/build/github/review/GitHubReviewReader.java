@@ -16,6 +16,7 @@ import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
+import org.fuin.porelo.build.review.Caused;
 import org.fuin.porelo.build.review.ReviewPage;
 import org.fuin.porelo.build.review.Submission;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -190,12 +191,20 @@ public final class GitHubReviewReader implements ReviewReader {
         } catch (ReviewFailure ex) {
             throw refused(ex);
         } catch (GitHubException ex) {
-            // Answered, but with nothing the contract names; its words could carry what was sent.
-            throw new IllegalStateException(ReviewFailure.unanswered(ex));
+            // Answered, but with nothing the contract names; its words go to the log alone.
+            throw new IllegalStateException(ReviewFailure.unanswered(ex), ex);
         }
     }
 
     private static ForgeReviewRefused refused(ReviewFailure failure) {
+        final ForgeReviewRefused refused = named(failure);
+        // A document outside the profile is the adapter's own refusal: no forge failed.
+        return failure.kind() == ReviewFailure.Kind.NOT_IN_PROFILE
+                ? refused
+                : Caused.byForge(refused, failure);
+    }
+
+    private static ForgeReviewRefused named(ReviewFailure failure) {
         return switch (failure.kind()) {
             case RATE_LIMITED -> ForgeReviewRefused.rateLimited(failure.retryAfter());
             case NOT_IN_PROFILE -> ForgeReviewRefused.notInProfile(failure.field());

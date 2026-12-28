@@ -32,6 +32,7 @@ import org.fuin.porelo.build.api.SignInGrant;
 import org.fuin.porelo.build.api.review.ProfileCheck;
 import org.fuin.porelo.build.api.review.SarifReading;
 import org.fuin.porelo.build.api.review.SarifRefused;
+import org.fuin.porelo.build.review.Caused;
 import org.fuin.porelo.build.review.ProfileResult;
 import org.fuin.porelo.build.review.PullBody;
 import org.fuin.porelo.build.review.ReviewPage;
@@ -115,7 +116,7 @@ public final class ForgejoReviewReader implements ReviewReader {
         } catch (ForgejoException ex) {
             if (ex.status() == 403 && ex.kind() == FailureKind.CREDENTIAL_REFUSED) {
                 // Forgejo took the token but its scope does not reach the account.
-                throw new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_ACCOUNT);
+                throw Caused.by(new ForgeReviewRefused(ForgeReviewRefused.Reason.NO_ACCOUNT), ex);
             }
             // The account has nothing to miss: not finding it says the token reaches no account.
             throw refused(ex, false, ForgeReviewRefused.Reason.CREDENTIAL_REFUSED);
@@ -314,7 +315,7 @@ public final class ForgejoReviewReader implements ReviewReader {
             case CREDENTIAL_REFUSED, NOT_FOUND, RATE_LIMITED ->
                     refused(ex, false, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
             case WRITE_OUTCOME_UNKNOWN, REFUSED, MALFORMED, UNAVAILABLE ->
-                    new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+                    Caused.by(new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE), ex);
         };
     }
 
@@ -347,7 +348,7 @@ public final class ForgejoReviewReader implements ReviewReader {
                             : client.branch(token, from, forkOf(client, token, at, from), branch);
         } catch (ForgejoException ex) {
             if (ex.kind() == FailureKind.NOT_FOUND) {
-                throw new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE);
+                throw Caused.by(new ForgeReviewRefused(ForgeReviewRefused.Reason.UNREACHABLE), ex);
             }
             throw ex;
         }
@@ -479,7 +480,8 @@ public final class ForgejoReviewReader implements ReviewReader {
             throw refused(ex, true, ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         } catch (IllegalStateException ex) {
             // The comment was written; only its id is unknown, so the write must not be repeated.
-            throw new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN);
+            throw Caused.byForge(
+                    new ForgeReviewRefused(ForgeReviewRefused.Reason.WRITE_OUTCOME_UNKNOWN), ex);
         }
     }
 
@@ -491,8 +493,10 @@ public final class ForgejoReviewReader implements ReviewReader {
     private static ForgeReviewRefused notTaken(
             ForgejoException refusal, ForgejoReviewWrite.Call call) {
         final boolean lines = call.onSeveralLines() && refusal.status() == UNPROCESSABLE;
-        return ForgeReviewRefused.notInProfile(
-                lines ? "runs[0].results[0].region" : "runs[0].results[0]");
+        return Caused.by(
+                ForgeReviewRefused.notInProfile(
+                        lines ? "runs[0].results[0].region" : "runs[0].results[0]"),
+                refusal);
     }
 
     private static ReviewFacts facts(Forgejo client, String token, Address at) {
@@ -700,9 +704,14 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     /**
      * Forgejo's refusal as the contract names it, judged by its kind alone; a write that may have
-     * landed is never retried, and no word of Forgejo's, which may carry the token, is passed on.
+     * landed is never retried, and Forgejo's words stay in the cause, for the log alone.
      */
     static RuntimeException refused(
+            ForgejoException ex, boolean write, ForgeReviewRefused.Reason missing) {
+        return Caused.by(named(ex, write, missing), ex);
+    }
+
+    private static RuntimeException named(
             ForgejoException ex, boolean write, ForgeReviewRefused.Reason missing) {
         return switch (ex.kind()) {
             case CREDENTIAL_REFUSED ->

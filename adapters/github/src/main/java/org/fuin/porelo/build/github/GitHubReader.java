@@ -12,7 +12,9 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.ForkedRepository;
 import org.fuin.porelo.build.api.FoundPullRequest;
+import org.fuin.porelo.build.api.PullRequestPage;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -28,6 +30,7 @@ import org.fuin.porelo.build.github.review.GitHubReviewReader;
 import org.fuin.porelo.build.github.tracker.Caches;
 import org.fuin.porelo.build.github.tracker.GitHubIssueTracker;
 import org.fuin.porelo.build.http.AdapterRecording;
+import org.fuin.porelo.build.http.FailureLog;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
 import org.fuin.porelo.build.http.directory.DirectoryServing;
@@ -152,6 +155,8 @@ public final class GitHubReader
 
     private final Pace pace;
 
+    private final FailureLog failures;
+
     private final IssueCall.Maker calls;
 
     /**
@@ -201,7 +206,8 @@ public final class GitHubReader
      * @param clients Makes the forge clients, their connect bound scaled by the factors given.
      * @param clock What time it is, for what a call has left.
      * @param limits The time factors, whose {@code services} scales each deadline.
-     * @param telemetry What the issues service, its pace and its caches record with.
+     * @param telemetry What the issues service, its pace and its caches record with, and what a
+     *     failed review call is logged with.
      */
     GitHubReader(
             final Function<LimitFactors, GitHubClients> clients,
@@ -241,6 +247,7 @@ public final class GitHubReader
         this.directory = new GitHubDirectory(made::forWeb, call, clock);
         this.admin = new GitHubAdmin(made::forWeb, call, clock);
         this.pace = pace;
+        this.failures = new FailureLog(pace.telemetry());
         this.caches = caches;
         this.calls = new IssueCall.Maker(made::forWeb, made::projectsForWeb, call, clock);
     }
@@ -316,19 +323,20 @@ public final class GitHubReader
     /** Returns a pull request's facts, as {@link GitHubReviewReader} reads them. */
     @Override
     public ReviewFacts pullRequest(final ForgeAccess access, final String url) {
-        return review.pullRequest(access, url);
+        return failures.answering(
+                "PullRequest", access.token(), () -> review.pullRequest(access, url));
     }
 
     /** Returns the account the lent token stands for, as {@link GitHubReviewReader} reads it. */
     @Override
     public ReviewAccount account(final ForgeAccess access) {
-        return review.account(access);
+        return failures.answering("Account", access.token(), () -> review.account(access));
     }
 
     /** Describes how the instance grants a token to a person's sign-in; asks GitHub nothing. */
     @Override
     public SignInGrant signIn(final String api, final @Nullable String clientId) {
-        return review.signIn(api, clientId);
+        return failures.answering("SignIn", null, () -> review.signIn(api, clientId));
     }
 
     /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
@@ -338,7 +346,10 @@ public final class GitHubReader
             final String upstream,
             final String branch,
             final @Nullable String from) {
-        return review.pullRequestOf(access, upstream, branch, from);
+        return failures.answering(
+                "PullRequestOf",
+                access.token(),
+                () -> review.pullRequestOf(access, upstream, branch, from));
     }
 
     /** Opens the branch's pull request into the default branch, or returns the open one. */
@@ -350,14 +361,18 @@ public final class GitHubReader
             final @Nullable String title,
             final @Nullable String from,
             final @Nullable String body) {
-        return review.open(access, upstream, branch, title, from, body);
+        return failures.answering(
+                "OpenPullRequest",
+                access.token(),
+                () -> review.open(access, upstream, branch, title, from, body));
     }
 
     /** Returns one page of a pull request's conversation. */
     @Override
     public ConversationPage comments(
             final ForgeAccess access, final String url, final @Nullable String cursor) {
-        return review.comments(access, url, cursor);
+        return failures.answering(
+                "Comments", access.token(), () -> review.comments(access, url, cursor));
     }
 
     /** Writes one released result, once. */
@@ -367,13 +382,55 @@ public final class GitHubReader
             final String url,
             final String document,
             final boolean opens) {
-        return review.post(access, url, document, opens);
+        return failures.answering(
+                "Post", access.token(), () -> review.post(access, url, document, opens));
     }
 
     /** Marks one thread of a pull request resolved. */
     @Override
     public void resolve(final ForgeAccess access, final String url, final String thread) {
-        review.resolve(access, url, thread);
+        failures.answering(
+                "Resolve",
+                access.token(),
+                () -> {
+                    review.resolve(access, url, thread);
+                    return thread;
+                });
+    }
+
+    /** Returns one page of a repository's pull requests. */
+    @Override
+    public PullRequestPage pullRequests(
+            final ForgeAccess access,
+            final String upstream,
+            final ReviewFacts.State state,
+            final @Nullable String author,
+            final @Nullable String cursor) {
+        return failures.answering(
+                "PullRequests",
+                access.token(),
+                () ->
+                        PullRequestsServing.super.pullRequests(
+                                access, upstream, state, author, cursor));
+    }
+
+    /** Closes a pull request, with a comment when one is given. */
+    @Override
+    public void close(final ForgeAccess access, final String url, final @Nullable String comment) {
+        failures.answering(
+                "Close",
+                access.token(),
+                () -> {
+                    PullRequestsServing.super.close(access, url, comment);
+                    return url;
+                });
+    }
+
+    /** Forks a repository into the account the token stands for, or answers its fork. */
+    @Override
+    public ForkedRepository fork(final ForgeAccess access, final String upstream) {
+        return failures.answering(
+                "Fork", access.token(), () -> PullRequestsServing.super.fork(access, upstream));
     }
 
     /** Returns what this adapter serves. */

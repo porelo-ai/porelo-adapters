@@ -40,6 +40,13 @@ public final class PullRequestRefusals {
      * @return The exception to throw.
      */
     static RuntimeException refused(PullRequestsFailure failure) {
+        if (failure.kind() == PullRequestsFailure.Kind.FAILED) {
+            return failure;
+        }
+        return Caused.byForge(named(failure), failure);
+    }
+
+    private static RuntimeException named(PullRequestsFailure failure) {
         return switch (failure.kind()) {
             case RATE_LIMITED -> ForgeReviewRefused.rateLimited(failure.retryAfter());
             case CREDENTIAL_REFUSED -> new ForgeReviewRefused(Reason.CREDENTIAL_REFUSED);

@@ -274,11 +274,11 @@ public final class GitHubPullRequests implements PullRequestCalls {
     }
 
     /**
-     * GitHub's failure as the contract names it, judged by its kind alone; no word of GitHub's,
-     * which may carry the token, is passed on.
+     * GitHub's failure as the contract names it, judged by its kind alone; GitHub's words stay in
+     * its cause, for the log.
      */
     private static PullRequestsFailure failure(
             GitHubException ex, boolean write, PullRequestsFailure.Kind missing) {
-        return PullRequestsFailure.of("GitHub", ex.kind().name(), ex.delay(), write, missing);
+        return PullRequestsFailure.of("GitHub", ex.kind().name(), ex.delay(), write, missing, ex);
     }
 }

@@ -418,7 +418,6 @@ class GitHubReviewTest {
                             thrown -> {
                                 assertThat(String.valueOf(thrown.getMessage()))
                                         .doesNotContain(TOKEN);
-                                assertThat(thrown.getCause()).isNull();
                             });
         }
     }

@@ -45,7 +45,8 @@ final class ForgejoCloseComment {
                     ex.kind().name(),
                     ex.delay(),
                     false,
-                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST);
+                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST,
+                    ex);
         }
         try {
             client.createIssueComment(
@@ -60,7 +61,8 @@ final class ForgejoCloseComment {
                     ex.kind().name(),
                     ex.delay(),
                     true,
-                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST);
+                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST,
+                    ex);
         }
     }
 }

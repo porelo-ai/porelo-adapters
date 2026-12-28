@@ -146,6 +146,34 @@ class ForgejoReviewProcessTest {
     }
 
     @Test
+    void aFailedCallIsOneRecordOnStandardErrorAndHoldsNoToken() throws IOException {
+        // Harm: a failure nobody can explain, or the lent token in the log Porelo keeps.
+        final Path errors = scratch.resolve("errors").toAbsolutePath();
+        final Path logging = scratch.resolve("logging");
+        Files.writeString(
+                logging, "#!/bin/sh\nexec '" + executable() + "' \"$@\" 2>> '" + errors + "'\n");
+        try (InstalledReviewReader reader =
+                new InstalledReviewReader(
+                        "forgejo",
+                        JavaExecutable.catalog(scratch.resolve("lc"), "forgejo", logging),
+                        scratch.resolve("l"),
+                        address -> () -> {})) {
+            assertThatThrownBy(() -> reader.pullRequest(ACCESS, PULL))
+                    .as("nothing listens on port 9")
+                    .isInstanceOf(ForgeReviewRefused.class);
+        }
+
+        final String written = Files.readString(errors);
+        assertThat(written.lines().filter(line -> line.startsWith("PullRequest failed: ")))
+                .as("one record: " + written)
+                .hasSize(1);
+        assertThat(written)
+                .as("the class of the lost connection, also in the native image")
+                .contains("caused by java.net.ConnectException")
+                .doesNotContain(TOKEN);
+    }
+
+    @Test
     void theDescribeAnswersInTheClearedEnvironmentTheHostStartsItIn() throws Exception {
         final Path output = scratch.resolve("describe.out");
         final ProcessBuilder builder =

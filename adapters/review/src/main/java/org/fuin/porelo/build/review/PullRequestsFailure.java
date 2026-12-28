@@ -5,8 +5,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A listing, closing or forking call that failed, named by the error the contract answers it with.
- * Its message names what failed in the adapter's own words, never what the forge said, which could
- * carry a token or a body.
+ * Its message names what failed in the adapter's own words; what the forge said stays in its cause,
+ * for the log.
  */
 public final class PullRequestsFailure extends RuntimeException {
 
@@ -62,6 +62,18 @@ public final class PullRequestsFailure extends RuntimeException {
         this(kind, message, 0);
     }
 
+    /**
+     * Constructor.
+     *
+     * @param kind The error.
+     * @param message What failed, in words; never a forge's words, a token or an address.
+     * @param cause What the forge's client threw, for the log alone, or {@code null}.
+     */
+    public PullRequestsFailure(Kind kind, String message, @Nullable Throwable cause) {
+        this(kind, message, 0);
+        initCause(cause);
+    }
+
     private PullRequestsFailure(Kind kind, String message, long retryAfter) {
         super(message);
         this.kind = kind;
@@ -82,7 +94,7 @@ public final class PullRequestsFailure extends RuntimeException {
 
     /**
      * Names a failed forge call by the contract's error, judged by the kind of failure the client
-     * names alone; no word of the forge's, which may carry the token, is passed on.
+     * names alone; no word of the forge's reaches the message, only the cause, for the log.
      *
      * @param forge The forge's name, for the message, such as {@code GitHub}.
      * @param kind The client's failure kind by name: {@code CREDENTIAL_REFUSED}, {@code NOT_FOUND},
@@ -92,9 +104,20 @@ public final class PullRequestsFailure extends RuntimeException {
      * @param write Whether the call was a write, whose lost answer is never repeated.
      * @param missing What the forge not finding the thing asked for means: {@link
      *     Kind#NO_SUCH_REPOSITORY} or {@link Kind#NO_SUCH_PULL_REQUEST}.
+     * @param cause What the client threw.
      * @return The failure to throw.
      */
     public static PullRequestsFailure of(
+            String forge,
+            String kind,
+            java.time.@Nullable Duration delay,
+            boolean write,
+            Kind missing,
+            Throwable cause) {
+        return Caused.by(named(forge, kind, delay, write, missing), cause);
+    }
+
+    private static PullRequestsFailure named(
             String forge,
             String kind,
             java.time.@Nullable Duration delay,

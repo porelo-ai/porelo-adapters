@@ -79,6 +79,9 @@ collector that answers, the adapter works as it does without one. `describe` ask
 - **Two measures of the cache**: `porelo.cache.refresh.duration` by refresh and cause, of those that succeeded, and
   `porelo.cache.file.duration` by `porelo.cache.file`, `read` or `write`.
 - **Each log line** is printed to standard error whole, and sent with its call's trace.
+- **A review call a forge failed** is one record in the log: the contract's method, the answer, and every failure that
+  stood behind it with its class and the forge's words. Porelo keeps it, since the contract's errors have no words. A
+  record that would hold the lent token is withheld, and a refusal of the adapter's own is no record.
 
 What never leaves the machine: a token, a title, a body, a comment, a column's name, a person's name but for the owner
 of a repository or project, the ids a caller gave its commands, the full address of a board or an issue, and the words

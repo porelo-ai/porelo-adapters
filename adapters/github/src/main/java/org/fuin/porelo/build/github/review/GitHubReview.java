@@ -117,7 +117,7 @@ public final class GitHubReview {
                 throw new ReviewFailure(
                         ReviewFailure.Kind.NO_ACCOUNT,
                         "GitHub took the lent token but shows no account for it",
-                        null);
+                        ex);
             }
             // The account read has nothing to miss: GitHub finding none says the token reaches
             // none.
@@ -306,7 +306,7 @@ public final class GitHubReview {
                 final ReviewFailure named =
                         ReviewFailure.of(failure, false, ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
                 yield named == null
-                        ? new IllegalStateException(ReviewFailure.unanswered(failure))
+                        ? new IllegalStateException(ReviewFailure.unanswered(failure), failure)
                         : named;
             }
             default ->
@@ -314,7 +314,7 @@ public final class GitHubReview {
                             ReviewFailure.Kind.UNREACHABLE,
                             "GitHub did not open the pull request; asking again finds it open if"
                                     + " it did",
-                            null);
+                            failure);
         };
     }
 
@@ -344,7 +344,7 @@ public final class GitHubReview {
             if (ex.kind() == FailureKind.NOT_FOUND || ex.kind() == FailureKind.REFUSED) {
                 // No branch to open a pull request from, as the forge says now.
                 throw new ReviewFailure(
-                        ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", null);
+                        ReviewFailure.Kind.UNREACHABLE, "GitHub names no such branch", ex);
             }
             throw ReviewFailure.named(ex, false, ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
         }

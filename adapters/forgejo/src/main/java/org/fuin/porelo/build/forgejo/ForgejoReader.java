@@ -14,8 +14,10 @@ import org.fuin.porelo.build.api.BuildReader;
 import org.fuin.porelo.build.api.ConversationPage;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.ForgeContracts;
+import org.fuin.porelo.build.api.ForkedRepository;
 import org.fuin.porelo.build.api.FoundPullRequest;
 import org.fuin.porelo.build.api.PullRequest;
+import org.fuin.porelo.build.api.PullRequestPage;
 import org.fuin.porelo.build.api.ReviewAccount;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.build.api.ReviewReader;
@@ -27,6 +29,7 @@ import org.fuin.porelo.build.forgejo.review.ForgejoInstance;
 import org.fuin.porelo.build.forgejo.review.ForgejoPullRequests;
 import org.fuin.porelo.build.forgejo.review.ForgejoReviewReader;
 import org.fuin.porelo.build.http.AdapterRecording;
+import org.fuin.porelo.build.http.FailureLog;
 import org.fuin.porelo.build.http.Transport;
 import org.fuin.porelo.build.http.admin.AdminServing;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
@@ -38,6 +41,7 @@ import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoClient;
 import org.fuin.porelo.forge.http.Http;
 import org.fuin.porelo.forge.http.HttpObserver;
+import org.fuin.porelo.telemetry.Telemetry;
 import org.fuin.porelo.wire.LimitFactors;
 import org.fuin.porelo.wire.adapter.AdapterDescription;
 import org.fuin.porelo.wire.adapter.ForgeFacts;
@@ -174,6 +178,8 @@ public final class ForgejoReader
 
     private final Function<LimitFactors, Clients> made;
     private final Clock clock;
+    private final Telemetry telemetry;
+    private final FailureLog failures;
 
     private final ForgejoBuilds builds;
 
@@ -196,8 +202,26 @@ public final class ForgejoReader
             final Function<LimitFactors, Clients> clients,
             final Clock clock,
             final LimitFactors limits) {
+        this(clients, clock, limits, Telemetry.off());
+    }
+
+    /**
+     * Creates a reader.
+     *
+     * @param clients Makes the clients, their connects bounded by the factors given.
+     * @param clock What a call is timed by.
+     * @param limits The time factors, whose {@code services} scales each deadline.
+     * @param telemetry What a failed review call is logged with.
+     */
+    ForgejoReader(
+            final Function<LimitFactors, Clients> clients,
+            final Clock clock,
+            final LimitFactors limits,
+            final Telemetry telemetry) {
         this.made = clients;
         this.clock = clock;
+        this.telemetry = telemetry;
+        this.failures = new FailureLog(telemetry);
         final Duration call = limits.services(CALL);
         final Clients instances = clients.apply(limits);
         this.builds = new ForgejoBuilds(instances, clock, call);
@@ -237,7 +261,7 @@ public final class ForgejoReader
     /** Returns this reader with the deadlines Porelo's limits line scales. */
     @Override
     public ForgejoReader withLimits(final LimitFactors limits) {
-        return new ForgejoReader(made, clock, limits);
+        return new ForgejoReader(made, clock, limits, telemetry);
     }
 
     /**
@@ -254,7 +278,8 @@ public final class ForgejoReader
                                         factors ->
                                                 Clients.overNetwork(factors, telemetry.observer()),
                                         Clock.systemUTC(),
-                                        limits),
+                                        limits,
+                                        telemetry),
                                 List.of()),
                 arguments);
     }
@@ -262,19 +287,20 @@ public final class ForgejoReader
     /** Returns a pull request's facts, as {@link ForgejoReviewReader} reads them. */
     @Override
     public ReviewFacts pullRequest(final ForgeAccess access, final String url) {
-        return review.pullRequest(access, url);
+        return failures.answering(
+                "PullRequest", access.token(), () -> review.pullRequest(access, url));
     }
 
     /** Returns the account the lent token stands for, as {@link ForgejoReviewReader} reads it. */
     @Override
     public ReviewAccount account(final ForgeAccess access) {
-        return review.account(access);
+        return failures.answering("Account", access.token(), () -> review.account(access));
     }
 
     /** Describes how the instance grants a token to a person's sign-in; asks Forgejo nothing. */
     @Override
     public SignInGrant signIn(final String api, final @Nullable String clientId) {
-        return review.signIn(api, clientId);
+        return failures.answering("SignIn", null, () -> review.signIn(api, clientId));
     }
 
     /** Returns the open pull request from a branch of upstream or of a fork, opening none. */
@@ -284,14 +310,18 @@ public final class ForgejoReader
             final String upstream,
             final String branch,
             final @Nullable String from) {
-        return review.pullRequestOf(access, upstream, branch, from);
+        return failures.answering(
+                "PullRequestOf",
+                access.token(),
+                () -> review.pullRequestOf(access, upstream, branch, from));
     }
 
     /** Returns one page of a pull request's conversation. */
     @Override
     public ConversationPage comments(
             final ForgeAccess access, final String url, final @Nullable String cursor) {
-        return review.comments(access, url, cursor);
+        return failures.answering(
+                "Comments", access.token(), () -> review.comments(access, url, cursor));
     }
 
     /** Opens the branch's pull request, or answers the open one, as {@link ForgejoReviewReader}. */
@@ -303,7 +333,10 @@ public final class ForgejoReader
             final @Nullable String title,
             final @Nullable String from,
             final @Nullable String body) {
-        return review.open(access, upstream, branch, title, from, body);
+        return failures.answering(
+                "OpenPullRequest",
+                access.token(),
+                () -> review.open(access, upstream, branch, title, from, body));
     }
 
     /** Writes one released result, once. */
@@ -313,7 +346,43 @@ public final class ForgejoReader
             final String url,
             final String document,
             final boolean opens) {
-        return review.post(access, url, document, opens);
+        return failures.answering(
+                "Post", access.token(), () -> review.post(access, url, document, opens));
+    }
+
+    /** Returns one page of a repository's pull requests. */
+    @Override
+    public PullRequestPage pullRequests(
+            final ForgeAccess access,
+            final String upstream,
+            final ReviewFacts.State state,
+            final @Nullable String author,
+            final @Nullable String cursor) {
+        return failures.answering(
+                "PullRequests",
+                access.token(),
+                () ->
+                        PullRequestsServing.super.pullRequests(
+                                access, upstream, state, author, cursor));
+    }
+
+    /** Closes a pull request, with a comment when one is given. */
+    @Override
+    public void close(final ForgeAccess access, final String url, final @Nullable String comment) {
+        failures.answering(
+                "Close",
+                access.token(),
+                () -> {
+                    PullRequestsServing.super.close(access, url, comment);
+                    return url;
+                });
+    }
+
+    /** Forks a repository into the account the token stands for, or answers its fork. */
+    @Override
+    public ForkedRepository fork(final ForgeAccess access, final String upstream) {
+        return failures.answering(
+                "Fork", access.token(), () -> PullRequestsServing.super.fork(access, upstream));
     }
 
     /** Returns what this adapter serves. */

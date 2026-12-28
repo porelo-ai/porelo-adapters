@@ -84,7 +84,8 @@ final class GitHubFork {
             if (ex.kind() == FailureKind.NOT_FOUND) {
                 throw new PullRequestsFailure(
                         PullRequestsFailure.Kind.CREDENTIAL_REFUSED,
-                        "GitHub shows no account for the token");
+                        "GitHub shows no account for the token",
+                        ex);
             }
             throw ex;
         }
@@ -116,7 +117,8 @@ final class GitHubFork {
                     ex.kind().name(),
                     ex.delay(),
                     true,
-                    PullRequestsFailure.Kind.NO_SUCH_REPOSITORY);
+                    PullRequestsFailure.Kind.NO_SUCH_REPOSITORY,
+                    ex);
         }
     }
 
@@ -149,7 +151,8 @@ final class GitHubFork {
                 // Not the upstream missing: the fork GitHub listed went before it was read.
                 throw new PullRequestsFailure(
                         PullRequestsFailure.Kind.FAILED,
-                        "the account's fork went while it was read");
+                        "the account's fork went while it was read",
+                        ex);
             }
             throw ex;
         }
@@ -170,6 +173,7 @@ final class GitHubFork {
             @Nullable String branch,
             Instant end) {
         String named = branch;
+        GitHubException last = null;
         while (true) {
             try {
                 if (named == null || named.isEmpty()) {
@@ -187,11 +191,13 @@ final class GitHubFork {
                         && ex.kind() != FailureKind.UNAVAILABLE) {
                     throw ex;
                 }
+                last = ex;
             }
             if (!clock.instant().plus(POLL).isBefore(end)) {
                 throw new PullRequestsFailure(
                         PullRequestsFailure.Kind.FAILED,
-                        "the fork's contents were not there within the call's length");
+                        "the fork's contents were not there within the call's length",
+                        last);
             }
             try {
                 pause.sleep(POLL);

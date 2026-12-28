@@ -6,8 +6,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A review call that failed, named by the error the review contract answers it with. Its message
- * names what failed in the adapter's own words, never what the client said, which could carry a
- * token or a body.
+ * names what failed in the adapter's own words; what the client said stays in its cause, for the
+ * log.
  */
 public final class ReviewFailure extends RuntimeException {
 
@@ -61,8 +61,8 @@ public final class ReviewFailure extends RuntimeException {
      *
      * @param kind The error.
      * @param message What failed, in words.
-     * @param cause What failed below, or {@code null}; never a client's failure, whose words could
-     *     carry what was sent.
+     * @param cause What failed below, for the log alone, or {@code null} when the adapter refused
+     *     on its own.
      */
     public ReviewFailure(Kind kind, String message, @Nullable Throwable cause) {
         this(kind, message, cause, "");
@@ -73,8 +73,8 @@ public final class ReviewFailure extends RuntimeException {
      *
      * @param kind The error.
      * @param message What failed, in words.
-     * @param cause What failed below, or {@code null}; never a client's failure, whose words could
-     *     carry what was sent.
+     * @param cause What failed below, for the log alone, or {@code null} when the adapter refused
+     *     on its own.
      * @param field For {@link Kind#NOT_IN_PROFILE}, the first point of the document refused.
      */
     public ReviewFailure(Kind kind, String message, @Nullable Throwable cause, String field) {
@@ -133,28 +133,29 @@ public final class ReviewFailure extends RuntimeException {
                             ? new ReviewFailure(
                                     Kind.WRITE_OUTCOME_UNKNOWN,
                                     "GitHub may have taken the write; its answer was lost",
-                                    null)
-                            : new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", null);
+                                    failure)
+                            : new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", failure);
             case RATE_LIMITED ->
                     new ReviewFailure(
                             Kind.RATE_LIMITED,
                             "GitHub's rate limit is spent",
-                            null,
+                            failure,
                             "",
                             seconds(failure.delay()));
             case CREDENTIAL_REFUSED ->
                     new ReviewFailure(
-                            Kind.CREDENTIAL_REFUSED, "GitHub refused the lent token", null);
+                            Kind.CREDENTIAL_REFUSED, "GitHub refused the lent token", failure);
             case NOT_FOUND ->
-                    new ReviewFailure(missing, "GitHub names no such " + noun(missing), null);
-            case UNAVAILABLE -> new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", null);
+                    new ReviewFailure(missing, "GitHub names no such " + noun(missing), failure);
+            case UNAVAILABLE ->
+                    new ReviewFailure(Kind.UNREACHABLE, "GitHub did not answer", failure);
             // A write GitHub answered with nothing readable may have been taken.
             case MALFORMED ->
                     write
                             ? new ReviewFailure(
                                     Kind.WRITE_OUTCOME_UNKNOWN,
                                     "GitHub answered the write with nothing readable",
-                                    null)
+                                    failure)
                             : null;
             case REFUSED, ATTACHMENT_NOT_SHOWN -> null;
         };
@@ -174,7 +175,7 @@ public final class ReviewFailure extends RuntimeException {
         if (named != null) {
             return named;
         }
-        return new IllegalStateException(unanswered(failure));
+        return new IllegalStateException(unanswered(failure), failure);
     }
 
     /**

@@ -59,7 +59,8 @@ final class GitHubCloseComment {
                     ex.kind().name(),
                     ex.delay(),
                     false,
-                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST);
+                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST,
+                    ex);
         }
         throw new PullRequestsFailure(
                 PullRequestsFailure.Kind.FAILED,
@@ -81,7 +82,8 @@ final class GitHubCloseComment {
                     ex.kind().name(),
                     ex.delay(),
                     true,
-                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST);
+                    PullRequestsFailure.Kind.NO_SUCH_PULL_REQUEST,
+                    ex);
         }
     }
 }

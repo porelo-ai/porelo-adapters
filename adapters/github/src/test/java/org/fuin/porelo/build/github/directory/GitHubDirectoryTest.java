@@ -228,8 +228,11 @@ class GitHubDirectoryTest {
                 "membership",
                 GitHubException.refused(403, "Resource not accessible by integration"));
 
-        assertThat(kindOf(() -> directory.membership(WEB, TOKEN, "acme", null)))
-                .isEqualTo(Kind.FAILED);
+        assertThat(catchFailure(() -> directory.membership(WEB, TOKEN, "acme", null)))
+                .as("GitHub's words say which permission the token lacks")
+                .hasMessage(
+                        "the token cannot see the organization's members: HTTP 403 (Resource not"
+                                + " accessible by integration)");
         assertThat(kindOf(() -> directory.membership(WEB, TOKEN, "acme", "ghost")))
                 .isEqualTo(Kind.FAILED);
     }
@@ -545,7 +548,7 @@ class GitHubDirectoryTest {
     void aRefusedTokenReachesNothingAndIsNotNamed() {
         forge.failing.put(
                 "userRepositories",
-                GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "no " + TOKEN, null));
+                GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "no ***", null));
 
         assertThatThrownBy(() -> directory.reachable(WEB, TOKEN, null, null))
                 .isInstanceOfSatisfying(
@@ -664,10 +667,10 @@ class GitHubDirectoryTest {
 
     @ParameterizedTest
     @EnumSource(FailureKind.class)
-    void everyFailureKindIsNamedWithoutAWordOfTheClient(FailureKind failed) {
+    void everyFailureKindIsNamedWithTheForgesAnswerBehindIt(FailureKind failed) {
         forge.commitsOf.put("acme/app", List.of());
         forge.failing.put(
-                "commits", GitHubException.of(failed, "said " + TOKEN, Duration.ofSeconds(30)));
+                "commits", GitHubException.of(failed, "said why", Duration.ofSeconds(30)));
 
         final DirectoryFailure failure =
                 (DirectoryFailure)
@@ -685,7 +688,15 @@ class GitHubDirectoryTest {
                     case ATTACHMENT_NOT_SHOWN, MALFORMED, REFUSED -> Kind.FAILED;
                 };
         assertThat(failure.kind()).isEqualTo(expected);
-        assertThat(failure.getMessage()).doesNotContain(TOKEN).doesNotContain("said");
+        assertThat(failure).as("what the client threw, for the log").cause().isNotNull();
+        if (failed == FailureKind.WRITE_OUTCOME_UNKNOWN) {
+            assertThat(failure).as("no answer came").hasMessage("GitHub did not answer");
+        } else {
+            assertThat(failure)
+                    .as("the status and the forge's words")
+                    .hasMessageContaining(": HTTP ")
+                    .hasMessageContaining("(said why)");
+        }
         if (failed == FailureKind.RATE_LIMITED) {
             assertThat(failure.retryAfter()).isPositive();
         }

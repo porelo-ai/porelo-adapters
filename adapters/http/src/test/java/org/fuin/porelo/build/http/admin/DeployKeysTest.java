@@ -217,7 +217,7 @@ class DeployKeysTest {
                                     @Override
                                     public void create() {
                                         calls.add("create");
-                                        throw new RepositoryMaker.Taken();
+                                        throw new RepositoryMaker.Taken(null, null);
                                     }
                                 },
                                 "https://h/o/n",

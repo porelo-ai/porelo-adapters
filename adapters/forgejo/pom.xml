@@ -59,6 +59,13 @@
             <version>${porelo.forge-clients.version}</version>
         </dependency>
 
+        <!-- The forge's answer to a failed call, as both clients clean and render it. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-client-common</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+        </dependency>
+
         <!-- What the client sends its requests through, told to the telemetry. -->
         <dependency>
             <groupId>org.fuin.porelo</groupId>

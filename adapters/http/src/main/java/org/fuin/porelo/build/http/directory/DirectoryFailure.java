@@ -5,8 +5,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A directory call that failed, named by the error the directory service answers it with. Its
- * message names what failed in the adapter's own words, never what the forge or the client said,
- * which could carry a token.
+ * message names what failed in the adapter's own words and, behind them, the forge's answer as its
+ * client cleaned it; what the client threw is the cause, for the log.
  */
 public final class DirectoryFailure extends RuntimeException {
 
@@ -65,11 +65,34 @@ public final class DirectoryFailure extends RuntimeException {
      * Constructor.
      *
      * @param kind The error.
+     * @param message What failed, in words.
+     * @param cause What the forge's client threw, or {@code null}.
+     */
+    public DirectoryFailure(Kind kind, String message, @Nullable Throwable cause) {
+        this(kind, message, 0, cause);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param kind The error.
      * @param message What failed, in words; for {@link Kind#NOT_SUPPORTED} the function's name.
      * @param retryAfter For {@link Kind#RATE_LIMITED}, whole seconds to wait; otherwise 0.
      */
     public DirectoryFailure(Kind kind, String message, long retryAfter) {
-        super(message);
+        this(kind, message, retryAfter, null);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param kind The error.
+     * @param message What failed, in words.
+     * @param retryAfter For {@link Kind#RATE_LIMITED}, whole seconds to wait; otherwise 0.
+     * @param cause What the forge's client threw, or {@code null}.
+     */
+    public DirectoryFailure(Kind kind, String message, long retryAfter, @Nullable Throwable cause) {
+        super(message, cause);
         this.kind = kind;
         this.retryAfter = retryAfter;
     }

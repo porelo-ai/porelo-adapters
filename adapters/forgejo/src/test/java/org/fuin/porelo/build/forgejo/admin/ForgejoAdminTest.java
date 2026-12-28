@@ -31,6 +31,8 @@ class ForgejoAdminTest {
     private static final String KEY =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234 host";
 
+    private static final String BLOB = "AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234";
+
     private FakeForgejo forgejo;
     private ForgejoAdmin admin;
 
@@ -55,7 +57,7 @@ class ForgejoAdminTest {
     }
 
     private static ForgejoException refused(int status) {
-        return ForgejoException.refused(status, "forge words " + TOKEN);
+        return ForgejoException.refused(status, "forge words ***");
     }
 
     private static List<String> asked(FakeForgejo fake, String what) {
@@ -171,8 +173,32 @@ class ForgejoAdminTest {
                         AdminFailure.class,
                         f -> {
                             assertThat(f.kind()).isEqualTo(AdminFailure.Kind.FAILED);
-                            assertThat(f.getMessage()).contains("422").doesNotContain(TOKEN);
+                            assertThat(f.getMessage()).contains("HTTP 422 (forge words ***)");
                         });
+    }
+
+    @Test
+    void aRefusalThatRepeatsTheKeyIsAnsweredWithoutIt() {
+        // Harm: a person's key in an answer.
+        forgejo.addedKey(ForgejoException.refused(422, KEY + " is in use; " + BLOB));
+
+        assertThatThrownBy(() -> admin.addDeployKey(API, TOKEN, REPO, "host", KEY, true))
+                .isInstanceOf(AdminFailure.class)
+                .hasMessageContaining("HTTP 422 (*** is in use; ***)")
+                .hasMessageNotContaining(BLOB);
+    }
+
+    @Test
+    void aNameTakenByARefusalAboutSomethingElseIsAnsweredWithForgejosWords() {
+        // Harm: a quota that reads like a repository of that name.
+        forgejo.repository(new FakeForgejo.Failure(FailureKind.NOT_FOUND))
+                .createdRepository(ForgejoException.refused(422, "quota exceeded"), null);
+
+        assertThatThrownBy(() -> admin.createRepository(API, TOKEN, "acme", "widgets", true))
+                .isInstanceOf(AdminFailure.class)
+                .hasMessageContaining("HTTP 422 (quota exceeded)")
+                .as("what the log is written from")
+                .hasCauseInstanceOf(ForgejoException.class);
     }
 
     @Test
@@ -219,7 +245,6 @@ class ForgejoAdminTest {
                         AdminFailure.class,
                         f -> {
                             assertThat(f.kind()).isEqualTo(expected);
-                            assertThat(f.getMessage()).doesNotContain(TOKEN).doesNotContain("AAAA");
                             assertThat(f.retryAfter())
                                     .isEqualTo(kind == FailureKind.RATE_LIMITED ? 7 : 0);
                         });

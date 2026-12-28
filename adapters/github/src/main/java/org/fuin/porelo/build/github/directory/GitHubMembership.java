@@ -33,7 +33,7 @@ final class GitHubMembership {
      *     person is no member; Failed when the token lacks the permission to see the members.
      */
     static Role of(GitHub client, String token, String org, @Nullable String login) {
-        boolean notFound = false;
+        final GitHubException refusal;
         try {
             return role(
                     login == null
@@ -43,8 +43,9 @@ final class GitHubMembership {
             if (ex.kind() != FailureKind.NOT_FOUND && !lacksPermission(ex)) {
                 throw GitHubFailures.of(ex, Kind.NO_SUCH_ORGANIZATION);
             }
-            notFound = ex.kind() == FailureKind.NOT_FOUND;
+            refusal = ex;
         }
+        final boolean notFound = refusal.kind() == FailureKind.NOT_FOUND;
         // Anybody else gets a 404 for a membership they may not see, which says nothing of the
         // person; an admin of the organization or its installation sees every one.
         final Own own = login == null ? new Own(null, notFound) : ownMembership(client, token, org);
@@ -57,14 +58,11 @@ final class GitHubMembership {
         // GitHub shows the token no such organization at all: neither the person's membership nor
         // its own, and no installation of it.
         if (notFound && own.held() == null && own.notFound()) {
-            throw new DirectoryFailure(
-                    Kind.NO_SUCH_ORGANIZATION, "GitHub names no such organization");
+            throw GitHubFailures.named(
+                    Kind.NO_SUCH_ORGANIZATION, "GitHub names no such organization", refusal);
         }
-        throw blind();
-    }
-
-    private static DirectoryFailure blind() {
-        return new DirectoryFailure(Kind.FAILED, "the token cannot see the organization's members");
+        throw GitHubFailures.named(
+                Kind.FAILED, "the token cannot see the organization's members", refusal);
     }
 
     private static boolean lacksPermission(GitHubException ex) {

@@ -29,13 +29,21 @@ final class GitHubBuildCalls {
     /**
      * Refuses as GitHub refused - a rate limit, a credential it does not take, a repository it does
      * not show, no answer - judged by the kind of failure the client names alone. The detail names
-     * the repository, never what the client said, which could carry what was sent.
+     * the repository and, behind the adapter's words, GitHub's answer as the client cleaned it.
      *
      * @param failure What the client threw.
      * @param repository The repository asked about.
      * @return The refusal.
      */
     static BuildRefused refused(final GitHubException failure, final Repository repository) {
+        final BuildRefused named = named(failure, repository);
+        return new BuildRefused(
+                named.reason(),
+                GitHubWords.beside(String.valueOf(named.getMessage()), failure),
+                named.retryAfterSeconds());
+    }
+
+    private static BuildRefused named(final GitHubException failure, final Repository repository) {
         return switch (failure.kind()) {
             case CREDENTIAL_REFUSED ->
                     new BuildRefused(

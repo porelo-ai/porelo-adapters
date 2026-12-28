@@ -240,8 +240,12 @@ class ForgejoDirectoryTest {
                                 + "read:organization"
                                 + "]"));
 
-        assertThat(failureOf(() -> directory.membership(WEB, TOKEN, "acme", "ann")).kind())
-                .isEqualTo(Kind.FAILED);
+        final DirectoryFailure failure =
+                failureOf(() -> directory.membership(WEB, TOKEN, "acme", "ann"));
+        assertThat(failure.kind()).isEqualTo(Kind.FAILED);
+        assertThat(failure)
+                .as("Forgejo's words name the scope")
+                .hasMessageContaining("HTTP 403 (token does not have at least one of required");
     }
 
     @Test
@@ -733,7 +737,7 @@ class ForgejoDirectoryTest {
 
     @ParameterizedTest
     @EnumSource(FailureKind.class)
-    void everyFailureKindIsNamedWithoutAWordOfTheClient(FailureKind failed) {
+    void everyFailureKindIsNamedWithTheForgesAnswerBehindIt(FailureKind failed) {
         forge.answer("commits:acme/app", new Failure(failed, Duration.ofSeconds(30)));
 
         final DirectoryFailure failure =
@@ -748,7 +752,15 @@ class ForgejoDirectoryTest {
                     case MALFORMED, REFUSED -> Kind.FAILED;
                 };
         assertThat(failure.kind()).isEqualTo(expected);
-        assertThat(failure.getMessage()).doesNotContain(TOKEN);
+        assertThat(failure).as("what the client threw, for the log").cause().isNotNull();
+        if (failed == FailureKind.WRITE_OUTCOME_UNKNOWN) {
+            assertThat(failure).as("no answer came").hasMessage("Forgejo did not answer");
+        } else {
+            assertThat(failure)
+                    .as("the status and the forge's words")
+                    .hasMessageContaining(": HTTP ")
+                    .hasMessageContaining("(Forgejo refused the call made with ***)");
+        }
         if (failed == FailureKind.RATE_LIMITED) {
             assertThat(failure.retryAfter()).isPositive();
         }

@@ -75,6 +75,13 @@
             <version>${porelo.forge-clients.version}</version>
         </dependency>
 
+        <!-- The forge's answer to a failed call, as both clients clean and render it. -->
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-forge-client-common</artifactId>
+            <version>${porelo.forge-clients.version}</version>
+        </dependency>
+
         <!-- What the pace tells each request the client sends: its try and the waits before it. -->
         <dependency>
             <groupId>org.fuin.porelo</groupId>

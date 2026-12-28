@@ -19,6 +19,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.ForgeAdminRefused;
+import org.fuin.porelo.build.api.ForgeDirectoryRefused;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -160,6 +162,44 @@ class GitHubFailureRecordTest {
         assertThat(telemetry.lines().toString())
                 .as("what leaves the machine has none of GitHub's words")
                 .doesNotContain(words);
+    }
+
+    @Test
+    void aNamedErrorOfTheDirectoryIsOneRecordAndItsAnswerHasNoWords() {
+        final GitHubReader reader = reader();
+        final GitHubException failure =
+                GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "Bad credentials", null);
+        clients.rest.failing.put("userRepositories", failure);
+
+        assertThatThrownBy(() -> reader.reachable(ACCESS, null, null))
+                .isInstanceOf(ForgeDirectoryRefused.class)
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Bad credentials"));
+
+        assertThat(printed()).as("the call").first().asString().startsWith("Reachable failed: ");
+        assertThat(printed())
+                .as("what stood behind it")
+                .last()
+                .asString()
+                .contains("Bad credentials");
+    }
+
+    @Test
+    void aNamedErrorOfTheAdministrationIsOneRecordAndItsAnswerHasNoWords() {
+        final GitHubReader reader = reader();
+        final GitHubException failure =
+                GitHubException.of(FailureKind.CREDENTIAL_REFUSED, "Bad credentials", null);
+        clients.rest.failing.put("deployKeys", failure);
+
+        assertThatThrownBy(() -> reader.deployKeys(ACCESS, UPSTREAM))
+                .isInstanceOf(ForgeAdminRefused.class)
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Bad credentials"));
+
+        assertThat(printed()).as("the call").first().asString().startsWith("DeployKeys failed: ");
+        assertThat(printed())
+                .as("what stood behind it")
+                .last()
+                .asString()
+                .contains("Bad credentials");
     }
 
     @Test

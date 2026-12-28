@@ -21,6 +21,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.fuin.porelo.build.api.ForgeAccess;
+import org.fuin.porelo.build.api.ForgeAdminRefused;
+import org.fuin.porelo.build.api.ForgeDirectoryRefused;
 import org.fuin.porelo.build.api.ForgeReviewRefused;
 import org.fuin.porelo.build.api.ReviewFacts;
 import org.fuin.porelo.forge.forgejo.FailureKind;
@@ -164,6 +166,44 @@ class ForgejoFailureRecordTest {
         assertThat(telemetry.lines().toString())
                 .as("what leaves the machine has none of Forgejo's words")
                 .doesNotContain(words);
+    }
+
+    @Test
+    void aNamedErrorOfTheDirectoryIsOneRecordAndItsAnswerHasNoWords() {
+        final ForgejoReader reader = reader();
+        final ForgejoException failure =
+                ForgejoException.of(FailureKind.CREDENTIAL_REFUSED, "Bad credentials", null);
+        forge.answer("reachable", failure);
+
+        assertThatThrownBy(() -> reader.reachable(ACCESS, null, null))
+                .isInstanceOf(ForgeDirectoryRefused.class)
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Bad credentials"));
+
+        assertThat(printed()).as("the call").first().asString().startsWith("Reachable failed: ");
+        assertThat(printed())
+                .as("what stood behind it")
+                .last()
+                .asString()
+                .contains("Bad credentials");
+    }
+
+    @Test
+    void aNamedErrorOfTheAdministrationIsOneRecordAndItsAnswerHasNoWords() {
+        final ForgejoReader reader = reader();
+        final ForgejoException failure =
+                ForgejoException.of(FailureKind.CREDENTIAL_REFUSED, "Bad credentials", null);
+        forge.deployKeyPages(page -> failure);
+
+        assertThatThrownBy(() -> reader.deployKeys(ACCESS, UPSTREAM))
+                .isInstanceOf(ForgeAdminRefused.class)
+                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Bad credentials"));
+
+        assertThat(printed()).as("the call").first().asString().startsWith("DeployKeys failed: ");
+        assertThat(printed())
+                .as("what stood behind it")
+                .last()
+                .asString()
+                .contains("Bad credentials");
     }
 
     @Test

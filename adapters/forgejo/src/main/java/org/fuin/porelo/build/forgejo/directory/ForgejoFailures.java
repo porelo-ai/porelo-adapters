@@ -1,5 +1,6 @@
 package org.fuin.porelo.build.forgejo.directory;
 
+import org.fuin.porelo.build.forgejo.ForgejoWords;
 import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.forge.forgejo.FailureKind;
@@ -11,7 +12,7 @@ final class ForgejoFailures {
     private ForgejoFailures() {}
 
     /**
-     * Returns the failure to answer, with no word of Forgejo's, which could carry the token.
+     * Returns the failure to answer, Forgejo's answer behind the adapter's words.
      *
      * @param failure What the client threw.
      * @param missing The error that Forgejo not finding what was asked means for this call.
@@ -22,16 +23,17 @@ final class ForgejoFailures {
             case RATE_LIMITED ->
                     new DirectoryFailure(
                             Kind.RATE_LIMITED,
-                            "Forgejo's rate limit is spent",
-                            DirectoryFailure.seconds(failure.delay()));
+                            ForgejoWords.beside("Forgejo's rate limit is spent", failure),
+                            DirectoryFailure.seconds(failure.delay()),
+                            failure);
             case CREDENTIAL_REFUSED ->
-                    new DirectoryFailure(Kind.CREDENTIAL_REFUSED, "Forgejo refused the lent token");
-            case NOT_FOUND -> new DirectoryFailure(missing, "Forgejo names nothing of that name");
+                    named(Kind.CREDENTIAL_REFUSED, "Forgejo refused the lent token", failure);
+            case NOT_FOUND -> named(missing, "Forgejo names nothing of that name", failure);
             case UNAVAILABLE, WRITE_OUTCOME_UNKNOWN ->
-                    new DirectoryFailure(Kind.UNREACHABLE, "Forgejo did not answer");
+                    named(Kind.UNREACHABLE, "Forgejo did not answer", failure);
             case MALFORMED ->
-                    new DirectoryFailure(Kind.FAILED, "Forgejo answered with something unreadable");
-            case REFUSED -> new DirectoryFailure(Kind.FAILED, "Forgejo refused the request");
+                    named(Kind.FAILED, "Forgejo answered with something unreadable", failure);
+            case REFUSED -> named(Kind.FAILED, "Forgejo refused the request", failure);
         };
     }
 
@@ -43,5 +45,17 @@ final class ForgejoFailures {
      */
     static boolean lacksScope(ForgejoException failure) {
         return failure.kind() == FailureKind.CREDENTIAL_REFUSED && failure.status() == 403;
+    }
+
+    /**
+     * Returns a failure in the adapter's words, Forgejo's answer behind them.
+     *
+     * @param kind The error.
+     * @param own What failed, in the adapter's words.
+     * @param failure What the client threw.
+     * @return The failure.
+     */
+    static DirectoryFailure named(Kind kind, String own, ForgejoException failure) {
+        return new DirectoryFailure(kind, ForgejoWords.beside(own, failure), failure);
     }
 }

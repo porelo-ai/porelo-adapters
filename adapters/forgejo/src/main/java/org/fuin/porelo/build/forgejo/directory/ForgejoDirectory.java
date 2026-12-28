@@ -194,8 +194,8 @@ public final class ForgejoDirectory implements ForgeDirectory {
             // A 404 is an unknown organization or one the token may not see; a 403 is a token that
             // lacks the scope, which says nothing of the person.
             if (ex.kind() != FailureKind.NOT_FOUND && ForgejoFailures.lacksScope(ex)) {
-                throw new DirectoryFailure(
-                        Kind.FAILED, "the token cannot see the organization's members");
+                throw ForgejoFailures.named(
+                        Kind.FAILED, "the token cannot see the organization's members", ex);
             }
             throw ForgejoFailures.of(ex, Kind.NO_SUCH_ORGANIZATION);
         }

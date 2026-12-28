@@ -194,16 +194,20 @@ class GitHubReaderTest {
     }
 
     @Test
-    void theTokenIsInNoAnswerEvenWhenTheClientsWordsCarryIt() {
+    void eachFailureCarriesGitHubsAnswerBehindTheAdaptersWords() {
         for (final FailureKind kind : FailureKind.values()) {
-            github.failing.put(
-                    "runsUpTo", GitHubException.of(kind, "sent with " + TOKEN, Duration.ZERO));
+            github.failing.put("runsUpTo", GitHubException.of(kind, "said why", Duration.ZERO));
             assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
                     .as(kind.name())
                     .satisfies(
                             thrown -> {
-                                assertThat(String.valueOf(thrown.getMessage()))
-                                        .doesNotContain(TOKEN);
+                                if (kind == FailureKind.WRITE_OUTCOME_UNKNOWN) {
+                                    assertThat(thrown).hasMessage("GitHub did not answer");
+                                } else {
+                                    assertThat(thrown)
+                                            .hasMessageContaining(": HTTP ")
+                                            .hasMessageContaining("(said why)");
+                                }
                                 assertThat(thrown.getCause())
                                         .as("no client failure chained")
                                         .isNull();
@@ -418,6 +422,39 @@ class GitHubReaderTest {
                         refused ->
                                 assertThat(refused.reason())
                                         .isEqualTo(BuildRefused.Reason.UNREACHABLE));
+    }
+
+    @Test
+    void aJobWhoseLogGitHubRefusesIsNamedInTheDetailWithGitHubsAnswer() {
+        // Harm: a failed job without a log, and nobody can tell why.
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(1L, List.of(FakeGitHub.job(10, 1, "unit", "completed", "failure", null)));
+        github.failing.put("jobLogs", GitHubException.refused(410, "Logs have expired"));
+
+        final Build build = reader().build(TARGET, COMMIT, Build.Logs.FAILURE);
+
+        assertThat(build.verdict()).as("the verdict stays").isEqualTo(Build.FAILURE);
+        assertThat(build.jobs().get(0).log()).isNull();
+        assertThat(build.detail())
+                .isEqualTo("GitHub gave no log of Build / unit: HTTP 410 (Logs have expired)");
+    }
+
+    @Test
+    void aRateLimitOnTheFirstLogAsksForNoSecondOne() {
+        github.runs.put(
+                COMMIT, List.of(FakeGitHub.run(1, "Build", "completed", "failure", "push")));
+        github.jobs.put(
+                1L,
+                List.of(
+                        FakeGitHub.job(10, 1, "unit", "completed", "failure", null),
+                        FakeGitHub.job(11, 1, "native", "completed", "failure", null)));
+        github.failing.put("jobLogs", failure(FailureKind.RATE_LIMITED, Duration.ofSeconds(30)));
+
+        assertThatThrownBy(() -> reader().build(TARGET, COMMIT, Build.Logs.FAILURE))
+                .isInstanceOf(BuildRefused.class);
+
+        assertThat(github.calls("jobLogs")).as("a spent limit is not asked again").hasSize(1);
     }
 
     @Test

@@ -4,8 +4,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * An administration call that failed, named by the error the contract answers it with. Its message
- * names what failed in the adapter's own words, never what the client or the forge said, which
- * could carry a token or a key.
+ * names what failed in the adapter's own words and, behind them, the forge's answer as its client
+ * cleaned it; what the client threw is the cause, for the log.
  */
 public final class AdminFailure extends RuntimeException {
 
@@ -50,8 +50,8 @@ public final class AdminFailure extends RuntimeException {
 
     private final long retryAfter;
 
-    private AdminFailure(Kind kind, String message, long retryAfter) {
-        super(message);
+    private AdminFailure(Kind kind, String message, long retryAfter, @Nullable Throwable cause) {
+        super(message, cause);
         this.kind = kind;
         this.retryAfter = retryAfter;
     }
@@ -60,10 +60,21 @@ public final class AdminFailure extends RuntimeException {
      * Constructor.
      *
      * @param kind The error.
-     * @param message What failed, in words that carry no token, key or word of the forge's.
+     * @param message What failed, in words that carry no token and no key.
      */
     public AdminFailure(Kind kind, String message) {
-        this(kind, message, 0);
+        this(kind, message, 0, null);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param kind The error.
+     * @param message What failed, in words that carry no token and no key.
+     * @param cause What the forge's client threw, or {@code null}.
+     */
+    public AdminFailure(Kind kind, String message, @Nullable Throwable cause) {
+        this(kind, message, 0, cause);
     }
 
     /**
@@ -73,7 +84,19 @@ public final class AdminFailure extends RuntimeException {
      * @return The failure.
      */
     public static AdminFailure rateLimited(long seconds) {
-        return new AdminFailure(Kind.RATE_LIMITED, "the forge's rate limit is spent", seconds);
+        return rateLimited(seconds, null);
+    }
+
+    /**
+     * A rate limit the forge answered.
+     *
+     * @param seconds How long the forge asked to wait, in whole seconds; 0 when it said nothing.
+     * @param cause What the forge's client threw, or {@code null}.
+     * @return The failure.
+     */
+    public static AdminFailure rateLimited(long seconds, @Nullable Throwable cause) {
+        return new AdminFailure(
+                Kind.RATE_LIMITED, "the forge's rate limit is spent", seconds, cause);
     }
 
     /**
@@ -83,7 +106,7 @@ public final class AdminFailure extends RuntimeException {
      * @return The failure.
      */
     public static AdminFailure notSupported(String function) {
-        return new AdminFailure(Kind.NOT_SUPPORTED, function, 0);
+        return new AdminFailure(Kind.NOT_SUPPORTED, function, 0, null);
     }
 
     /**

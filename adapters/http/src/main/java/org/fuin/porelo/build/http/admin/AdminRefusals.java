@@ -4,7 +4,9 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import org.fuin.porelo.build.api.ForgeAdminRefused;
 import org.fuin.porelo.build.api.ForgeAdminRefused.Reason;
+import org.fuin.porelo.build.http.FailureLog;
 import org.fuin.porelo.wire.adapter.FunctionNotSupported;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The one place that turns a forge-side {@link AdminFailure} into what the administration contract
@@ -38,12 +40,36 @@ public final class AdminRefusals {
     }
 
     /**
+     * Runs a call as {@link #answering(Supplier)} does and writes what a forge failed to the log.
+     *
+     * @param <T> What the call returns.
+     * @param failures The log.
+     * @param method The contract's method.
+     * @param token The token lent for the call, or {@code null} when none was.
+     * @param call The call.
+     * @return Its answer.
+     */
+    static <T> T answering(
+            FailureLog failures, String method, @Nullable String token, Supplier<T> call) {
+        return failures.answering(method, token, () -> answering(call));
+    }
+
+    /**
      * Returns what the contract carries for a failure.
      *
      * @param failure What the forge side threw.
      * @return The exception to throw.
      */
     static RuntimeException refused(AdminFailure failure) {
+        final RuntimeException refused = named(failure);
+        // The contract's error has no words: what the forge said goes to the log with the cause.
+        if (refused != failure && failure.getCause() != null) {
+            refused.initCause(failure);
+        }
+        return refused;
+    }
+
+    private static RuntimeException named(AdminFailure failure) {
         return switch (failure.kind()) {
             case RATE_LIMITED -> ForgeAdminRefused.rateLimited(failure.retryAfter());
             case CREDENTIAL_REFUSED -> new ForgeAdminRefused(Reason.CREDENTIAL_REFUSED);

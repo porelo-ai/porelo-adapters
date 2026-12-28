@@ -249,6 +249,12 @@ public final class ForgejoReader
         return directory;
     }
 
+    /** Returns the log a failed directory, administration or review call is written to. */
+    @Override
+    public FailureLog failures() {
+        return failures;
+    }
+
     /**
      * Returns the forge-side administration calls; a caller outside the dispatch skips the refusal
      * mapping.

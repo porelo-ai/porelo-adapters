@@ -572,7 +572,7 @@ class ForgejoReaderTest {
         "REFUSED,UNREACHABLE",
         "WRITE_OUTCOME_UNKNOWN,UNREACHABLE"
     })
-    void eachFailureKindKeepsItsMeaningAndNoWordOfTheForgesTakesTheToken(
+    void eachFailureKindKeepsItsMeaningAndCarriesForgejosAnswer(
             final FailureKind kind, final BuildRefused.Reason reason) {
         // Wrong refusal types make Porelo retry or replace credentials incorrectly.
         forge.runs(SHA, new FakeForgejo.Failure(kind));
@@ -582,9 +582,17 @@ class ForgejoReaderTest {
                         BuildRefused.class,
                         e -> {
                             assertThat(e.reason()).as("the refusal type").isEqualTo(reason);
-                            assertThat(e.getMessage().contains(TOKEN))
-                                    .as("the fake's message carried the token; the answer does not")
-                                    .isFalse();
+                            if (kind == FailureKind.WRITE_OUTCOME_UNKNOWN) {
+                                assertThat(e.getMessage())
+                                        .as("no answer came: the adapter's words alone")
+                                        .isEqualTo("Forgejo did not answer");
+                            } else {
+                                assertThat(e.getMessage())
+                                        .as("the status and Forgejo's words")
+                                        .containsPattern(
+                                                ": HTTP \\d{3} \\(Forgejo refused the call made with"
+                                                        + " \\*{3}\\)");
+                            }
                         });
     }
 

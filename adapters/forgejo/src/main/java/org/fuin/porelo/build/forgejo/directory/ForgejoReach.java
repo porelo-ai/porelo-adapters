@@ -7,7 +7,6 @@ import java.util.regex.Pattern;
 import org.fuin.porelo.build.api.TokenReach;
 import org.fuin.porelo.build.api.TokenReach.Need;
 import org.fuin.porelo.build.api.TokenReach.State;
-import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.build.http.directory.UnknownReach;
 import org.fuin.porelo.forge.forgejo.FailureKind;
@@ -72,8 +71,7 @@ final class ForgejoReach {
         } catch (ForgejoException ex) {
             // A 401 says the token itself is refused; any other failure says nothing of its reach.
             if (ex.kind() == FailureKind.CREDENTIAL_REFUSED && ex.status() == 401) {
-                throw new DirectoryFailure(
-                        Kind.CREDENTIAL_REFUSED, "Forgejo refused the lent token");
+                throw ForgejoFailures.of(ex, Kind.CREDENTIAL_REFUSED);
             }
             return null;
         }

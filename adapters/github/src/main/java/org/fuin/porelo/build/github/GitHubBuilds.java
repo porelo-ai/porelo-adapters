@@ -13,6 +13,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.fuin.porelo.build.api.Build;
 import org.fuin.porelo.build.api.Target;
 import org.fuin.porelo.build.github.GitHubBuildCalls.Repository;
@@ -162,7 +164,7 @@ final class GitHubBuilds {
         if (failed) {
             // A failed run is the verdict even while another still runs: the task can start on it
             // now.
-            final List<Build.Job> jobs =
+            final GitHubJobs.Read jobs =
                     read.jobs(
                             found,
                             logs == Build.Logs.NONE
@@ -172,10 +174,12 @@ final class GitHubBuilds {
                                             : Build.Logs.FAILURE);
             return new Build(
                     Build.FAILURE,
-                    jobs,
-                    jobs.stream().anyMatch(job -> GitHubJobs.failed(job.result()))
-                            ? ""
-                            : "no single job failed; the workflow did",
+                    jobs.jobs(),
+                    detail(
+                            jobs.jobs().stream().anyMatch(job -> GitHubJobs.failed(job.result()))
+                                    ? ""
+                                    : "no single job failed; the workflow did",
+                            jobs),
                     runs(found));
         }
         if (!unknown.isEmpty()) return Build.unknown(unknown);
@@ -183,7 +187,15 @@ final class GitHubBuilds {
             return new Build(queued ? Build.QUEUED : Build.RUNNING, List.of(), "", runs(found));
         }
         final String verdict = cancelled ? Build.CANCELLED : Build.SUCCESS;
-        return new Build(verdict, read.jobs(found, logs), "", runs(found));
+        final GitHubJobs.Read jobs = read.jobs(found, logs);
+        return new Build(verdict, jobs.jobs(), detail("", jobs), runs(found));
+    }
+
+    /** What more there is to say of a build: its own detail, then each log GitHub refused. */
+    private static String detail(final String own, final GitHubJobs.Read jobs) {
+        return Stream.concat(Stream.of(own), jobs.refusedLogs().stream())
+                .filter(each -> !each.isEmpty())
+                .collect(Collectors.joining("; "));
     }
 
     /**

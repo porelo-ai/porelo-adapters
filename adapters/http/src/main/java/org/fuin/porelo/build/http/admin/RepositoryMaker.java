@@ -49,9 +49,21 @@ public final class RepositoryMaker {
 
         private static final long serialVersionUID = 1L;
 
-        /** Constructor. */
-        public Taken() {
-            super("the name is taken");
+        private final @Nullable String said;
+
+        /**
+         * Constructor.
+         *
+         * @param said The forge's answer in the client's one line, or {@code null}.
+         * @param cause What the forge's client threw, or {@code null}.
+         */
+        public Taken(@Nullable String said, @Nullable Throwable cause) {
+            super("the name is taken", cause);
+            this.said = said;
+        }
+
+        private String beside(String own) {
+            return said == null ? own : own + ": " + said;
         }
     }
 
@@ -82,7 +94,9 @@ public final class RepositoryMaker {
             }
             throw new AdminFailure(
                     AdminFailure.Kind.FAILED,
-                    "the forge holds a repository of that name that the token cannot read");
+                    ex.beside(
+                            "the forge holds a repository of that name that the token cannot read"),
+                    ex.getCause());
         }
     }
 

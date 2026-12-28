@@ -17,6 +17,7 @@ import org.fuin.porelo.build.http.admin.Faults;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
 import org.fuin.porelo.build.http.admin.InvalidArgument;
 import org.fuin.porelo.build.http.admin.RepositoryMaker;
+import org.fuin.porelo.forge.common.ForgeAnswer;
 import org.fuin.porelo.forge.github.FailureKind;
 import org.fuin.porelo.forge.github.GitHub;
 import org.fuin.porelo.forge.github.GitHubException;
@@ -169,7 +170,7 @@ public final class GitHubAdmin implements ForgeAdmin {
                                 new ReposCreateDeployKeyRequest(title, key, readOnly)));
             } catch (GitHubException ex) {
                 if (ex.kind() == FailureKind.REFUSED) {
-                    throw Faults.keyRefused("GitHub", ex.status());
+                    throw Faults.keyRefused("GitHub", failed(ex), key);
                 }
                 throw failure(ex, true, AdminFailure.Kind.NO_SUCH_REPOSITORY);
             }
@@ -213,7 +214,7 @@ public final class GitHubAdmin implements ForgeAdmin {
             } catch (GitHubException ex) {
                 if (ex.kind() == FailureKind.REFUSED
                         && (ex.status() == 422 || ex.status() == 409)) {
-                    throw new RepositoryMaker.Taken();
+                    throw new RepositoryMaker.Taken(said(ex), ex);
                 }
                 throw failure(ex, true, AdminFailure.Kind.NO_SUCH_ORGANIZATION);
             }
@@ -266,13 +267,21 @@ public final class GitHubAdmin implements ForgeAdmin {
 
         private static AdminFailure failure(
                 GitHubException failure, boolean write, AdminFailure.Kind missing) {
-            return Faults.failure(
-                    "GitHub",
+            return Faults.failure("GitHub", failed(failure), write, missing);
+        }
+
+        private static Faults.Failed failed(GitHubException failure) {
+            return new Faults.Failed(
                     fault(failure.kind()),
                     failure.status(),
                     failure.delay(),
-                    write,
-                    missing);
+                    said(failure),
+                    failure);
+        }
+
+        private static @Nullable String said(GitHubException failure) {
+            final ForgeAnswer answer = failure.answer();
+            return answer == null ? null : answer.rendered();
         }
     }
 }

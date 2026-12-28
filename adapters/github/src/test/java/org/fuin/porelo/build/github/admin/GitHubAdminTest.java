@@ -32,6 +32,8 @@ class GitHubAdminTest {
     private static final String KEY =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234 host";
 
+    private static final String BLOB = "AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixture1234";
+
     private FakeGitHub github;
     private GitHubAdmin admin;
 
@@ -49,11 +51,11 @@ class GitHubAdminTest {
     }
 
     private static GitHubException refused(int status) {
-        return GitHubException.refused(status, "forge words " + TOKEN);
+        return GitHubException.refused(status, "forge words ***");
     }
 
     private static GitHubException failing(FailureKind kind) {
-        return GitHubException.of(kind, "forge words " + TOKEN + " " + KEY, Duration.ofSeconds(7));
+        return GitHubException.of(kind, "forge words ***", Duration.ofSeconds(7));
     }
 
     @Test
@@ -142,7 +144,7 @@ class GitHubAdminTest {
     }
 
     @Test
-    void aRefusedAddNamesOnlyItsStatusAndNeverTheKey() throws Exception {
+    void aRefusedAddCarriesGitHubsStatusAndWords() throws Exception {
         github.failing.put("addDeployKey", refused(422));
 
         assertThatThrownBy(() -> admin.addDeployKey(API, TOKEN, REPO, "host", KEY, true))
@@ -150,8 +152,29 @@ class GitHubAdminTest {
                         AdminFailure.class,
                         f -> {
                             assertThat(f.kind()).isEqualTo(AdminFailure.Kind.FAILED);
-                            assertThat(f.getMessage()).contains("422").doesNotContain(TOKEN);
+                            assertThat(f.getMessage()).contains("HTTP 422 (forge words ***)");
                         });
+    }
+
+    @Test
+    void aRefusalThatRepeatsTheKeyIsAnsweredWithoutIt() {
+        // Harm: a person's key in an answer.
+        github.failing.put(
+                "addDeployKey", GitHubException.refused(422, KEY + " is in use; " + BLOB));
+
+        assertThatThrownBy(() -> admin.addDeployKey(API, TOKEN, REPO, "host", KEY, true))
+                .isInstanceOf(AdminFailure.class)
+                .hasMessageContaining("HTTP 422 (*** is in use; ***)")
+                .hasMessageNotContaining(BLOB);
+    }
+
+    @Test
+    void aFailureWithoutAnAnswerHoldsTheAdaptersWordsAlone() {
+        github.failing.put("deployKeys", failing(FailureKind.WRITE_OUTCOME_UNKNOWN));
+
+        assertThatThrownBy(() -> admin.deployKeys(API, TOKEN, REPO))
+                .isInstanceOf(AdminFailure.class)
+                .hasMessage("GitHub did not answer");
     }
 
     @Test
@@ -185,8 +208,7 @@ class GitHubAdminTest {
 
     @ParameterizedTest
     @EnumSource(FailureKind.class)
-    void everyFailureOfAReadIsNamedByKindAndCarriesNoWordOfTheForge(FailureKind kind)
-            throws Exception {
+    void everyFailureOfAReadIsNamedByItsKind(FailureKind kind) throws Exception {
         github.failing.put(
                 "deployKeys", kind == FailureKind.REFUSED ? refused(422) : failing(kind));
 
@@ -203,7 +225,6 @@ class GitHubAdminTest {
                         AdminFailure.class,
                         f -> {
                             assertThat(f.kind()).isEqualTo(expected);
-                            assertThat(f.getMessage()).doesNotContain(TOKEN).doesNotContain("AAAA");
                             assertThat(f.retryAfter())
                                     .isEqualTo(kind == FailureKind.RATE_LIMITED ? 7 : 0);
                         });
@@ -337,9 +358,14 @@ class GitHubAdminTest {
     void aNameTakenThatTheTokenCannotReadIsFailed() throws Exception {
         github.failing.put("createRepository", refused(422));
 
-        failsWith(() -> admin.createRepository(API, TOKEN, "acme", "widgets", true), "cannot read");
-        assertThat(github.calls("createRepository")).hasSize(1);
-        assertThat(github.calls("repository")).hasSize(2);
+        failsWith(
+                () -> admin.createRepository(API, TOKEN, "acme", "widgets", true),
+                "cannot read: HTTP 422 (forge words ***)");
+        assertThatThrownBy(() -> admin.createRepository(API, TOKEN, "acme", "widgets", true))
+                .as("what the log is written from")
+                .hasCauseInstanceOf(GitHubException.class);
+        assertThat(github.calls("createRepository")).hasSize(2);
+        assertThat(github.calls("repository")).hasSize(4);
     }
 
     @Test

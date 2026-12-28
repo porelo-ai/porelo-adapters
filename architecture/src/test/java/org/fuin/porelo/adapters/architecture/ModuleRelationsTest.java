@@ -86,6 +86,7 @@ class ModuleRelationsTest {
                                     PORELO + ".contracts.adapter.review")),
                     Map.entry("porelo-forge-http", List.of(PORELO + ".forge.http")),
                     Map.entry("porelo-telemetry", List.of(PORELO + ".telemetry")),
+                    Map.entry("porelo-forge-client-common", List.of(PORELO + ".forge.common")),
                     Map.entry(
                             "porelo-forge-client-github",
                             List.of(PORELO + ".forge.github", PORELO + ".forge.github.model")),
@@ -158,6 +159,7 @@ class ModuleRelationsTest {
                                 "porelo-adapter-review",
                                 "porelo-forge-http",
                                 "porelo-telemetry",
+                                "porelo-forge-client-common",
                                 "porelo-forge-client-github")),
                 new Module(
                         "adapters/forgejo",
@@ -171,6 +173,7 @@ class ModuleRelationsTest {
                                 "porelo-adapter-review",
                                 "porelo-forge-http",
                                 "porelo-telemetry",
+                                "porelo-forge-client-common",
                                 "porelo-forge-client-forgejo")));
     }
 

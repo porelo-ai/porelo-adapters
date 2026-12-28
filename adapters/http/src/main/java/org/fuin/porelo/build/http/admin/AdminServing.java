@@ -5,6 +5,7 @@ import org.fuin.porelo.build.api.AdminWriter;
 import org.fuin.porelo.build.api.DeployKeyAdded;
 import org.fuin.porelo.build.api.ForgeAccess;
 import org.fuin.porelo.build.api.RepositoryCreated;
+import org.fuin.porelo.build.http.FailureLog;
 
 /**
  * An {@link AdminWriter} that serves each function from a forge's {@link ForgeAdmin}, a failure of
@@ -20,10 +21,20 @@ public interface AdminServing extends AdminWriter {
      */
     ForgeAdmin forgeAdmin();
 
+    /**
+     * Returns the log a failed call is written to.
+     *
+     * @return It.
+     */
+    FailureLog failures();
+
     @Override
     default List<org.fuin.porelo.build.api.DeployKey> deployKeys(
             final ForgeAccess access, final String repository) {
         return AdminRefusals.answering(
+                failures(),
+                "DeployKeys",
+                access.token(),
                 () ->
                         forgeAdmin().deployKeys(access.api(), access.token(), repository).stream()
                                 .map(
@@ -44,6 +55,9 @@ public interface AdminServing extends AdminWriter {
             final String key,
             final boolean readOnly) {
         return AdminRefusals.answering(
+                failures(),
+                "AddDeployKey",
+                access.token(),
                 () -> {
                     final DeployKeys.Added added =
                             forgeAdmin()
@@ -62,6 +76,9 @@ public interface AdminServing extends AdminWriter {
     default void removeDeployKey(
             final ForgeAccess access, final String repository, final String id) {
         AdminRefusals.answering(
+                failures(),
+                "RemoveDeployKey",
+                access.token(),
                 () -> {
                     forgeAdmin().removeDeployKey(access.api(), access.token(), repository, id);
                     return id;
@@ -75,6 +92,9 @@ public interface AdminServing extends AdminWriter {
             final String name,
             final boolean isPrivate) {
         return AdminRefusals.answering(
+                failures(),
+                "CreateRepository",
+                access.token(),
                 () -> {
                     final RepositoryMaker.Made made =
                             forgeAdmin()

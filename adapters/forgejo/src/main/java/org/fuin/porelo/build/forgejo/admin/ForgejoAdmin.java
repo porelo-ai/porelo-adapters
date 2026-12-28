@@ -17,6 +17,7 @@ import org.fuin.porelo.build.http.admin.Faults;
 import org.fuin.porelo.build.http.admin.ForgeAdmin;
 import org.fuin.porelo.build.http.admin.InvalidArgument;
 import org.fuin.porelo.build.http.admin.RepositoryMaker;
+import org.fuin.porelo.forge.common.ForgeAnswer;
 import org.fuin.porelo.forge.forgejo.FailureKind;
 import org.fuin.porelo.forge.forgejo.Forgejo;
 import org.fuin.porelo.forge.forgejo.ForgejoException;
@@ -175,7 +176,7 @@ public final class ForgejoAdmin implements ForgeAdmin {
                                 new CreateKeyOption(key, readOnly, title)));
             } catch (ForgejoException ex) {
                 if (ex.kind() == FailureKind.REFUSED) {
-                    throw Faults.keyRefused("Forgejo", ex.status());
+                    throw Faults.keyRefused("Forgejo", failed(ex), key);
                 }
                 throw failure(ex, true, AdminFailure.Kind.NO_SUCH_REPOSITORY);
             }
@@ -218,7 +219,7 @@ public final class ForgejoAdmin implements ForgeAdmin {
             } catch (ForgejoException ex) {
                 if (ex.kind() == FailureKind.REFUSED
                         && (ex.status() == 422 || ex.status() == 409)) {
-                    throw new RepositoryMaker.Taken();
+                    throw new RepositoryMaker.Taken(said(ex), ex);
                 }
                 throw failure(ex, true, AdminFailure.Kind.NO_SUCH_ORGANIZATION);
             }
@@ -258,13 +259,21 @@ public final class ForgejoAdmin implements ForgeAdmin {
 
         private static AdminFailure failure(
                 ForgejoException failure, boolean write, AdminFailure.Kind missing) {
-            return Faults.failure(
-                    "Forgejo",
+            return Faults.failure("Forgejo", failed(failure), write, missing);
+        }
+
+        private static Faults.Failed failed(ForgejoException failure) {
+            return new Faults.Failed(
                     Fault.valueOf(failure.kind().name()),
                     failure.status(),
                     failure.delay(),
-                    write,
-                    missing);
+                    said(failure),
+                    failure);
+        }
+
+        private static @Nullable String said(ForgejoException failure) {
+            final ForgeAnswer answer = failure.answer();
+            return answer == null ? null : answer.rendered();
         }
     }
 }

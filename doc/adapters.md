@@ -79,9 +79,9 @@ collector that answers, the adapter works as it does without one. `describe` ask
 - **Two measures of the cache**: `porelo.cache.refresh.duration` by refresh and cause, of those that succeeded, and
   `porelo.cache.file.duration` by `porelo.cache.file`, `read` or `write`.
 - **Each log line** is printed to standard error whole, and sent with its call's trace.
-- **A review call a forge failed** is one record in the log: the contract's method, the answer, and every failure that
-  stood behind it with its class and the forge's words. Porelo keeps it, since the contract's errors have no words. A
-  record that would hold the lent token is withheld, and a refusal of the adapter's own is no record.
+- **A review, directory or administration call a forge failed** is one record in the log: the contract's method, the
+  answer, and every failure that stood behind it with its class and the forge's words. Porelo keeps it, since most of
+  the contracts' errors have no words. A record that would hold the lent token is withheld, and a refusal of the adapter's own is no record.
 
 What never leaves the machine: a token, a title, a body, a comment, a column's name, a person's name but for the owner
 of a repository or project, the ids a caller gave its commands, the full address of a board or an issue, and the words
@@ -785,8 +785,9 @@ The administration service writes with the token as it does at GitHub, each writ
 |---|---|
 | a build, every review function but `account` | `CredentialRefused` |
 | `account` | `NoAccount` |
-| `membership` | `Failed`, "the token cannot see the organization's members"; `CredentialRefused` when no login is given and `read:user` is missing |
+| `membership` | `Failed`, "the token cannot see the organization's members" and Forgejo's answer; `CredentialRefused` when no login is given and `read:user` is missing |
 | `reach` | no failure: the need reads `missing`, with the scope's name; without `read:user` every need reads `unknown` |
 | every other function of the directory, `deploy-keys`, `repository-create` | `CredentialRefused` |
 
-Any other refusal is a failure in the adapter's own words, never in Forgejo's, which could carry the token.
+Any other refusal is a failure in the adapter's own words with Forgejo's answer behind them, such as
+`Forgejo refused the request: HTTP 422 (quota exceeded)`; the client takes the token out of it.

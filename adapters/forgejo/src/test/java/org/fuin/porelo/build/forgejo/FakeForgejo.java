@@ -71,8 +71,8 @@ public final class FakeForgejo implements Forgejo {
             @Nullable Instant deadline) {}
 
     /**
-     * A failure the fake throws when asked, made at that moment, its message carrying the token of
-     * the call so an adapter that passed it on would show it.
+     * A failure the fake throws when asked, made at that moment, its message cleaned of the token
+     * as the client cleans it.
      *
      * @param kind What it means.
      * @param delay A rate limit's wait, or {@code null} for the client's own.
@@ -856,7 +856,7 @@ public final class FakeForgejo implements Forgejo {
             final String token, final @Nullable Object scripted, final Class<T> type) {
         if (scripted instanceof Failure failure) {
             throw ForgejoException.of(
-                    failure.kind(), "Forgejo refused the call made with " + token, failure.delay());
+                    failure.kind(), "Forgejo refused the call made with ***", failure.delay());
         }
         if (scripted instanceof RuntimeException thrown) {
             throw thrown;

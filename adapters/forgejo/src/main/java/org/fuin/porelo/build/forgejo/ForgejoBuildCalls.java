@@ -23,9 +23,17 @@ final class ForgejoBuildCalls {
 
     /**
      * A failure as the build contract names it, judged by its kind alone; its words are this
-     * adapter's, never Forgejo's, which may carry the token.
+     * adapter's, with Forgejo's answer behind them as the client cleaned it.
      */
     static BuildRefused refused(final ForgejoException ex) {
+        final BuildRefused named = named(ex);
+        return new BuildRefused(
+                named.reason(),
+                ForgejoWords.beside(String.valueOf(named.getMessage()), ex),
+                named.retryAfterSeconds());
+    }
+
+    private static BuildRefused named(final ForgejoException ex) {
         return switch (ex.kind()) {
             case CREDENTIAL_REFUSED ->
                     new BuildRefused(

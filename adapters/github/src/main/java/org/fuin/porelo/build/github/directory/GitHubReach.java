@@ -8,7 +8,6 @@ import java.util.function.Supplier;
 import org.fuin.porelo.build.api.TokenReach;
 import org.fuin.porelo.build.api.TokenReach.Need;
 import org.fuin.porelo.build.api.TokenReach.State;
-import org.fuin.porelo.build.http.directory.DirectoryFailure;
 import org.fuin.porelo.build.http.directory.DirectoryFailure.Kind;
 import org.fuin.porelo.build.http.directory.UnknownReach;
 import org.fuin.porelo.forge.github.FailureKind;
@@ -47,8 +46,7 @@ final class GitHubReach {
             if (ex.kind() == FailureKind.CREDENTIAL_REFUSED
                     && ex.status() == 401
                     && !ex.singleSignOnRequired()) {
-                throw new DirectoryFailure(
-                        Kind.CREDENTIAL_REFUSED, "GitHub refused the lent token");
+                throw GitHubFailures.of(ex, Kind.CREDENTIAL_REFUSED);
             }
             return UnknownReach.of(
                     "Members: Read",

@@ -37,11 +37,19 @@ record GitHubJobs(GitHub github, Target target, Repository repository) {
     private static final List<String> FAILED_JOB = List.of("failure", "timed_out");
 
     /**
+     * What a call read of the jobs.
+     *
+     * @param jobs The jobs.
+     * @param refusedLogs One sentence for each job whose log GitHub refused, in the jobs' order.
+     */
+    record Read(List<Build.Job> jobs, List<String> refusedLogs) {}
+
+    /**
      * Returns the jobs of every run, in GitHub's order, each with the end of its log when it is
      * wanted: every job's when all are, otherwise each failed one's. Beyond {@link Build#MOST_JOBS}
      * a failed job is kept before one that did not fail.
      */
-    List<Build.Job> jobs(final List<ListedRun> runs, final Build.Logs logs) {
+    Read jobs(final List<ListedRun> runs, final Build.Logs logs) {
         final Map<String, List<Job>> byRun = new LinkedHashMap<>();
         for (final ListedRun run : GitHubBuilds.forJobs(runs)) {
             final String id = run.id();
@@ -88,6 +96,7 @@ record GitHubJobs(GitHub github, Target target, Repository repository) {
             }
         }
         final List<Build.Job> jobs = new ArrayList<>();
+        final List<String> refusedLogs = new ArrayList<>();
         for (final ListedJob job : kept(all)) {
             final String id = job.id();
             if (id == null
@@ -97,9 +106,9 @@ record GitHubJobs(GitHub github, Target target, Repository repository) {
                 jobs.add(job.answer(null));
                 continue;
             }
-            jobs.add(job.answer(log(Long.parseLong(id))));
+            jobs.add(job.answer(log(job.name(), Long.parseLong(id), refusedLogs)));
         }
-        return jobs;
+        return new Read(jobs, refusedLogs);
     }
 
     /** Whether a job GitHub named so failed. */
@@ -111,7 +120,8 @@ record GitHubJobs(GitHub github, Target target, Repository repository) {
      * The last {@link Build#TAIL} bytes of a job's log, or {@code null} when GitHub gave none;
      * GitHub not answering ends the call.
      */
-    private byte @Nullable [] log(final long job) {
+    private byte @Nullable [] log(
+            final String name, final long job, final List<String> refusedLogs) {
         final JobLog log;
         try {
             log =
@@ -124,6 +134,7 @@ record GitHubJobs(GitHub github, Target target, Repository repository) {
                 throw refused(ex, repository);
             }
             // A log GitHub keeps no longer, or will not hand out, leaves the job without one.
+            refusedLogs.add(GitHubWords.beside("GitHub gave no log of " + name, ex));
             return null;
         }
         return log.text().getBytes(StandardCharsets.UTF_8);

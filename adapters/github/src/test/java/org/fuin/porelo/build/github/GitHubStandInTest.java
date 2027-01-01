@@ -1,7 +1,6 @@
 package org.fuin.porelo.build.github;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.net.URI;
@@ -20,11 +19,17 @@ import org.fuin.porelo.issues.api.command.Batch;
 import org.fuin.porelo.issues.api.command.BatchResult;
 import org.fuin.porelo.issues.api.command.Command;
 import org.fuin.porelo.issues.api.command.CommandResult;
+import org.fuin.porelo.issues.api.command.Members;
 import org.fuin.porelo.issues.api.model.BatchId;
 import org.fuin.porelo.issues.api.model.BoardRef;
 import org.fuin.porelo.issues.api.model.CommandId;
+import org.fuin.porelo.issues.api.model.FieldName;
+import org.fuin.porelo.issues.api.model.FieldValue;
 import org.fuin.porelo.issues.api.model.Issue;
+import org.fuin.porelo.issues.api.model.IssueRef;
+import org.fuin.porelo.issues.api.model.LocalId;
 import org.fuin.porelo.issues.api.model.Schema;
+import org.fuin.porelo.issues.api.model.ScopeRef;
 import org.fuin.porelo.issues.api.view.BoardContent;
 import org.fuin.porelo.issues.api.view.Changes;
 import org.fuin.porelo.issues.api.view.View;
@@ -40,11 +45,8 @@ import org.junit.jupiter.api.io.TempDir;
  */
 @DisabledOnOs(
         value = OS.WINDOWS,
-        disabledReason = "starts the adapter by a shell script; the native check asks the program")
+        disabledReason = "the adapter keeps no copy of a board there, which needs file modes")
 class GitHubStandInTest {
-
-    /** The native image's path, when it is built: the same calls then run against what ships. */
-    private static final String NATIVE = "porelo.adapter.native";
 
     private static final Duration PATIENCE = Duration.ofMinutes(1);
 
@@ -96,6 +98,19 @@ class GitHubStandInTest {
                             .hasSizeGreaterThanOrEqualTo(11)
                             .allMatch(each -> !each.children().isEmpty());
                 });
+    }
+
+    @Test
+    void anIssueIsMadeAndChangedWithItsLabelsAndTheOrganizationsFields() throws Exception {
+        // Harm: a list in a request that only the native program cannot send, which leaves an
+        // issue made on GitHub and the rest of its batch unwritten.
+        throughTheAdapter(false, GitHubStandInTest::makesAndChanges);
+    }
+
+    @Test
+    void anIssueIsAssigned() throws Exception {
+        // Harm: as above, for the other list of a request the native program must send.
+        throughTheAdapter(false, GitHubStandInTest::assigns);
     }
 
     /** Starts the stand-in and the adapter as Porelo starts it, and hands both to a check. */
@@ -198,6 +213,152 @@ class GitHubStandInTest {
         assertThat(reloaded.issues()).as("the reload's issues").hasSameSizeAs(whole.issues());
     }
 
+    private static void makesAndChanges(
+            final GitHubStandIn standIn, final InstalledIssueTracker tracker) {
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        final Schema schema = tracker.read(new View.BoardSchema());
+        final LocalId made = new LocalId("made");
+        final ScopeRef scope = schema.scopes().getFirst();
+        final FieldName priority = new FieldName("Priority");
+        final FieldValue low = new FieldValue.Option("Low");
+        final Issue held =
+                whole.issues().stream()
+                        .filter(each -> !low.equals(each.fields().get(priority)))
+                        .findFirst()
+                        .orElseThrow();
+        final String person = anyAssignee(whole);
+        final String column = schema.columns().getLast();
+        final String label =
+                whole.issues().stream()
+                        .flatMap(each -> each.labels().stream())
+                        .findFirst()
+                        .orElseThrow();
+
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("make"),
+                                        List.of(
+                                                new Command.CreateIssue(
+                                                        new CommandId("c2"),
+                                                        made,
+                                                        scope,
+                                                        "Made",
+                                                        "Body",
+                                                        null),
+                                                new Command.SetLabels(
+                                                        new CommandId("c3"),
+                                                        made,
+                                                        new Members.Exactly<>(List.of(label))),
+                                                new Command.SetField(
+                                                        new CommandId("c4"),
+                                                        made,
+                                                        priority,
+                                                        new FieldValue.Option("High")),
+                                                new Command.SetField(
+                                                        new CommandId("c5"),
+                                                        made,
+                                                        new FieldName("Start date"),
+                                                        new FieldValue.Text("2027-01-04")),
+                                                new Command.SetField(
+                                                        new CommandId("c6"),
+                                                        made,
+                                                        new FieldName("Target date"),
+                                                        new FieldValue.Text("2027-01-08")),
+                                                new Command.SetAssignees(
+                                                        new CommandId("c7"),
+                                                        made,
+                                                        new Members.Exactly<>(List.of(person))),
+                                                new Command.SetParent(
+                                                        new CommandId("c8"), made, held.ref()),
+                                                new Command.MoveTo(
+                                                        new CommandId("c9"), made, column))),
+                                new Batch(
+                                        new BatchId("change"),
+                                        List.of(
+                                                new Command.SetField(
+                                                        new CommandId("c10"),
+                                                        held.ref(),
+                                                        priority,
+                                                        low)))),
+                        Duration.ofMinutes(5));
+
+        assertDone(written, 8, 1);
+        final BoardContent reloaded = tracker.read(new View.Reload());
+        final Issue now =
+                issue(reloaded, ((BatchResult.Written) written.getFirst()).created().get(made));
+        assertThat(now.labels()).as("its label").containsExactly(label);
+        assertThat(now.assignees()).as("its assignee").containsExactly(person);
+        assertThat(now.parent()).as("its parent").isEqualTo(held.ref());
+        assertThat(now.column()).as("its column").isEqualTo(column);
+        assertThat(now.fields())
+                .as("the organization's fields set")
+                .containsEntry(priority, new FieldValue.Option("High"))
+                .containsKeys(new FieldName("Start date"), new FieldName("Target date"));
+        assertThat(issue(reloaded, held.ref()).fields())
+                .as("the other issue's field")
+                .containsEntry(priority, low);
+    }
+
+    private static void assigns(final GitHubStandIn standIn, final InstalledIssueTracker tracker) {
+        final BoardContent whole = tracker.read(new View.WholeBoard());
+        final String person = anyAssignee(whole);
+        final Issue free =
+                whole.issues().stream()
+                        .filter(each -> each.assignees().isEmpty())
+                        .findFirst()
+                        .orElseThrow();
+
+        final List<BatchResult> written =
+                tracker.execute(
+                        List.of(
+                                new Batch(
+                                        new BatchId("assign"),
+                                        List.of(
+                                                new Command.SetAssignees(
+                                                        new CommandId("a1"),
+                                                        free.ref(),
+                                                        new Members.Exactly<>(List.of(person)))))),
+                        Duration.ofMinutes(5));
+
+        assertDone(written, 1);
+        assertThat(issue(tracker.read(new View.Reload()), free.ref()).assignees())
+                // The fake keeps no login of the form an update sends, only that there is one.
+                .as("one assignee, read from the stand-in")
+                .hasSize(1);
+    }
+
+    private static String anyAssignee(final BoardContent whole) {
+        return whole.issues().stream()
+                .flatMap(each -> each.assignees().stream())
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static Issue issue(final BoardContent board, final IssueRef ref) {
+        return board.issues().stream()
+                .filter(each -> each.ref().equals(ref))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    /** Holds that every batch was written, each with as many commands done as named. */
+    private static void assertDone(final List<BatchResult> written, final Integer... done) {
+        assertThat(written)
+                .as("the commands done of each batch")
+                .extracting(
+                        batch ->
+                                batch instanceof BatchResult.Written each
+                                                && each.commands().stream()
+                                                        .allMatch(
+                                                                CommandResult.Done.class
+                                                                        ::isInstance)
+                                        ? each.commands().size()
+                                        : batch)
+                .isEqualTo(List.of(done));
+    }
+
     /**
      * Waits until the adapter announces its listening socket, as Porelo does: the socket's file
      * appears when it is bound, before it listens, and a connection then is refused.
@@ -213,14 +374,8 @@ class GitHubStandInTest {
         }
     }
 
-    /** The adapter on the test class path, or the native image {@value #NATIVE} names. */
-    private Path executable() throws IOException {
-        final String named = System.getProperty(NATIVE, "");
-        if (named.isEmpty()) {
-            return JavaExecutable.write(scratch, GitHubReader.class);
-        }
-        final Path image = Path.of(named).toAbsolutePath();
-        assumeTrue(Files.isExecutable(image), "the native image is not built yet");
-        return image;
+    /** {@return the adapter to start, here the one on the test class path} */
+    Path executable() throws IOException {
+        return JavaExecutable.write(scratch, GitHubReader.class);
     }
 }

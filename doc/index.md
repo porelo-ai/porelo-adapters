@@ -48,21 +48,21 @@ neither tested nor promised on these systems**.
 
 ### What an adapter describes
 
-The Forgejo adapter answers on one line, shown here wrapped:
+The Forgejo adapter answers on one line, shown here wrapped and without the facts about its forge that follow:
 
 ```json
 {
   "adapter": "forgejo",
   "services": [
-    {"name": "review", "contract": "Review", "version": 2,
+    {"name": "review", "contract": "Review", "version": "3.1",
      "functions": ["read", "open", "thread-open", "account", "sign-in", "list", "close", "fork"],
      "credentialKinds": ["token"]},
-    {"name": "build", "contract": "Build", "version": 3,
+    {"name": "build", "contract": "Build", "version": "4.0",
      "functions": ["read-status", "read-log"], "credentialKinds": ["token"]},
-    {"name": "directory", "contract": "Directory", "version": 1, "minor": 1,
+    {"name": "directory", "contract": "Directory", "version": "2.1",
      "functions": ["profile", "keys", "membership", "reach", "reachable", "repositories", "revision"],
      "credentialKinds": ["token"]},
-    {"name": "admin", "contract": "Admin", "version": 1,
+    {"name": "admin", "contract": "Admin", "version": "2.0",
      "functions": ["deploy-keys", "repository-create"], "credentialKinds": ["token"]}
   ],
   "git": {"addresses": ["https://<host>/", "http://127.0.0.1:<port>/", "http://[::1]:<port>/",
@@ -77,11 +77,11 @@ The Forgejo adapter answers on one line, shown here wrapped:
 
 | Adapter | Directory functions | Administration functions |
 |---|---|---|
-| `github` | `profile`, `keys`, `membership`, `reach`, `reachable`, `installation`, `revision` | `deploy-keys`, `repository-create` |
+| `github` | `profile`, `keys`, `membership`, `reach`, `reachable`, `installation`, `revision`, `host-keys` | `deploy-keys`, `repository-create` |
 | `forgejo` | `profile`, `keys`, `membership`, `reach`, `reachable`, `repositories`, `revision` | `deploy-keys`, `repository-create` |
 
-The `github` adapter also serves the issues service (contract `Issues`, version 1) with `read`, `create`, `edit`,
-`comment`, `board`, `labels`, `label-edit`, `account` and `sign-in`; the `forgejo` adapter serves none.
+The `github` adapter also serves the issues service (contract `Issues 3.0`) with `read`, `unlisted`, `comments`,
+`labels`, `execute` and `attachments`; the `forgejo` adapter serves none.
 
 `<host>` stands for the forge instance's own host and `<port>` for its own port: the `forgejo` adapter also covers
 a host's own Forgejo over http on the loopback interface, at any port, and no other host over http. Neither adapter

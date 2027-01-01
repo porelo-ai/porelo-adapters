@@ -66,7 +66,7 @@ hosts:
       kind: package
       mechanism: porelo-packages
 
-    # The publish steps' reads and uploads.
+    # The publish steps' reads and uploads, and Porelo with its stub agent for the @forgejo scenario.
     - host: fuinorg.jfrog.io
       kind: api
       mechanism: pinned_retry
@@ -79,11 +79,14 @@ hosts:
           Podman pulls the base where Porelo builds the task image, without the checkout and its shared scripts; the
           package job installs its list in a fresh container, and a day without it moves no list.
 
-    # The Forgejo the recording scripts under adapters/forgejo/src/test/record start.
+    # The Forgejo of the @forgejo scenario.
     - host: codeberg.org
       kind: image
-      mechanism: none
-      reason: Pulled by hand for a recording, never in a build.
+      mechanism: porelo-image
+      pins:
+          - file: acceptance/src/test/resources/org/fuin/porelo/adapters/acceptance/forgejo/forgejo.image
+
+    # The runner of the Forgejo the recording scripts under adapters/forgejo/src/test/record start.
     - host: code.forgejo.org
       kind: image
       mechanism: none

@@ -6,6 +6,11 @@ in the module `acceptance`, are selected only by their tags `@github` and `@forg
 only when `-Dit.test` names a test, as `-Dit.test=AcceptanceIT` below, so an ordinary `verify` runs neither. Once selected, a missing
 variable fails the scenario instead of skipping it.
 
+The Build on GitHub runs `@forgejo` on every push, pull request and tag, and never `@github`: a job of its own installs
+the newest Porelo of the channel and the Forgejo adapter that Build made on its runner, starts the Forgejo there, and is
+red unless exactly that one scenario ran and passed. A release is published only after it is green; a snapshot does not
+wait for it. A start with `publish_only` runs no scenario.
+
 ## Testing the pull request conversation on GitHub
 
 `pr-review-github.feature` runs the stub forge's reviewer scenario once against a real pull

@@ -1,0 +1,53 @@
+# The @forgejo acceptance scenario against a Forgejo this runner starts itself, with the forgejo adapter this run built and
+# the newest Porelo of a channel. An action and no job, since a release waits for it and a snapshot does not, and one job
+# cannot be both. Needs a fresh ubuntu-26.04 runner, for podman 5, the repository checked out and packages-amd64 uploaded.
+name: The Forgejo scenario
+description: Installs Porelo and this run's forgejo adapter on the runner and runs the one @forgejo scenario against a real Forgejo.
+inputs:
+    channel:
+        description: Where Porelo comes from, snapshots or releases.
+        required: true
+runs:
+    using: composite
+    steps:
+        - name: The pinned GraalVM
+          uses: ./.github/actions/pinned-jdk
+
+        - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          with:
+              name: packages-amd64
+              path: target/packages/amd64
+
+        # Red here is Porelo's package or this machine, and not the adapter.
+        - name: Porelo, this run's adapter and the suite's account
+          id: machine
+          shell: bash
+          env:
+              CHANNEL: ${{ inputs.channel }}
+          run: |
+              set -eu
+              # A key of this run alone, which opens one account of a machine that is gone afterwards.
+              key=$(mktemp -d)/key
+              ssh-keygen -q -t ed25519 -N '' -f "$key"
+              set -- target/packages/amd64/adapters/forgejo/target/*.deb
+              [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one forgejo .deb, matched: $*"; exit 1; }
+              sudo bash .github/scripts/forgejo-machine.sh acceptance "$CHANNEL" "$1" "$key.pub"
+              {
+                  echo "key=$key"
+                  echo "image=$(cat acceptance/src/test/resources/org/fuin/porelo/adapters/acceptance/forgejo/forgejo.image)"
+              } >> "$GITHUB_OUTPUT"
+
+        - name: The pinned Forgejo image
+          uses: ./.github/actions/porelo-fetch/image
+          with:
+              references: ${{ steps.machine.outputs.image }}
+
+        - name: The scenario against a real Forgejo
+          shell: bash
+          env:
+              KEY: ${{ steps.machine.outputs.key }}
+          run: bash .github/scripts/forgejo-scenario.sh acceptance "$KEY" "$RUNNER_TEMP/porelo-images"
+
+        - name: Exactly one scenario ran
+          shell: bash
+          run: python3 -I .github/scripts/scenario-ran.py acceptance/target/failsafe-reports

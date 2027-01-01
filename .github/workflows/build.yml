@@ -331,18 +331,59 @@ jobs:
               with:
                   key: ${{ steps.pinned-jdk.outputs.maven-cache-key }}
 
+    # A pull request's conversation on a real Forgejo, which this runner starts, through the adapter's package of this run.
+    # Nothing waits for it, so a snapshot is out before it ends; red, it still makes the Build red. On GitHub alone, as arm64
+    # is, and not under publish_only, which runs no test.
+    forgejo:
+        name: The Forgejo scenario
+        needs: build
+        if: >-
+            github.server_url == 'https://github.com' && !startsWith(github.ref, 'refs/tags/v')
+            && !(github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main')
+        # Porelo needs podman 5, which Ubuntu 24.04 does not have.
+        runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: ./.github/actions/forgejo-scenario
+              with:
+                  channel: snapshots
+
+    # The same for a tag, as a job of its own: a job waits for every job it needs, whatever its condition says, and only a
+    # release waits for the scenario.
+    forgejo-release:
+        name: The Forgejo scenario before a release
+        needs: build
+        if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v')
+        runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: ./.github/actions/forgejo-scenario
+              with:
+                  channel: releases
+
     # Only when every build is green, so a version comes for every architecture and system or for none. On a host's forge,
-    # where the arm64 and the systems job are skipped, x86-64 alone. A job of its own: Central takes a version once, so a rerun that finishes the
+    # where the arm64 and the systems job are skipped, x86-64 alone. A release waits for the Forgejo scenario too. A job of its own: Central takes a version once, so a rerun that finishes the
     # upload of the packages must leave it out.
     central:
         name: Publish to Central
-        needs: [build, arm64, systems]
+        needs: [build, arm64, systems, forgejo-release]
         if: >-
             !cancelled() && needs.build.result == 'success'
             && (needs.arm64.result == 'success'
                 || (needs.arm64.result == 'skipped' && github.server_url != 'https://github.com'))
             && (needs.systems.result == 'success'
                 || (needs.systems.result == 'skipped' && github.server_url != 'https://github.com'))
+            && (needs.forgejo-release.result == 'success'
+                || (needs.forgejo-release.result == 'skipped'
+                    && (github.server_url != 'https://github.com' || !startsWith(github.ref, 'refs/tags/v'))))
             && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
                 || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main'))
         runs-on: ubuntu-24.04

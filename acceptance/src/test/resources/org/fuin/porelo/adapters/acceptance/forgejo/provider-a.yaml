@@ -1,0 +1,18 @@
+# The provider the stub agent is driven through. Porelo's stub declares it under this name, and no package ships it.
+name: provider-a
+label: Provider A (acceptance)
+upstream: https://api.anthropic.com
+
+dialects:
+    anthropic-messages: ""
+
+auth_header:
+    _default: x-api-key
+    oauth: Authorization
+auth_prefix:
+    _default: ""
+    oauth: "Bearer "
+
+token_env:
+    _default: ANTHROPIC_API_KEY
+    oauth: CLAUDE_CODE_OAUTH_TOKEN

@@ -31,8 +31,11 @@ runs:
               ssh-keygen -q -t ed25519 -N '' -f "$key"
               set -- target/packages/amd64/adapters/forgejo/target/*.deb
               [ "$#" = 1 ] && [ -f "$1" ] || { echo "::error::expected one forgejo .deb, matched: $*"; exit 1; }
-              sudo bash .github/scripts/forgejo-machine.sh acceptance "$CHANNEL" "$1" "$key.pub"
+              # Never the scenario's passphrase, "acceptance": the kit looks for it on the whole screen, prompt included.
+              account=scenario
+              sudo bash .github/scripts/forgejo-machine.sh "$account" "$CHANNEL" "$1" "$key.pub"
               {
+                  echo "account=$account"
                   echo "key=$key"
                   echo "image=$(cat acceptance/src/test/resources/org/fuin/porelo/adapters/acceptance/forgejo/forgejo.image)"
               } >> "$GITHUB_OUTPUT"
@@ -45,8 +48,9 @@ runs:
         - name: The scenario against a real Forgejo
           shell: bash
           env:
+              ACCOUNT: ${{ steps.machine.outputs.account }}
               KEY: ${{ steps.machine.outputs.key }}
-          run: bash .github/scripts/forgejo-scenario.sh acceptance "$KEY" "$RUNNER_TEMP/porelo-images"
+          run: bash .github/scripts/forgejo-scenario.sh "$ACCOUNT" "$KEY" "$RUNNER_TEMP/porelo-images"
 
         - name: Exactly one scenario ran
           shell: bash

@@ -475,6 +475,7 @@ jobs:
               # Signed with the key from the environment by Bouncy Castle, so no key is imported into the runner's keyring.
               # Only a release uploads the sources and javadoc jars, which Central requires of it; a snapshot goes without
               # them, to keep the uploads down. Every Build's verify still builds the javadoc, so a fault shows before a tag.
+              # -DskipTests: the jobs this one needs ran the tests. It still compiles them, for an artifact made of test classes.
               run: |
                   set -eu
                   [ -n "${MAVEN_GPG_KEY:+set}" ] || { echo "::error::secret OSS_SONATYPE_GPG_PRIVATE_KEY is not set"; exit 1; }
@@ -483,7 +484,7 @@ jobs:
                       snapshots) without=(-Dmaven.source.skip=true -Dmaven.javadoc.skip=true) ;;
                       *) echo "::error::channel '$CHANNEL' is neither releases nor snapshots"; exit 1 ;;
                   esac
-                  ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc "${without[@]}" deploy
+                  ./mvnw -B -s settings.xml -Pcentral-sonatype-release -Dgpg.signer=bc "${without[@]}" -DskipTests deploy
 
             # Even after a failure, so what the job fetched is not asked of Central again.
             - if: always()

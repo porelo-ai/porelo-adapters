@@ -26,6 +26,12 @@
         </dependency>
         <dependency>
             <groupId>org.fuin.porelo</groupId>
+            <artifactId>porelo-simulated-model</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.fuin.porelo</groupId>
             <artifactId>porelo-build-contract</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

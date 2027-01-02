@@ -58,6 +58,7 @@ class ModuleRelationsTest {
     private static final Map<String, List<String>> PACKAGES =
             Map.ofEntries(
                     Map.entry("porelo-agent-wire", List.of(PORELO + ".agent.wire..")),
+                    Map.entry("porelo-simulated-model", List.of(PORELO + ".simulated.model..")),
                     Map.entry("porelo-build-contract", List.of(PORELO + ".build.contract..")),
                     Map.entry("porelo-issues-api", List.of(PORELO + ".issues.api..")),
                     Map.entry("porelo-adapter-http", List.of(PORELO + ".build.http..")),
@@ -115,6 +116,7 @@ class ModuleRelationsTest {
                         "agent-wire",
                         "porelo-agent-wire",
                         Set.of("porelo-agent-api", "porelo-contracts-base")),
+                new Module("simulated-model", "porelo-simulated-model", Set.of()),
                 new Module(
                         "contract",
                         "porelo-build-contract",

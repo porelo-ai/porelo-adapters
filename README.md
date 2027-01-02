@@ -19,7 +19,8 @@ The [adapters](adapters/README.md) group holds the GitHub and Forgejo executable
 `Build 4.0`, `Review 3.1`, `Directory 2.1` and `Admin 2.0` of `porelo-contracts` with Porelo over HTTP, build against `porelo-build-api`, `porelo-wire`, `porelo-wire-adapter` and `porelo-contracts`' libraries and receive the forge token in each call; the
 [contract suite](contract/README.md) tests them, the [issues API](issues-api/README.md) holds the issues contract an
 issue tracker adapter serves, the [agent wire](agent-wire/README.md) reads a model provider's reported usage for
-Porelo's agent adapters, [providers](providers/README.md) packages the model providers' definitions, and the
+Porelo's agent adapters, the [simulated model](simulated-model/README.md) answers a real agent program in a test,
+[providers](providers/README.md) packages the model providers' definitions, and the
 [acceptance](acceptance/README.md) module runs both adapters against a real pull request, and the
 [architecture](architecture/README.md) tests hold each module to the Porelo packages its pom declares. See the [contributing guide](CONTRIBUTING.md) and the
 [security policy](SECURITY.md).

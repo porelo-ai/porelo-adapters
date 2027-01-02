@@ -1,0 +1,2 @@
+title: "porelo-simulated-model answers a real agent program in a test from files, in place of Anthropic's Messages API, and refuses a request without an answer at once."
+type: added

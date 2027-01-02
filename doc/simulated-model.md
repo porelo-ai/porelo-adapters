@@ -79,7 +79,8 @@ refused:
 - **A conversation** is known by `first`, a text in the system prompt or in a message before the first answer. Each
   answer names in `newest` a text that must stand in what came after the last answer: the person's words or the results
   of tools. An empty text fits everything. It gives a `text`, `calls` of tools, or both, the text first. Nothing in
-  them is replaced.
+  them is replaced but the values the answer names.
+- **A value** is a text known only during the run, such as a file name or an id. See [Values](#values).
 - **Each answer is used once** in a run of the program. A second use is a missing answer, and its message names the
   answer and says that it was used already; so a request sent twice is seen. `repeat: true` on an answer, or on an
   entry of `requests`, allows any number of uses. On the last answer of a conversation it also serves every further
@@ -92,6 +93,42 @@ refused:
 - **`refused`** names a `key`, compared with the header `x-api-key`, or a conversation by its `first`. Such a request is
   answered with status 401 and the provider's body, any number of times. Use an invented key.
 - **A text that fits two entries** of a list gets no answer, since the order of the files decides nothing.
+
+### Values
+
+```yaml
+conversations:
+  - name: moving
+    first: "Move the file"
+    answers:
+      - name: create the issue
+        newest: "Move the file"
+        values:
+          - name: file
+            find: 'the file (\S+)'
+        calls:
+          - tool: create
+            input:
+              title: "Move {{file}}"
+      - name: start the issue
+        newest: "created"
+        values:
+          - name: id
+            find: '"id":"([^"]+)"'
+        calls:
+          - tool: start
+            input:
+              id: "{{id}}"
+```
+
+- `find` is a Java regular expression with exactly one group, and the group's text is the value. It is looked for only in
+  what came after the last answer, as `newest` is; nothing before that answer is searched.
+- `{{name}}` in the answer's `text`, or in any text of a call's `input`, is replaced by the value; the names of tools
+  and of fields are not. A mark whose name the answer does not list stays as written.
+- A name has only letters, digits, `-` and `_`. A value without a mark in its answer is refused at the start.
+- An expression that finds nothing, or more than one different text, makes a missing answer whose message names the
+  value. The same text found several times is one value.
+- Only answers of `conversations` can have values.
 
 ## A missing answer
 

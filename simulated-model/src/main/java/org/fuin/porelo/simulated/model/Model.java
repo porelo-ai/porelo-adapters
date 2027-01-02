@@ -117,8 +117,14 @@ final class Model {
                             + "\" expects");
         }
         use(List.of(name, answer.name()), answer.name(), answer.repeat(), name, number);
+        final Answers.Content content;
+        try {
+            content = Values.filled(answer, request.newest());
+        } catch (final Values.NotFound notFound) {
+            throw new Missing(name, number, notFound.reason());
+        }
         results.request(name, number, answer.name());
-        return Wire.content(request, answer.content(), number);
+        return Wire.content(request, content, number);
     }
 
     private static boolean fits(final Beside beside, final Request request) {

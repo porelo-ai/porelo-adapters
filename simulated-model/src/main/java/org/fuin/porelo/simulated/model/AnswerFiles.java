@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import org.fuin.porelo.simulated.model.Answers.Answer;
 import org.fuin.porelo.simulated.model.Answers.Beside;
 import org.fuin.porelo.simulated.model.Answers.Call;
@@ -22,6 +24,7 @@ import org.fuin.porelo.simulated.model.Answers.Content;
 import org.fuin.porelo.simulated.model.Answers.Conversation;
 import org.fuin.porelo.simulated.model.Answers.RefusedConversation;
 import org.fuin.porelo.simulated.model.Answers.RefusedKey;
+import org.fuin.porelo.simulated.model.Answers.Value;
 import org.jspecify.annotations.Nullable;
 
 /** Reads the files of answers and refuses what it does not know. */
@@ -134,17 +137,57 @@ final class AnswerFiles {
             if (one.newest() == null) {
                 throw new UnusableInput(here + " needs \"newest\"");
             }
+            final Content content = content(here, one.text(), one.calls());
             answers.add(
                     new Answer(
                             name,
                             one.newest(),
-                            content(here, one.text(), one.calls()),
+                            values(here, one.values(), content),
+                            content,
                             Boolean.TRUE.equals(one.repeat())));
         }
         if (answers.isEmpty()) {
             throw new UnusableInput(where + " needs \"answers\"");
         }
         return List.copyOf(answers);
+    }
+
+    private static List<Value> values(
+            final String where, final @Nullable List<@Nullable RawValue> raw, final Content content)
+            throws UnusableInput {
+        final List<Value> values = new ArrayList<>();
+        final Set<String> own = new HashSet<>();
+        final Set<String> marked = Values.marked(content);
+        for (final RawValue one : entries(where, "values", raw)) {
+            final String name = text(where + ", a value", "name", one.name());
+            final String here = where + ", the value \"" + name + "\"";
+            if (!Values.isName(name)) {
+                throw new UnusableInput(
+                        here + " may have only letters, digits, \"-\" and \"_\" in its name");
+            }
+            if (!own.add(name)) {
+                throw new UnusableInput(here + " is named twice");
+            }
+            if (!marked.contains(name)) {
+                throw new UnusableInput(here + " has no place in the answer");
+            }
+            values.add(new Value(name, expression(here, text(here, "find", one.find()))));
+        }
+        return List.copyOf(values);
+    }
+
+    /** The reason of a refused expression quotes the file, so it is not told. */
+    private static Pattern expression(final String where, final String find) throws UnusableInput {
+        final Pattern expression;
+        try {
+            expression = Pattern.compile(find);
+        } catch (final PatternSyntaxException refused) {
+            throw new UnusableInput(where + " has a \"find\" that is no regular expression");
+        }
+        if (expression.matcher("").groupCount() != 1) {
+            throw new UnusableInput(where + " needs exactly one group in \"find\"");
+        }
+        return expression;
     }
 
     private static Beside beside(final String where, final String name, final RawRequest raw)
@@ -244,9 +287,13 @@ final class AnswerFiles {
     record RawAnswer(
             @Nullable String name,
             @Nullable String newest,
+            @Nullable List<@Nullable RawValue> values,
             @Nullable String text,
             @Nullable List<@Nullable RawCall> calls,
             @Nullable Boolean repeat) {}
+
+    /** A value as it is written. */
+    record RawValue(@Nullable String name, @Nullable String find) {}
 
     /** A call as it is written. */
     record RawCall(@Nullable String tool, @Nullable JsonNode input) {}

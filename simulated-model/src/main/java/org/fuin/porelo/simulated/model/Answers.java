@@ -2,6 +2,7 @@ package org.fuin.porelo.simulated.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /** What all files of answers hold together, checked. */
@@ -17,8 +18,12 @@ record Answers(
     /** What the model says: a text, calls of tools, or both. */
     record Content(@Nullable String text, List<Call> calls) {}
 
+    /** A text known only during the run: the one group of an expression for the newest message. */
+    record Value(String name, Pattern find) {}
+
     /** The answer for one place in a conversation. */
-    record Answer(String name, String newest, Content content, boolean repeat) {}
+    record Answer(
+            String name, String newest, List<Value> values, Content content, boolean repeat) {}
 
     /** A conversation, known by a text before its first answer. */
     record Conversation(String name, String first, List<Answer> answers) {}

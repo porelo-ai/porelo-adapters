@@ -62,6 +62,30 @@ class SimulatedModelTest {
                     newest: ""
                     calls: [{tool: Bash, input: {command: sleep 1}}]
                     repeat: true
+              - name: moving
+                first: Move the file
+                answers:
+                  - name: create it
+                    newest: Move the file
+                    values:
+                      - {name: file, find: 'the file (\\S+)'}
+                    text: I move {{file}} and leave {{other}}.
+                    calls:
+                      - tool: create
+                        input: {files: ["old/{{file}}"], note: "{{file}}: {{file}}"}
+                  - name: start it
+                    newest: created
+                    values:
+                      - {name: id, find: '"id":"([^"]*)"'}
+                    calls: [{tool: start, input: {id: "{{id}}"}}]
+              - name: deep
+                first: Find it deep down
+                answers:
+                  - name: too deep
+                    newest: ""
+                    values:
+                      - {name: all, find: '((?:a|b)*)c'}
+                    text: "{{all}}"
             requests:
               - name: title
                 method: POST
@@ -226,6 +250,84 @@ class SimulatedModelTest {
                     .as("the message of the second use")
                     .contains("\"read it\" was used already");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a-1.txt", "$1\\\\{{file}}.txt"})
+    void copiesAWordOfAMessageIntoTheAnswer(final String word) throws Exception {
+        try (SimulatedModel model = started("run")) {
+            final JsonNode message =
+                    agent(model, "a-key", true)
+                            .says("Move the file " + word + " now, the file " + word + " alone")
+                            .asks()
+                            .message();
+
+            assertThat(message.at("/content/0/text").asText())
+                    .as("the text, with a mark the answer names no value for left as written")
+                    .isEqualTo("I move " + word + " and leave {{other}}.");
+            assertThat(message.at("/content/1/input"))
+                    .as("the call's fields, lists included")
+                    .isEqualTo(
+                            Agent.JSON
+                                    .createObjectNode()
+                                    .put("note", word + ": " + word)
+                                    .set("files", Agent.JSON.createArrayNode().add("old/" + word)));
+        }
+    }
+
+    @Test
+    void takesAnIdFromTheNewestResultIntoTheNextCall() throws Exception {
+        try (SimulatedModel model = started("run")) {
+            final Agent agent = agent(model, "a-key", true);
+            agent.says("Move the file a.txt, not \"id\":\"old\"").asks();
+
+            final JsonNode message = agent.returns("created {\"id\":\"i-42\"}").asks().message();
+
+            assertThat(message.at("/content/0/input/id").asText())
+                    .as("the id of the result, not the one of an earlier message")
+                    .isEqualTo("i-42");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "created nothing, is not in the newest message",
+        "'created \"id\":\"one\" \"id\":\"two\"', with 2 different texts"
+    })
+    void answersNothingWithoutExactlyOneTextForAValue(final String result, final String reason)
+            throws Exception {
+        try (SimulatedModel model = started("run")) {
+            final Agent agent = agent(model, "a-key", true);
+            agent.says("Move the file a.txt").asks();
+
+            final Agent.Reply reply = agent.returns(result).asks();
+
+            assertThat(reply.status()).as("the request without its value").isEqualTo(400);
+            assertThat(reply.error())
+                    .as("the message names the request and the value")
+                    .contains("moving", "request 2", "\"id\"", "\"start it\"", reason);
+            assertThat(agent(model, "a-key", true).says("Add a greeting").asks().status())
+                    .as("a later request")
+                    .isEqualTo(400);
+        }
+        assertThat(folder.resolve("run/missing.json")).as("the missing answer").exists();
+        assertThat(requests("run").getLast())
+                .as("the last line of the list")
+                .isEqualTo("{\"conversation\":\"moving\",\"number\":2,\"answer\":null}");
+    }
+
+    @Test
+    void recordsAMissingAnswerWhenAnExpressionIsTooDeep() throws Exception {
+        try (SimulatedModel model = started("run")) {
+            final Agent.Reply reply =
+                    agent(model, "a-key", true)
+                            .says("Find it deep down " + "ab".repeat(500_000))
+                            .asks();
+
+            assertThat(reply.status()).as("the request").isEqualTo(400);
+            assertThat(reply.error()).as("its message").contains("deep", "\"all\"");
+        }
+        assertThat(folder.resolve("run/missing.json")).as("the missing answer").exists();
     }
 
     @Test

@@ -41,6 +41,22 @@ class AnswerFilesTest {
                         + " [{tool: e}]}]}]",
                 "conversations: [{name: a, first: b, answers: [{name: c, newest: d, text: e},"
                         + " {name: c, newest: d, text: e}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: v}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{find: '(x)'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: v, find: '(invented-key'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: v, find: 'x'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: v, find: '(x)(y)'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: w, find: '(x)'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v v}}', values: [{name: v v, find: '(x)'}]}]}]",
+                "conversations: [{name: a, first: b, answers: [{name: c, newest: d,"
+                        + " text: '{{v}}', values: [{name: v, find: '(x)'}, {name: v, find: '(y)'}]}]}]",
                 "requests: [{name: a, method: POST, path: /v1/messages, text: b}]",
                 "requests: [{name: a, method: POST, path: /v1/messages, holds: b, json: {}}]",
                 "requests: [{name: a, method: GET, path: /b}]",

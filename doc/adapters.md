@@ -574,7 +574,10 @@ most 1024 replies, one call at a time per line; while the tracker works the adap
 at least every 10 seconds, so a read or batch of any length never waits longer than that for a reply. A result too
 large for one reply is sent without its issues, then with its failures' words cut; a reply never holds the lent
 token. The adapter process keeps GitHub's rate limit between calls: while the limit is spent it answers `RateLimited`
-with GitHub's wait before asking anything, and it spaces the content it creates as GitHub asks: at most 80 in any
+with GitHub's wait before asking anything. A write GitHub refuses for its rate without naming a wait holds every
+request for one minute and the writes for 1, 2, 4, 8, 16, 32 and then 60 minutes, until GitHub takes a write, whole or
+in part; reads go on after the first minute, and none of them shortens the wait of the writes. A read refused that way
+has a count of its own, which any answer ends. The adapter spaces the content it creates as GitHub asks: at most 80 in any
 minute and at most 500 in any hour for each token at each instance. An issue, a comment and an uploaded attachment
 count, each comment of a request that carries several; GitHub publishes no list of what it counts. A write that would
 wait too long for room is not sent and answered `RateLimited` with the wait and the limit that set it. The token never

@@ -23,6 +23,9 @@ final class Outcomes {
     /** The wait answered when GitHub refused for its rate and named none. */
     private static final Duration UNNAMED_WAIT = Duration.ofMinutes(1);
 
+    /** The wait answered when the hold of a refusal ended while other requests were under way. */
+    private static final Duration HOLD_ENDED = Duration.ofSeconds(1);
+
     private Outcomes() {}
 
     /** What became of a part. */
@@ -69,13 +72,13 @@ final class Outcomes {
      * Reads one part of a batched answer.
      *
      * @param part The part as GitHub answered it.
-     * @param batch The whole answer, whose rate limit names the wait.
+     * @param held How long writes are held after the answer, or null when they are not.
      * @param refused The part of the issue a refusal is laid on, or null.
      * @return Its outcome.
      */
     static Result of(
             final Batch.Outcome<String> part,
-            final Batch<String> batch,
+            final @Nullable Duration held,
             final @Nullable Part refused) {
         final String words = Objects.requireNonNullElse(part.error(), "GitHub gave no reason.");
         return switch (part.kind()) {
@@ -84,8 +87,7 @@ final class Outcomes {
             case RATE_LIMITED ->
                     Result.failed(
                             new Failure.RateLimited(
-                                    Objects.requireNonNullElse(batch.delay(), UNNAMED_WAIT),
-                                    words));
+                                    Objects.requireNonNullElse(held, HOLD_ENDED), words));
             case UNKNOWN -> Result.unknown("GitHub's answer to the part: " + words);
             case NOT_SENT -> Result.NOT_SENT;
         };

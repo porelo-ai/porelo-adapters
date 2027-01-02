@@ -1042,6 +1042,33 @@ class ExecutorTest {
     }
 
     @Test
+    void aBatchRefusedWithoutAWaitIsToldTheTimeTheWritesAreHeld() {
+        // Harm: a caller told one minute each time comes back too early and is turned away.
+        new Held(7);
+        final List<Duration> told = new ArrayList<>();
+        for (final long wait : List.of(60L, 120L, 240L)) {
+            projects.changeAnswers.add(
+                    changes -> answer(List.of(Batch.Outcome.rateLimited("slow down"))));
+
+            final BatchResult result =
+                    execute(batch("limited" + wait, new Command.MoveTo(id(), SEVEN, "Done")))
+                            .getFirst();
+
+            assertThat(result)
+                    .isInstanceOfSatisfying(
+                            BatchResult.NotWritten.class,
+                            unwritten ->
+                                    told.add(((Failure.RateLimited) unwritten.why()).retryAfter()));
+            clock.pass(Duration.ofSeconds(wait));
+        }
+
+        assertThat(told)
+                .as("the waits told, each the pace's own")
+                .containsExactly(
+                        Duration.ofMinutes(1), Duration.ofMinutes(2), Duration.ofMinutes(4));
+    }
+
+    @Test
     void aWriteWithoutAnswerMidCallAnswersDoneUnknownAndNotSentTruthfullyAndIsNeverSentAgain() {
         // Harm: a write whose outcome is unknown reported as failed or done, or sent a second time.
         new Held(7);

@@ -1802,7 +1802,7 @@ final class Executor {
         }
 
         /** One change's outcome as its part of the side-by-side mutations answered it. */
-        private static Outcomes.Result result(
+        private Outcomes.Result result(
                 final SideBySideChanges.Sent answer, final @Nullable Part part) {
             final @Nullable RuntimeException thrown = answer.thrown();
             if (thrown != null) {
@@ -1817,7 +1817,8 @@ final class Executor {
                         ? Outcomes.Result.NOT_SENT
                         : Outcomes.Result.UNKNOWN;
             }
-            return Outcomes.of(outcome, batch, part);
+            // The batch names GitHub's wait or the client's own minute; the pace may hold longer.
+            return Outcomes.of(outcome, pace.writesHeld(call), part);
         }
 
         private static boolean adding(final List<Piece> pending, final String issue) {

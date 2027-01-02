@@ -1,0 +1,2 @@
+title: "The GitHub adapter waits twice as long after each write GitHub refuses for its rate without naming a wait, up to an hour, while reads go on."
+type: fixed

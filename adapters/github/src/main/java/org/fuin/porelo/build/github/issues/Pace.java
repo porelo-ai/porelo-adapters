@@ -14,6 +14,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.fuin.porelo.forge.github.Batch;
@@ -35,7 +37,8 @@ import org.jspecify.annotations.Nullable;
  * The pace of GitHub's rate limit in the adapter process, kept between calls for each token at each
  * GitHub instance: a spent limit is answered RateLimited with its wait before any further request
  * of that token there, and writes keep GitHub's spacing for content it creates. Every request of
- * the issues service goes through it.
+ * the issues service goes through it. Writes GitHub refuses without naming a wait are held ever
+ * longer on their own, while reads go on.
  *
  * <p>The first {@link #BURST} writes go at once, each later one {@link #SPACING} after the last,
  * the burst filling again by one for each spacing the pace stands idle; the contents the writes
@@ -114,26 +117,65 @@ public class Pace {
         void sleep(Duration wait) throws InterruptedException;
     }
 
-    /** What the pace keeps of one token at one instance; guarded by the shared lock. */
-    private static final class Limit {
+    /** The state of holding some requests back; guarded by the shared lock. */
+    private static final class Hold {
 
-        /** Until when every request is answered RateLimited, or null while none is held. */
-        private @Nullable Instant heldUntil;
+        /** Until when they are answered RateLimited, or null while they are not held. */
+        private @Nullable Instant until;
 
         /** Counts the holds set, so an answer to a request begun before a hold does not end it. */
         private long holds;
 
-        /** The refusals naming no wait since GitHub last answered; each doubles the next hold. */
+        /** The refusals naming no wait since GitHub last took one; each doubles the next hold. */
         private int unnamed;
 
         /** Whether a hold ended and no request has been answered since. */
-        private boolean afterHold;
+        private boolean after;
 
         /** Whether the one request sent after a hold has not been answered yet. */
         private boolean probing;
 
         /** The look the request after a hold belongs to, whose other requests go with it. */
         private @Nullable Object probeLook;
+
+        /** Whether a request may go: after a hold only one, or those of the one look. */
+        boolean free(final @Nullable Object look) {
+            return !after || !probing || look != null && probeLook == look;
+        }
+
+        /** Lets a free request go, and answers whether it is the one after a hold. */
+        boolean probe(final @Nullable Object look) {
+            if (!after || probing) {
+                return false;
+            }
+            probing = true;
+            probeLook = look;
+            return true;
+        }
+
+        /** Ends the one request after a hold, answered or refused, so the next may go. */
+        void settle(final boolean probe) {
+            if (probe) {
+                probing = false;
+                probeLook = null;
+            }
+        }
+
+        /** Takes GitHub's answer: what follows goes again. */
+        void answered() {
+            after = false;
+            until = null;
+        }
+    }
+
+    /** What the pace keeps of one token at one instance; guarded by the shared lock. */
+    private static final class Limit {
+
+        /** Holds every request, reads and writes. */
+        private final Hold all = new Hold();
+
+        /** Holds the writes alone, which GitHub may refuse for longer while it answers reads. */
+        private final Hold writes = new Hold();
 
         /** The requests GitHub last said are left, or null before an answer said so. */
         private @Nullable Long remaining;
@@ -389,12 +431,16 @@ public class Pace {
         final boolean probe;
         synchronized (shared) {
             limit = limit(key(call.web(), call.token()));
-            final Duration held = heldFor(limit);
+            final Duration held = heldFor(limit.all);
             if (held != null) {
                 throw held(held);
             }
-            probe = admit(limit, openLook());
-            began = limit.holds;
+            final @Nullable Object look = openLook();
+            if (!limit.all.free(look)) {
+                throw rateLimited(Duration.ofSeconds(1));
+            }
+            probe = limit.all.probe(look);
+            began = limit.all.holds;
         }
         final T answer;
         try {
@@ -403,12 +449,16 @@ public class Pace {
             answer = meter.sending(told(new Before(1, Duration.ZERO, Duration.ZERO, ""), read));
         } catch (final GitHubException e) {
             meter.failed(e);
-            throw limited(limit, e, false, began);
+            throw limited(e, named -> refusedRead(limit, named, began));
         } finally {
-            settle(limit, probe);
+            synchronized (shared) {
+                limit.all.settle(probe);
+            }
         }
         meter.answered(answer);
-        answered(limit, answer, began);
+        synchronized (shared) {
+            answered(limit, answer, began);
+        }
         return answer;
     }
 
@@ -458,12 +508,11 @@ public class Pace {
         }
         final Instant deadline = call.deadline();
         final Limit limit;
-        final long began;
         final Duration wait;
         final Turn own;
         synchronized (shared) {
             limit = limit(key(call.web(), call.token()));
-            final Duration held = heldFor(limit);
+            final Duration held = writesHeldFor(limit);
             if (held != null) {
                 throw held(held);
             }
@@ -490,11 +539,10 @@ public class Pace {
             for (int content = 0; content < creates; content++) {
                 limit.created.addLast(own.at());
             }
-            began = limit.holds;
         }
-        final boolean probe;
+        final Went went;
         try {
-            probe = reached(call, limit, wait);
+            went = reached(call, limit, wait);
         } catch (final ForgeIssuesRefused e) {
             // Never sent, so GitHub counts nothing of it.
             synchronized (shared) {
@@ -518,21 +566,43 @@ public class Pace {
                                             write));
         } catch (final GitHubException e) {
             call.meter().failed(e);
-            throw limited(limit, e, creates > 0, began);
+            throw limited(
+                    e,
+                    named -> {
+                        if (creates > 0) {
+                            holdCreates(limit);
+                        }
+                        return refusedWrite(limit, named, went);
+                    });
         } finally {
-            settle(limit, probe);
+            synchronized (shared) {
+                limit.all.settle(went.probesAll());
+                limit.writes.settle(went.probesWrites());
+            }
         }
         ReadFault.Provided.written();
         call.meter().answered(answer);
-        answered(limit, answer, began);
+        synchronized (shared) {
+            wrote(limit, answer, went);
+        }
         return answer;
     }
 
     /**
-     * Waits for a write's turn, and answers whether the write is the one request after a hold. A
-     * hold set while it slept covers it as well.
+     * How a write went out.
+     *
+     * @param all The holds of every request set before it.
+     * @param writes The holds of the writes set before it.
+     * @param probesAll Whether it is the one request after a hold of every request.
+     * @param probesWrites Whether it is the one write after a hold of the writes.
      */
-    private boolean reached(final IssueCall call, final Limit limit, final Duration wait) {
+    private record Went(long all, long writes, boolean probesAll, boolean probesWrites) {}
+
+    /**
+     * Waits for a write's turn, and answers how it goes out. A hold set while it slept covers it as
+     * well.
+     */
+    private Went reached(final IssueCall call, final Limit limit, final Duration wait) {
         if (wait.isPositive()) {
             try {
                 shared.sleeper.sleep(wait);
@@ -545,14 +615,21 @@ public class Pace {
             call.meter().paced(wait);
         }
         synchronized (shared) {
-            final Duration held = heldFor(limit);
+            final Duration held = writesHeldFor(limit);
             if (held != null) {
                 throw held(held);
             }
             if (wait.isPositive() && !shared.clock.instant().isBefore(call.deadline())) {
                 throw IssueCall.unreachable();
             }
-            return admit(limit, null);
+            if (!limit.all.free(null) || !limit.writes.free(null)) {
+                throw rateLimited(Duration.ofSeconds(1));
+            }
+            return new Went(
+                    limit.all.holds,
+                    limit.writes.holds,
+                    limit.all.probe(null),
+                    limit.writes.probe(null));
         }
     }
 
@@ -634,49 +711,69 @@ public class Pace {
      * requests left end a hold, none left holds until GitHub's window starts anew (or for the wait
      * without a word when the answer names no reset), and a batch with a part refused for the rate
      * holds for the wait it names, as a refusal of a whole request does. An answer to a request
-     * begun before the latest hold is older than it and ends no hold.
+     * begun before the latest hold is older than it and ends no hold. The caller holds the lock.
      */
     private void answered(final Limit limit, final @Nullable Object given, final long began) {
         final @Nullable Object answer = parts(given);
-        synchronized (shared) {
-            if (answer instanceof Batch<?> batch && batch.rateLimited()) {
-                spent(limit, batch.delay());
-                return;
+        if (answer instanceof Batch<?> batch && batch.rateLimited()) {
+            refusedRead(limit, batch.namedDelay(), began);
+            return;
+        }
+        if (limit.all.holds != began) {
+            return;
+        }
+        limit.all.unnamed = 0;
+        limit.all.answered();
+        @Nullable Long left = null;
+        @Nullable Instant reset = null;
+        final @Nullable RateLimit headers =
+                answer instanceof Conditional<?> conditional
+                        ? conditional.rateLimit()
+                        : answer instanceof Batch<?> batch ? batch.rateLimit() : null;
+        final @Nullable GraphQlCost cost = cost(answer);
+        if (headers != null) {
+            left = headers.remaining();
+            reset = headers.reset();
+        } else if (cost != null) {
+            left = (long) cost.remaining();
+            reset = cost.resetAt();
+        }
+        if (left != null) {
+            limit.remaining = left;
+        }
+        if (left != null && left == 0) {
+            final @Nullable Duration until =
+                    reset == null ? null : Duration.between(shared.clock.instant(), reset);
+            if (until == null) {
+                unnamed(limit.all, limit.all.holds);
+            } else if (until.isPositive()) {
+                hold(limit.all, until);
             }
-            if (limit.holds != began) {
-                return;
+        }
+    }
+
+    /**
+     * Notes what a write's answer said. Only a write GitHub took, whole or in part, starts the
+     * doubling of the writes' wait anew: a read GitHub answers meanwhile says nothing of its limit
+     * for writes, and neither does a write it refused for another reason or one begun before the
+     * latest hold of any kind. The caller holds the lock.
+     */
+    private void wrote(final Limit limit, final @Nullable Object given, final Went went) {
+        final @Nullable Batch<?> batch = parts(given) instanceof Batch<?> parts ? parts : null;
+        final boolean taken =
+                batch == null || batch.outcomes().stream().anyMatch(Batch.Outcome::saved);
+        if (limit.writes.holds == went.writes()) {
+            if (taken && limit.all.holds == went.all()) {
+                limit.writes.unnamed = 0;
             }
-            limit.unnamed = 0;
-            limit.afterHold = false;
-            @Nullable Long left = null;
-            @Nullable Instant reset = null;
-            final @Nullable RateLimit headers =
-                    answer instanceof Conditional<?> conditional
-                            ? conditional.rateLimit()
-                            : answer instanceof Batch<?> batch ? batch.rateLimit() : null;
-            final @Nullable GraphQlCost cost = cost(answer);
-            if (headers != null) {
-                left = headers.remaining();
-                reset = headers.reset();
-            } else if (cost != null) {
-                left = (long) cost.remaining();
-                reset = cost.resetAt();
+            if (batch == null || !batch.rateLimited()) {
+                limit.writes.answered();
             }
-            if (left != null) {
-                limit.remaining = left;
-            }
-            if (left != null && left == 0) {
-                if (reset == null) {
-                    spent(limit, null);
-                    return;
-                }
-                final Duration until = Duration.between(shared.clock.instant(), reset);
-                if (until.isPositive()) {
-                    spent(limit, until);
-                    return;
-                }
-            }
-            limit.heldUntil = null;
+        }
+        if (batch != null && batch.rateLimited()) {
+            refusedWrite(limit, batch.namedDelay(), went);
+        } else {
+            answered(limit, given, went.all());
         }
     }
 
@@ -715,104 +812,111 @@ public class Pace {
     }
 
     /**
-     * Answers a failure: GitHub's refusal for its rate holds every request of the token for the
-     * wait it named and is answered RateLimited with GitHub's failure as its cause; any other is
+     * Answers a failure: GitHub's refusal for its rate is laid on the holds and answered
+     * RateLimited with the time they have left and GitHub's failure as its cause; any other is
      * thrown as it is.
+     *
+     * @param held Lays the wait GitHub named, or null, on the holds and answers the time left.
      */
     private RuntimeException limited(
-            final Limit limit,
-            final GitHubException failure,
-            final boolean creates,
-            final long began) {
+            final GitHubException failure, final Function<@Nullable Duration, Duration> held) {
         if (failure.kind() != FailureKind.RATE_LIMITED) {
             return failure;
         }
-        final ForgeIssuesRefused refused;
+        final Duration left;
         synchronized (shared) {
-            if (creates) {
-                // GitHub counts content the pace never saw, so only a whole window leaves room.
-                final Instant until = shared.clock.instant().plus(CREATE_WINDOW);
-                final Instant before = limit.createsHeld;
-                if (before == null || until.isAfter(before)) {
-                    limit.createsHeld = until;
-                }
-            }
-            refused = rateLimited(spent(limit, failure.delay(), began), failure.getMessage());
+            left = held.apply(failure.namedDelay());
         }
+        final ForgeIssuesRefused refused = rateLimited(left, failure.getMessage());
         refused.initCause(failure);
         return refused;
     }
 
-    /**
-     * Holds every request of a key for the wait from now and answers the time the hold has left.
-     */
-    private Duration spent(final Limit limit, final @Nullable Duration wait) {
-        return spent(limit, wait, limit.holds);
+    /** Holds the writes creating content; the caller holds the lock. */
+    private void holdCreates(final Limit limit) {
+        // GitHub counts content the pace never saw, so only a whole window leaves room.
+        final Instant until = shared.clock.instant().plus(CREATE_WINDOW);
+        final Instant before = limit.createsHeld;
+        if (before == null || until.isAfter(before)) {
+            limit.createsHeld = until;
+        }
     }
 
     /**
-     * Holds every request of a key for the wait from now and answers the time the hold has left; a
-     * refusal naming no wait of a request begun before the latest hold is of the burst that hold
+     * Holds every request after GitHub refused a read for its rate, and answers the time left; the
+     * caller holds the lock.
+     */
+    private Duration refusedRead(
+            final Limit limit, final @Nullable Duration named, final long began) {
+        return named != null && named.isPositive()
+                ? hold(limit.all, named)
+                : unnamed(limit.all, began);
+    }
+
+    /**
+     * Holds the requests after GitHub refused a write for its rate, and answers the time the writes
+     * are held: every request for the wait it named; without one every request for the first wait
+     * and the writes alone for a wait that doubles. The caller holds the lock.
+     */
+    private Duration refusedWrite(
+            final Limit limit, final @Nullable Duration named, final Went went) {
+        if (named != null && named.isPositive()) {
+            hold(limit.all, named);
+        } else {
+            hold(limit.all, withoutAWord);
+            unnamed(limit.writes, went.writes());
+        }
+        return Objects.requireNonNull(writesHeldFor(limit), "a hold just set");
+    }
+
+    /**
+     * Holds for a refusal that named no wait, twice as long as the one before it, and answers the
+     * time left; a refusal of a request begun before the latest hold is of the burst that hold
      * already counted, and doubles nothing.
      */
-    private Duration spent(final Limit limit, final @Nullable Duration wait, final long began) {
-        final Instant now = shared.clock.instant();
-        // A wait of nothing is no wait GitHub named, and an endless one would hold for good; one
-        // named by nobody doubles on each repeat, so a burst renewing GitHub's window backs off.
-        final boolean none = wait == null || wait.isNegative() || wait.isZero();
-        final boolean counted = none && began != limit.holds && limit.unnamed > 0;
-        final Duration named =
-                wait == null || none ? doubled(counted ? limit.unnamed - 1 : limit.unnamed) : wait;
-        if (none && !counted) {
-            limit.unnamed++;
+    private Duration unnamed(final Hold hold, final long began) {
+        final boolean counted = began != hold.holds && hold.unnamed > 0;
+        final Duration wait = doubled(counted ? hold.unnamed - 1 : hold.unnamed);
+        if (!counted) {
+            hold.unnamed++;
         }
-        final Instant until = now.plus(named.compareTo(MOST_HOLD) > 0 ? MOST_HOLD : named);
-        limit.holds++;
-        final Instant before = limit.heldUntil;
+        return hold(hold, wait);
+    }
+
+    /** Holds for a wait from now, never shorter than before, and answers the time left. */
+    private Duration hold(final Hold hold, final Duration wait) {
+        final Instant now = shared.clock.instant();
+        // An endless wait would hold for good.
+        final Instant until = now.plus(wait.compareTo(MOST_HOLD) > 0 ? MOST_HOLD : wait);
+        hold.holds++;
+        final Instant before = hold.until;
         if (before == null || until.isAfter(before)) {
-            limit.heldUntil = until;
+            hold.until = until;
             return Duration.between(now, until);
         }
         return Duration.between(now, before);
     }
 
-    /** The time left of a key's hold, or null when none holds; the caller holds the lock. */
-    private @Nullable Duration heldFor(final Limit limit) {
-        final Instant until = limit.heldUntil;
+    /** The time left of a hold, or null when none holds; the caller holds the lock. */
+    private @Nullable Duration heldFor(final Hold hold) {
+        final Instant until = hold.until;
         if (until == null) {
             return null;
         }
         final Duration left = Duration.between(shared.clock.instant(), until);
         if (!left.isPositive()) {
-            limit.heldUntil = null;
-            limit.afterHold = true;
+            hold.until = null;
+            hold.after = true;
             return null;
         }
         return left;
     }
 
-    /**
-     * Lets a request go: after a hold only one, until GitHub answers it, or the one look it belongs
-     * to, whose requests go together; the caller holds the lock.
-     *
-     * @param look The look the request belongs to, or null for one of none.
-     * @return Whether it is the one request after a hold.
-     * @throws ForgeIssuesRefused RateLimited for a second while that one is under way.
-     */
-    private boolean admit(final Limit limit, final @Nullable Object look) {
-        if (!limit.afterHold) {
-            return false;
-        }
-        if (limit.probing) {
-            if (look != null && limit.probeLook == look) {
-                // A look is one unit: its requests go together, never trickled one by one.
-                return false;
-            }
-            throw rateLimited(Duration.ofSeconds(1));
-        }
-        limit.probing = true;
-        limit.probeLook = look;
-        return true;
+    /** The time left until a write may go, or null when none is held; the caller holds the lock. */
+    private @Nullable Duration writesHeldFor(final Limit limit) {
+        final @Nullable Duration all = heldFor(limit.all);
+        final @Nullable Duration writes = heldFor(limit.writes);
+        return all == null || writes != null && writes.compareTo(all) > 0 ? writes : all;
     }
 
     /** The look the running thread's requests belong to; threads it starts inherit it. */
@@ -856,17 +960,6 @@ public class Pace {
         }
     }
 
-    /** Ends the one request after a hold, answered or refused, so the next may go. */
-    private void settle(final Limit limit, final boolean probe) {
-        if (!probe) {
-            return;
-        }
-        synchronized (shared) {
-            limit.probing = false;
-            limit.probeLook = null;
-        }
-    }
-
     /** The hold for a refusal naming no wait: doubled for each before it, at most an hour. */
     private Duration doubled(final int before) {
         Duration hold = withoutAWord;
@@ -877,14 +970,27 @@ public class Pace {
     }
 
     /**
-     * Returns the time left of the hold of a call's token, or null when none holds.
+     * Returns the time left of the hold of every request of a call's token, or null when none
+     * holds.
      *
      * @param call The call.
      * @return The time left.
      */
     @Nullable Duration held(final IssueCall call) {
         synchronized (shared) {
-            return heldFor(limit(key(call.web(), call.token())));
+            return heldFor(limit(key(call.web(), call.token())).all);
+        }
+    }
+
+    /**
+     * Returns the time left until a call's token may write, or null when its writes are not held.
+     *
+     * @param call The call.
+     * @return The time left.
+     */
+    public @Nullable Duration writesHeld(final IssueCall call) {
+        synchronized (shared) {
+            return writesHeldFor(limit(key(call.web(), call.token())));
         }
     }
 

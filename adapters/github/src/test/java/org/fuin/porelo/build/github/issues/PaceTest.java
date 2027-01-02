@@ -30,6 +30,7 @@ import org.fuin.porelo.issues.api.ForgeIssuesRefused;
 import org.fuin.porelo.telemetry.Span;
 import org.fuin.porelo.telemetry.TelemetryInMemory;
 import org.fuin.porelo.wire.LimitFactors;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /** Tests the pace of GitHub's rate limit the issues service keeps between calls. */
@@ -89,7 +90,7 @@ class PaceTest {
                 return "answered";
             };
 
-    private static GitHubException rateLimited(final Duration wait) {
+    private static GitHubException rateLimited(final @Nullable Duration wait) {
         return GitHubException.of(FailureKind.RATE_LIMITED, "slow down", wait);
     }
 
@@ -748,8 +749,8 @@ class PaceTest {
         final Batch<String> refused =
                 new Batch<>(
                         List.of(Batch.Outcome.<String>rateLimited("API rate limit exceeded")),
-                        null,
-                        Duration.ofMillis(1500));
+                        new RateLimit(null, null, null, Duration.ofMillis(1500)),
+                        Duration.ofMinutes(1));
 
         assertThat(pace.write(call, () -> refused, 0))
                 .as("the batch answered as GitHub gave it")
@@ -782,8 +783,8 @@ class PaceTest {
                                 List.of(
                                         Batch.Outcome.<GitHubGraphQl.ProjectItem>rateLimited(
                                                 "API rate limit exceeded")),
-                                null,
-                                Duration.ofMillis(1500)),
+                                new RateLimit(null, null, null, Duration.ofMillis(1500)),
+                                Duration.ofMinutes(1)),
                         null);
 
         assertThat(pace.write(call, () -> refused, 0))
@@ -807,6 +808,112 @@ class PaceTest {
 
         assertRateLimited(() -> pace.read(call, sending), 600);
         assertThat(sent).as("no request sent").isEmpty();
+    }
+
+    /** A batch whose parts are those given, its answer naming no wait. */
+    @SafeVarargs
+    private static Supplier<Batch<String>> batch(final Batch.Outcome<String>... parts) {
+        return () -> new Batch<>(List.of(parts), null, Duration.ofMinutes(1));
+    }
+
+    private static Batch.Outcome<String> refusedPart() {
+        return Batch.Outcome.rateLimited("API rate limit exceeded");
+    }
+
+    @Test
+    void writesSentSideBySideAndRefusedTogetherLengthenTheirWaitOnce() {
+        // Harm: one burst of writes, each refused with no wait, holds the writes for an hour.
+        pace.write(
+                call,
+                () -> {
+                    pace.write(
+                            call,
+                            () -> {
+                                assertRateLimited(
+                                        () -> pace.write(call, failing(rateLimited(null)), 0), 60);
+                                return batch(refusedPart()).get();
+                            },
+                            0);
+                    return batch(refusedPart()).get();
+                },
+                0);
+
+        assertRateLimited(() -> pace.write(call, sending, 0), 60);
+        clock.pass(Duration.ofSeconds(60));
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 120);
+    }
+
+    @Test
+    void aBatchSavedInPartStartsTheWaitOfTheWritesAnewAndOneSavedInNoPartDoesNot() {
+        // Harm: writes GitHub takes again wait ever longer, or a refused one ends the doubling.
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 60);
+        clock.pass(Duration.ofSeconds(60));
+        pace.write(call, batch(Batch.Outcome.refused("no"), Batch.Outcome.unknown("lost")), 0);
+        pace.write(call, batch(refusedPart()), 0);
+        assertRateLimited(() -> pace.write(call, sending, 0), 120);
+        clock.pass(Duration.ofSeconds(120));
+
+        pace.write(call, batch(Batch.Outcome.of("made"), refusedPart()), 0);
+
+        assertRateLimited(() -> pace.write(call, sending, 0), 60);
+    }
+
+    @Test
+    void afterAHoldOfTheWritesOneWriteGoesAloneWhileReadsGo() {
+        // Harm: every waiting write sent at once the moment the hold ends, the burst that renews
+        // it, or the reads stopped for it.
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 60);
+        clock.pass(Duration.ofSeconds(60));
+        pace.read(call, sending);
+        sent.clear();
+
+        pace.write(
+                call,
+                () -> {
+                    assertRateLimited(() -> pace.write(call, sending, 0), 1);
+                    return batch(Batch.Outcome.of("made")).get();
+                },
+                0);
+
+        assertThat(sent).as("no write beside the first").isEmpty();
+        assertThat(pace.write(call, sending, 0)).as("all go once it is taken").isNotNull();
+    }
+
+    @Test
+    void aReadsRefusalLengthensTheWaitOfReadsAloneAndAnAnswerEndsIt() {
+        // Harm: the writes' wait lengthened by reads, or the reads' by writes.
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 60);
+        clock.pass(Duration.ofSeconds(60));
+
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(null))), 60);
+        clock.pass(Duration.ofSeconds(60));
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(null))), 120);
+        clock.pass(Duration.ofSeconds(120));
+        pace.read(call, sending);
+        assertRateLimited(() -> pace.read(call, failing(rateLimited(null))), 60);
+        clock.pass(Duration.ofSeconds(60));
+
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 120);
+    }
+
+    @Test
+    void aWriteTakenThatBeganBeforeANamedHoldKeepsTheWaitOfTheWrites() {
+        // Harm: an answer older than GitHub's latest refusal ends the doubling.
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 60);
+        clock.pass(Duration.ofSeconds(60));
+        pace.write(call, batch(Batch.Outcome.refused("no")), 0);
+        pace.write(
+                call,
+                () -> {
+                    assertRateLimited(
+                            () -> pace.write(call, failing(rateLimited(Duration.ofSeconds(30))), 0),
+                            30);
+                    return batch(Batch.Outcome.of("made")).get();
+                },
+                0);
+        clock.pass(Duration.ofSeconds(30));
+
+        assertRateLimited(() -> pace.write(call, failing(rateLimited(null)), 0), 120);
     }
 
     @Test

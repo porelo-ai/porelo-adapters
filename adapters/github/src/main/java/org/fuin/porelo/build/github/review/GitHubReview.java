@@ -43,6 +43,8 @@ public final class GitHubReview {
 
     private final GitHubCalls clients;
 
+    private final ReviewPage.Writer pages;
+
     /**
      * Constructor.
      *
@@ -56,6 +58,17 @@ public final class GitHubReview {
             Function<String, GitHubThreads> threads,
             Duration call,
             Clock clock) {
+        this(rest, threads, call, clock, ReviewPage::document);
+    }
+
+    /** With a writer of its own, as a test of a page that cannot be written makes it. */
+    GitHubReview(
+            Function<String, GitHub> rest,
+            Function<String, GitHubThreads> threads,
+            Duration call,
+            Clock clock,
+            ReviewPage.Writer pages) {
+        this.pages = pages;
         this.rest = rest;
         this.clients = new GitHubCalls(rest, threads, call, clock);
     }
@@ -390,6 +403,12 @@ public final class GitHubReview {
             String instance, String token, String url, @Nullable String cursor) {
         final GitHubCalls.Call call = oneCall(instance);
         final PullRequestFacts.Address address = address(call.web(), url);
+        final ReviewPage.Cursor at;
+        try {
+            at = ReviewPage.Cursor.of(cursor);
+        } catch (ReviewPage.BadCursor ex) {
+            throw new InvalidArgument("cursor: " + ex.getMessage());
+        }
         final String host = PullRequestFacts.webHost(call.web());
         return reading(
                 () -> {
@@ -407,15 +426,11 @@ public final class GitHubReview {
                     final ReviewPage.Run run =
                             new ReviewPage.Run(
                                     facts.repository(), url, facts.head(), facts.mergeBase());
-                    try {
-                        return ReviewPage.page(
-                                read.results(),
-                                read.complete(),
-                                cursor,
-                                (taken, word) -> ReviewPage.document(run, taken, word));
-                    } catch (IllegalArgumentException ex) {
-                        throw new InvalidArgument("cursor: " + ex.getMessage());
-                    }
+                    return ReviewPage.page(
+                            read.results(),
+                            read.complete(),
+                            at,
+                            (taken, word) -> pages.write(run, taken, word));
                 },
                 ReviewFailure.Kind.NO_SUCH_PULL_REQUEST);
     }

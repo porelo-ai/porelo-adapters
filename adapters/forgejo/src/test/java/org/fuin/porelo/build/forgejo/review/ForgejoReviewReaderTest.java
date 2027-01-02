@@ -162,6 +162,105 @@ class ForgejoReviewReaderTest {
         assertThat(facts.decidedAt()).isEqualTo(Instant.parse("2026-11-27T09:15:30Z"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"true, MERGED", "false, CLOSED"})
+    void aDecidedPullRequestOfADeletedForkNamesTheBaseRepository(
+            final boolean merged, final ReviewFacts.State state) {
+        forge.pull(1, ofADeletedFork("closed", merged)).reviews(List.of()).user(user(1, "core"));
+
+        final ReviewFacts facts = reader(forge).pullRequest(ACCESS, PULL);
+
+        assertThat(facts.state()).as("the state").isEqualTo(state);
+        assertThat(facts.repository())
+                .as("the repository that still holds the head commit")
+                .isEqualTo(WEB + "core/probe");
+        assertThat(facts.head()).as("the head").isEqualTo(HEAD);
+        assertThat(facts.mergeBase()).as("the merge base").isEqualTo(MERGE_BASE);
+        assertThat(facts.decidedAt())
+                .as("when it was decided")
+                .isEqualTo(Instant.parse("2026-11-27T09:15:30Z"));
+        assertThat(facts.opening().sourceOwner()).as("the fork's owner, unknown now").isNull();
+    }
+
+    @Test
+    void anOpenPullRequestOfADeletedForkHasNoFacts() {
+        forge.pull(1, ofADeletedFork("open", false)).reviews(List.of()).user(user(1, "core"));
+
+        assertThatThrownBy(() -> reader(forge).pullRequest(ACCESS, PULL))
+                .as("no branch is left to review")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("fork is gone");
+    }
+
+    private static PullRequest ofADeletedFork(final String state, final boolean merged) {
+        final OffsetDateTime decided = OffsetDateTime.parse("2026-11-27T10:15:30+01:00");
+        return make(
+                PullRequest.class,
+                "number",
+                1L,
+                "state",
+                state,
+                "merged",
+                merged,
+                "mergedAt",
+                merged ? decided : null,
+                "closedAt",
+                "open".equals(state) ? null : decided,
+                "mergeCommitSha",
+                merged ? "3333333333333333333333333333333333333333" : null,
+                "mergeBase",
+                MERGE_BASE,
+                "head",
+                make(
+                        PRBranchInfo.class,
+                        "ref",
+                        "refs/pull/1/head",
+                        "label",
+                        "porelo/t",
+                        "sha",
+                        HEAD),
+                "base",
+                make(
+                        PRBranchInfo.class,
+                        "ref",
+                        "main",
+                        "sha",
+                        BASE,
+                        "repo",
+                        make(
+                                Repository.class,
+                                "fullName",
+                                "core/probe",
+                                "htmlUrl",
+                                WEB + "core/probe")));
+    }
+
+    @Test
+    void aFaultWhileWritingAPageIsNotTheCallersCursor() {
+        facts(forge);
+        final ForgejoReviewReader reader =
+                new ForgejoReviewReader(
+                        forge.clients("unused")::web,
+                        Duration.ofMinutes(5),
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        (run, results, word) -> {
+                            throw new IllegalArgumentException("the adapter's own fault");
+                        });
+
+        assertThatThrownBy(() -> reader.comments(ACCESS, PULL, null))
+                .as("the caller sent nothing wrong")
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("the adapter's own fault");
+    }
+
+    @Test
+    void aCursorThisAdapterDidNotWriteIsNamedBeforeAnyCall() {
+        assertThatThrownBy(() -> reader(forge).comments(ACCESS, PULL, "x"))
+                .isInstanceOf(ForgejoReviewReader.InvalidArgument.class)
+                .hasMessageStartingWith("cursor");
+        assertThat(forge.calls()).as("nothing is asked").isEmpty();
+    }
+
     @Test
     void aDismissedRequestForChangesNoLongerBlocksAnApproval() {
         facts(forge)

@@ -135,9 +135,9 @@ class ReviewPageTest {
                         "100.0123456789abcde",
                         "100.0123456789abcdef.y",
                         "01.0123456789abcdef")) {
-            assertThatThrownBy(() -> page(List.of(), true, cursor))
+            assertThatThrownBy(() -> ReviewPage.Cursor.of(cursor))
                     .as(cursor)
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isInstanceOf(ReviewPage.BadCursor.class);
         }
     }
 
@@ -157,8 +157,14 @@ class ReviewPageTest {
     }
 
     private static ReviewPage.Page page(List<ObjectNode> results, boolean complete, String cursor) {
+        final ReviewPage.Cursor at;
+        try {
+            at = ReviewPage.Cursor.of(cursor);
+        } catch (ReviewPage.BadCursor ex) {
+            throw new AssertionError("a cursor this adapter wrote is refused", ex);
+        }
         return ReviewPage.page(
-                results, complete, cursor, (taken, word) -> ReviewPage.document(RUN, taken, word));
+                results, complete, at, (taken, word) -> ReviewPage.document(RUN, taken, word));
     }
 
     /** Copies of the first converted result, each its own guid, with the given text. */

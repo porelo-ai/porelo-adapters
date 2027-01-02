@@ -40,6 +40,21 @@ public final class ReviewPage {
 
     private ReviewPage() {}
 
+    /** Writes the document of a page, as {@link #document} does. */
+    @FunctionalInterface
+    public interface Writer {
+
+        /**
+         * Writes a page's document.
+         *
+         * @param run What the run says.
+         * @param results The page's results.
+         * @param completeness {@code complete} or {@code partial}.
+         * @return The document.
+         */
+        ObjectNode write(Run run, List<ObjectNode> results, String completeness);
+    }
+
     /**
      * One page and where the next begins.
      *
@@ -54,17 +69,15 @@ public final class ReviewPage {
      *
      * @param results Every result of the conversation, in its order.
      * @param complete Whether the conversation was read whole with nothing held.
-     * @param cursor Where the page begins: {@code null} or empty for the first.
+     * @param at Where the page begins.
      * @param document Writes a document of the given results and completeness.
      * @return The page.
-     * @throws IllegalArgumentException If the cursor is not one this class writes.
      */
     public static Page page(
             List<ObjectNode> results,
             boolean complete,
-            @Nullable String cursor,
+            Cursor at,
             BiFunction<List<ObjectNode>, String, ObjectNode> document) {
-        final Cursor at = Cursor.of(cursor);
         final int from = at.index();
         // The conversation may have shrunk since the cursor was written: nothing more to read.
         if (from > results.size()) {
@@ -131,16 +144,39 @@ public final class ReviewPage {
         return root;
     }
 
-    /** Where a page begins, what came before it, and whether its walk already saw a change. */
-    private record Cursor(int index, String digest, boolean changed) {
+    /** A cursor no page of this class gave; checked, so that no other fault is taken for it. */
+    public static final class BadCursor extends Exception {
 
-        static Cursor of(@Nullable String cursor) {
+        private static final long serialVersionUID = 1L;
+
+        private BadCursor() {
+            super("not a cursor this adapter wrote");
+        }
+    }
+
+    /**
+     * Where a page begins.
+     *
+     * @param index The index of its first result.
+     * @param digest What came before it.
+     * @param changed Whether its walk already saw a change.
+     */
+    public record Cursor(int index, String digest, boolean changed) {
+
+        /**
+         * Reads a page's cursor.
+         *
+         * @param cursor The cursor: {@code null} or empty for the first page.
+         * @return Where the page begins.
+         * @throws BadCursor If it is not one this class writes.
+         */
+        public static Cursor of(@Nullable String cursor) throws BadCursor {
             if (cursor == null || cursor.isEmpty()) {
                 return new Cursor(0, ReviewPage.digest(List.of(), 0), false);
             }
             final var m = CURSOR.matcher(cursor);
             if (!m.matches()) {
-                throw new IllegalArgumentException("not a cursor this adapter wrote");
+                throw new BadCursor();
             }
             return new Cursor(Integer.parseInt(m.group(1)), m.group(2), m.group(3) != null);
         }

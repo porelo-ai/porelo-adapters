@@ -368,13 +368,18 @@ public final class PullRequestFacts {
         final String state =
                 merged ? "merged" : pull.state() == PullRequest.StateEnum.OPEN ? "open" : "closed";
         final List<PullRequestReview> reviews = reviews(token, address);
-        // The repository the head is read from: a fork's for a pull request from one.
-        final var headRepository = pull.head().repo();
-        if (headRepository == null) {
+        // The repository the head is read from: a fork's for a pull request from one. The base
+        // repository keeps the head commit of a decided one when its fork is deleted.
+        final Repository headRepository = pull.head().repo();
+        final Repository source =
+                headRepository == null && !"open".equals(state)
+                        ? pull.base().repo()
+                        : headRepository;
+        if (source == null) {
             throw new IllegalStateException(
                     "GitHub names no repository for the pull request's head; its fork is gone");
         }
-        final String repository = headRepository.htmlUrl().toString();
+        final String repository = source.htmlUrl().toString();
         // A page built on what GitHub answered must hold to the profile, or the call fails.
         if (!COMMIT.matcher(head).matches()
                 || !COMMIT.matcher(base).matches()

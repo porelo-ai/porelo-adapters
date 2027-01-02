@@ -82,6 +82,8 @@ public final class ForgejoReviewReader implements ReviewReader {
 
     private final ForgejoCalls calls;
 
+    private final ReviewPage.Writer pages;
+
     /**
      * Constructor.
      *
@@ -90,6 +92,16 @@ public final class ForgejoReviewReader implements ReviewReader {
      * @param clock What time it is, for what a call has left.
      */
     public ForgejoReviewReader(Function<String, Forgejo> instances, Duration call, Clock clock) {
+        this(instances, call, clock, ReviewPage::document);
+    }
+
+    /** With a writer of its own, as a test of a page that cannot be written makes it. */
+    ForgejoReviewReader(
+            Function<String, Forgejo> instances,
+            Duration call,
+            Clock clock,
+            ReviewPage.Writer pages) {
+        this.pages = pages;
         this.calls = new ForgejoCalls(instances, call, clock);
     }
 
@@ -384,6 +396,12 @@ public final class ForgejoReviewReader implements ReviewReader {
     public ConversationPage comments(ForgeAccess access, String url, @Nullable String cursor) {
         final Forgejo instance = instance(access.api());
         final Address at = Address.pullRequest(instance.webRoot(), url);
+        final ReviewPage.Cursor from;
+        try {
+            from = ReviewPage.Cursor.of(cursor);
+        } catch (ReviewPage.BadCursor ex) {
+            throw invalid("cursor");
+        }
         final Forgejo client = within(instance);
         final ReviewPage.Page page =
                 answering(
@@ -398,15 +416,11 @@ public final class ForgejoReviewReader implements ReviewReader {
                                             url,
                                             facts.head(),
                                             facts.mergeBase());
-                            try {
-                                return ReviewPage.page(
-                                        read.results(),
-                                        read.complete(),
-                                        cursor,
-                                        (taken, word) -> ReviewPage.document(run, taken, word));
-                            } catch (IllegalArgumentException ex) {
-                                throw invalid("cursor");
-                            }
+                            return ReviewPage.page(
+                                    read.results(),
+                                    read.complete(),
+                                    from,
+                                    (taken, word) -> pages.write(run, taken, word));
                         },
                         ForgeReviewRefused.Reason.NO_SUCH_PULL_REQUEST);
         final byte[] document = page.text().getBytes(StandardCharsets.UTF_8);
@@ -506,11 +520,20 @@ public final class ForgejoReviewReader implements ReviewReader {
     private static ReviewFacts facts(Forgejo client, String token, Address at, PullRequest pull) {
         final PRBranchInfo head = pull.head();
         final PRBranchInfo base = pull.base();
-        if (head == null || base == null || head.repo() == null) {
+        if (head == null || base == null) {
             throw new IllegalStateException(
                     "Forgejo answered a pull request without its head or base");
         }
-        final String repository = head.repo().htmlUrl();
+        final boolean merged = Boolean.TRUE.equals(pull.merged());
+        final boolean closed = !merged && "closed".equals(pull.state());
+        // The base repository keeps a pull request's head commit when its fork is deleted.
+        final Repository source =
+                head.repo() == null && (merged || closed) ? base.repo() : head.repo();
+        if (source == null) {
+            throw new IllegalStateException(
+                    "Forgejo names no repository for the pull request's head; its fork is gone");
+        }
+        final String repository = source.htmlUrl();
         if (repository == null
                 || !repository.startsWith("https://")
                 || repository.length() > 2048) {
@@ -520,8 +543,6 @@ public final class ForgejoReviewReader implements ReviewReader {
         final String headSha = commit(head.sha(), "head");
         final String baseSha = commit(base.sha(), "base");
         final String mergeBase = commit(pull.mergeBase(), "merge base");
-        final boolean merged = Boolean.TRUE.equals(pull.merged());
-        final boolean closed = !merged && "closed".equals(pull.state());
         final ReviewFacts.State state =
                 merged
                         ? ReviewFacts.State.MERGED

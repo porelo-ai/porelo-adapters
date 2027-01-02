@@ -1,0 +1,2 @@
+title: "Both review adapters answer a merged or closed pull request whose fork was deleted, and blame the cursor only for one they did not write."
+type: fixed

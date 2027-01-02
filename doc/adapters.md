@@ -217,9 +217,10 @@ else is refused before a request.
   branch it went onto; once merged or closed, when.
 - **Where a pull request comes from**, beside its facts and in each row of a list: the login and numeric id of the
   account that opened it, the head branch, the owner of the repository the head branch lies in, the base branch and
-  when it was opened, in UTC to the second. A part GitHub does not say is left out. In a list, a row whose head
-  repository is gone leaves the owner out; a single pull request whose head repository is gone is answered `Failed`,
-  since its facts need that repository. A `body` and a close's `comment` are held to the text
+  when it was opened, in UTC to the second. A part GitHub does not say is left out. Where the fork a
+  head branch lay in is gone, the owner is left out. Facts of such a pull request that is merged or closed name the
+  base repository, which keeps its head commit; an open one is answered `Failed`, since no branch is left to review.
+  This holds for Forgejo too. A `body` and a close's `comment` are held to the text
   rules of a posted document, at most 65,536 characters (Unicode scalar values) each, as the `Review` contract states for them
   and for each message of Post's document; the adapter does not check the 1 MiB that contract names for a
   whole document.
@@ -237,7 +238,9 @@ else is refused before a request.
   `CredentialRefused`. [Opening the task's pull request on GitHub](#opening-the-tasks-pull-request-on-github) says
   how.
 - **Its conversation, page by page**: each line comment and each reply as one result, written by its GitHub account,
-  at most 100 results and 1 MiB a page. A thread is named by its first comment's REST ID.
+  at most 100 results and 1 MiB a page. A thread is named by its first comment's REST ID. On both forges, a cursor
+  that does not have the adapter's own form is refused as `cursor` before the forge is asked; a fault of the adapter's
+  own while it writes a page is `Failed`.
 - **One released comment or reply**, written with exactly one call and never repeated: when GitHub's answer is
   lost, the answer is `WriteOutcomeUnknown`, and Porelo decides.
 - **One thread resolved**, when Porelo asks: the thread named by its first comment's REST ID reads resolved on

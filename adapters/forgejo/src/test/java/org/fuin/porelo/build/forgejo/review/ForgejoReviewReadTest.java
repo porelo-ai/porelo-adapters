@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.tuple;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
-import java.io.IOException;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -318,7 +317,7 @@ class ForgejoReviewReadTest {
     }
 
     @Test
-    void aConversationPagePassesTheProfileTwoSchema() throws IOException {
+    void aConversationPagePassesTheProfileTwoSchema() throws Exception {
         final ForgejoReviewRead.Read read = ForgejoReviewRead.read(HOST, conversation());
         final ReviewPage.Run run =
                 new ReviewPage.Run(
@@ -330,7 +329,7 @@ class ForgejoReviewReadTest {
                 ReviewPage.page(
                         read.results(),
                         read.complete(),
-                        null,
+                        ReviewPage.Cursor.of(null),
                         (results, completeness) -> ReviewPage.document(run, results, completeness));
         final String name = "/porelo-contracts/json-schema/review/review-profile-2.schema.json";
 
